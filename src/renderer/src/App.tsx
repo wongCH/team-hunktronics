@@ -10,6 +10,7 @@ import { ChatPage } from '@/pages/ChatPage';
 import { MemoryPage } from '@/pages/MemoryPage';
 import { OperationsPage } from '@/pages/OperationsPage';
 import { DataExplorerPage } from '@/pages/DataExplorerPage';
+import { McpPage } from '@/pages/McpPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 
 export default function App() {
@@ -47,6 +48,7 @@ export default function App() {
         {page === 'memory' && <MemoryPage />}
         {page === 'operations' && <OperationsPage />}
         {page === 'data' && <DataExplorerPage />}
+        {page === 'mcp' && <McpPage />}
         {page === 'settings' && <SettingsPage />}
       </main>
     </div>

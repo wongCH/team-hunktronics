@@ -22,6 +22,8 @@ import type {
   LocalDataQuery,
   LocalDataResult,
   LlmWikiStatus,
+  McpServer,
+  McpTestResult,
   MemoryDocument,
   MemoryCompressionProposal,
   MemoryHealth,
@@ -59,6 +61,14 @@ const api = {
     remove: (id: string): Promise<ConnectionConfig[]> =>
       ipcRenderer.invoke(IPC.connectionsRemove, id),
     test: (id: string): Promise<TestResult> => ipcRenderer.invoke(IPC.connectionsTest, id)
+  },
+  mcpServers: {
+    list: (): Promise<McpServer[]> => ipcRenderer.invoke(IPC.mcpServersList),
+    save: (server: McpServer): Promise<McpServer[]> =>
+      ipcRenderer.invoke(IPC.mcpServersSave, server),
+    delete: (id: string): Promise<McpServer[]> => ipcRenderer.invoke(IPC.mcpServersDelete, id),
+    test: (server: McpServer): Promise<McpTestResult> =>
+      ipcRenderer.invoke(IPC.mcpServersTest, server)
   },
   secrets: {
     set: (id: string, secret: string): Promise<{ ok: boolean }> =>

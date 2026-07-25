@@ -10,6 +10,7 @@ import type {
   AppSettings,
   ConnectionConfig,
   Conversation,
+  McpServer,
   PipelineExecution,
   RunArtifact,
   SkillDefinition,
@@ -150,6 +151,7 @@ export class Store {
   private readonly root: string;
   private readonly connectionsFile: string;
   private readonly conversationsFile: string;
+  private readonly mcpServersFile: string;
   private readonly agentsFile: string;
   private readonly tasksFile: string;
   private readonly schedulesFile: string;
@@ -169,6 +171,7 @@ export class Store {
     this.root = resolve(dir);
     this.connectionsFile = join(dir, 'connections.json');
     this.conversationsFile = join(dir, 'conversations.json');
+    this.mcpServersFile = join(dir, 'mcp-servers.json');
     this.agentsFile = join(dir, 'agents.json');
     this.tasksFile = join(dir, 'tasks.json');
     this.schedulesFile = join(dir, 'schedules.json');
@@ -203,6 +206,26 @@ export class Store {
     const list = (await this.listConnections()).filter((c) => c.id !== id);
     await writeJson(this.connectionsFile, list);
     return list;
+  }
+
+  listMcpServers(): Promise<McpServer[]> {
+    return readJson<McpServer[]>(this.mcpServersFile, []);
+  }
+
+  async saveMcpServer(server: McpServer): Promise<McpServer[]> {
+    return updateJson<McpServer[]>(this.mcpServersFile, [], (current) => {
+      const list = [...current];
+      const idx = list.findIndex((s) => s.id === server.id);
+      if (idx >= 0) list[idx] = server;
+      else list.push(server);
+      return list;
+    });
+  }
+
+  async deleteMcpServer(id: string): Promise<McpServer[]> {
+    return updateJson<McpServer[]>(this.mcpServersFile, [], (current) =>
+      current.filter((s) => s.id !== id)
+    );
   }
 
   listConversations(): Promise<Conversation[]> {
@@ -591,6 +614,7 @@ export class Store {
   async queryLocalData(query: LocalDataQuery): Promise<LocalDataResult> {
     const readers: Record<LocalDataCollection, () => Promise<unknown[]>> = {
       connections: () => this.listConnections(),
+      'mcp-servers': () => this.listMcpServers(),
       conversations: () => this.listConversations(),
       agents: () => this.listAgents(),
       tasks: () => this.listTasks(),

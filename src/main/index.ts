@@ -7,11 +7,13 @@ import { MemoryService } from './memoryService';
 import { ScheduleService } from './scheduleService';
 import { PipelineService } from './pipelineService';
 import { LlmWikiService } from './llmWikiService';
+import type { McpHub } from './mcpService';
 
 app.setName('Agent Control Panel');
 
 let mainWindow: BrowserWindow | null = null;
 let scheduleService: ScheduleService | null = null;
+let activeMcpHub: McpHub | null = null;
 let memoryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
 
 function createWindow(): void {
@@ -61,13 +63,14 @@ app.whenReady().then(() => {
   const vault = new Vault(userDataDir);
   const memory = new MemoryService(userDataDir);
   const llmWiki = new LlmWikiService();
-  const { runService } = registerIpc({
+  const { runService, mcpHub } = registerIpc({
     getWindow: () => mainWindow,
     store,
     vault,
     memory,
     llmWiki
   });
+  activeMcpHub = mcpHub;
   scheduleService = new ScheduleService({
     listSchedules: () => store.listSchedules(),
     saveSchedule: (schedule) => store.saveSchedule(schedule),
@@ -132,6 +135,8 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   scheduleService?.stop();
+  activeMcpHub?.disposeAll();
+  activeMcpHub = null;
   if (memoryMaintenanceTimer) clearInterval(memoryMaintenanceTimer);
   memoryMaintenanceTimer = null;
 });

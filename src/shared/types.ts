@@ -23,6 +23,61 @@ export interface ConnectionConfig {
   updatedAt: number;
 }
 
+/** How the app talks to an MCP (Model Context Protocol) server. */
+export type McpTransport = 'stdio' | 'http';
+
+export interface McpServer {
+  id: string;
+  label: string;
+  transport: McpTransport;
+  /** stdio transport: executable to launch (e.g. "npx"). */
+  command?: string;
+  /** stdio transport: arguments passed to the command. */
+  args?: string[];
+  /** http transport: streamable-HTTP endpoint URL (e.g. the Microsoft Learn MCP server). */
+  url?: string;
+  /** stdio env vars, or http request headers, as key/value pairs. */
+  env?: Record<string, string>;
+  /** Tool name allow-list; ['*'] (or empty) means all tools are exposed. */
+  tools?: string[];
+  /** Whether this server is active. */
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Outcome of probing an MCP server's connectivity and handshake. */
+export interface McpTestResult {
+  ok: boolean;
+  message: string;
+  /** Server-reported name from the MCP `initialize` result. */
+  serverName?: string;
+  toolCount?: number;
+  /** A sample of discovered tool names (capped). */
+  tools?: string[];
+  /** Tail of the server's stderr, with token-shaped strings redacted. */
+  logs?: string;
+}
+
+/** One tool advertised by a connected MCP server. */
+export interface McpToolDescriptor {
+  serverId: string;
+  serverLabel: string;
+  name: string;
+  title?: string;
+  description?: string;
+  /** JSON Schema describing the tool arguments, as reported by the server. */
+  inputSchema?: unknown;
+  /** True only when the server explicitly declared `annotations.readOnlyHint`. */
+  readOnlyHint?: boolean;
+}
+
+/** Flattened, redacted outcome of an MCP `tools/call`. */
+export interface McpToolCallResult {
+  ok: boolean;
+  content: string;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -371,6 +426,7 @@ export interface VaultStatus {
 
 export type LocalDataCollection =
   | 'connections'
+  | 'mcp-servers'
   | 'conversations'
   | 'agents'
   | 'tasks'

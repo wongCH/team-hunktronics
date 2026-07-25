@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { useAppStore, type Page } from '@/store/useAppStore';
-import { ActivityIcon, DashboardIcon, BotIcon, ChatIcon, DatabaseIcon, MemoryIcon, SettingsIcon, TasksIcon } from './icons';
+import { ActivityIcon, DashboardIcon, BotIcon, ChatIcon, DatabaseIcon, MemoryIcon, PlugIcon, SettingsIcon, TasksIcon } from './icons';
 
 const ITEMS: { id: Page; label: string; Icon: typeof BotIcon }[] = [
   { id: 'dashboard', label: 'Dashboard', Icon: DashboardIcon },
@@ -10,6 +10,7 @@ const ITEMS: { id: Page; label: string; Icon: typeof BotIcon }[] = [
   { id: 'memory', label: 'Memory', Icon: MemoryIcon },
   { id: 'operations', label: 'Ops', Icon: ActivityIcon },
   { id: 'data', label: 'Data', Icon: DatabaseIcon },
+  { id: 'mcp', label: 'MCP', Icon: PlugIcon },
   { id: 'settings', label: 'Settings', Icon: SettingsIcon }
 ];
 

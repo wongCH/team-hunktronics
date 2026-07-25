@@ -27,7 +27,7 @@
     "@vitest/coverage-v8": "^2.1.9",
     "autoprefixer": "^10.4.19",
     "clsx": "^2.1.1",
-    "electron": "^31.7.7",
+    "electron": "^43.1.1",
     "electron-builder": "^24.13.3",
     "electron-vite": "^2.3.0",
     "highlight.js": "^11.10.0",

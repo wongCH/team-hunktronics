@@ -6,7 +6,7 @@ import type {
   Conversation,
   RunEvent
 } from '@shared/types';
-import { RunService, type RunExecution } from './runService';
+import { RunService, parseMcpCallRequest, type RunExecution } from './runService';
 
 function conversation(): Conversation {
   return {
@@ -52,6 +52,62 @@ function agent(): AgentConfig {
     updatedAt: 1
   };
 }
+
+describe('parseMcpCallRequest', () => {
+  const envelope = '<mcp-call>{"calls":[{"serverId":"s1","tool":"fetch","arguments":{"a":1}}]}</mcp-call>';
+
+  it('returns none for an ordinary answer', () => {
+    expect(parseMcpCallRequest('Here are your three latest emails.')).toEqual({ kind: 'none' });
+  });
+
+  it('extracts an envelope surrounded by prose', () => {
+    const parsed = parseMcpCallRequest(`Let me look.\n\n${envelope}\n\nOne moment.`);
+    expect(parsed).toEqual({
+      kind: 'calls',
+      calls: [{ serverId: 's1', tool: 'fetch', arguments: { a: 1 } }],
+      prose: 'Let me look.\n\nOne moment.'
+    });
+  });
+
+  it('tolerates a markdown code fence inside the envelope', () => {
+    const parsed = parseMcpCallRequest(
+      '<mcp-call>\n```json\n{"calls":[{"serverId":"s1","tool":"fetch"}]}\n```\n</mcp-call>'
+    );
+    expect(parsed).toMatchObject({ kind: 'calls', calls: [{ serverId: 's1', tool: 'fetch' }] });
+  });
+
+  it('parses arguments supplied as a JSON string', () => {
+    const parsed = parseMcpCallRequest(
+      '<mcp-call>{"calls":[{"serverId":"s1","tool":"fetch","arguments":"{\\"q\\":2}"}]}</mcp-call>'
+    );
+    expect(parsed).toMatchObject({ kind: 'calls', calls: [{ arguments: { q: 2 } }] });
+  });
+
+  it('ignores unknown sibling keys rather than rejecting the envelope', () => {
+    const parsed = parseMcpCallRequest(
+      '<mcp-call>{"reason":"checking mail","calls":[{"serverId":"s1","tool":"fetch"}]}</mcp-call>'
+    );
+    expect(parsed.kind).toBe('calls');
+  });
+
+  it.each([
+    ['<mcp-call>{"calls":[{"serverId":"s1","tool":"fetch"}]}', 'cut off'],
+    ['<mcp-call>{ nope }</mcp-call>', 'valid JSON'],
+    ['<mcp-call>{"calls":[]}</mcp-call>', 'empty'],
+    ['<mcp-call>{"tools":[]}</mcp-call>', '"calls" array'],
+    ['<mcp-call>{"calls":[{"serverId":"s1"}]}</mcp-call>', '"tool" name']
+  ])('reports %s as recoverable rather than throwing', (input, fragment) => {
+    const parsed = parseMcpCallRequest(input);
+    expect(parsed.kind).toBe('invalid');
+    expect(parsed.kind === 'invalid' && parsed.message).toContain(fragment);
+  });
+
+  it('rejects more calls than the per-round cap', () => {
+    const calls = Array.from({ length: 4 }, () => ({ serverId: 's1', tool: 'fetch' }));
+    const parsed = parseMcpCallRequest(`<mcp-call>${JSON.stringify({ calls })}</mcp-call>`);
+    expect(parsed.kind).toBe('invalid');
+  });
+});
 
 describe('RunService', () => {
   it('loads authoritative history and agent identity before provider execution', async () => {
@@ -1372,5 +1428,314 @@ describe('RunService', () => {
       ).toHaveLength(2)
     );
     expect(peak).toBe(1);
+  });
+
+  describe('MCP tool transport', () => {
+    function mcpAgent(): AgentConfig {
+      return { ...agent(), tools: ['mcp'] };
+    }
+
+    function mcpDeps(overrides: Record<string, unknown>) {
+      return {
+        getConversation: async () => conversation(),
+        saveConversation: async () => undefined,
+        getAgent: async () => mcpAgent(),
+        listAgents: async () => [mcpAgent()],
+        getConnection: async () => connection(),
+        getDefaultTarget: async () => ({ connectionId: null, model: null }),
+        getMemory: async () => ({ teamMemory: '', agentMemory: '' }),
+        getSkills: async () => [],
+        onEvent: () => undefined,
+        ...overrides
+      };
+    }
+
+    it('advertises the tool catalog only to agents granted the mcp tool', async () => {
+      const listMcpTools = vi.fn(async () => ({
+        tools: [
+          {
+            serverId: 'server-1',
+            serverLabel: 'Microsoft Work IQ',
+            name: 'fetch',
+            description: 'Read Microsoft 365 resources by path.'
+          }
+        ],
+        errors: []
+      }));
+      let execution: RunExecution | undefined;
+      const service = new RunService(
+        mcpDeps({
+          getAgent: async () => agent(),
+          listAgents: async () => [agent()],
+          listMcpTools,
+          callMcpTool: async () => ({ ok: true, content: '' }),
+          execute: async (value: RunExecution) => {
+            execution = value;
+            value.onChunk('done');
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail from Sarah?',
+        idempotencyKey: 'mcp-off'
+      });
+
+      await vi.waitFor(() => expect(execution).toBeDefined());
+      expect(listMcpTools).not.toHaveBeenCalled();
+      expect(execution!.messages.some((m) => m.content.includes('MCP tool transport'))).toBe(false);
+    });
+
+    it('executes a tool round and feeds the result back to the model', async () => {
+      const listMcpTools = async () => ({
+        tools: [
+          { serverId: 'server-1', serverLabel: 'Microsoft Work IQ', name: 'fetch' }
+        ],
+        errors: []
+      });
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'Subject: Budget review' }));
+      const executions: RunExecution[] = [];
+      const service = new RunService(
+        mcpDeps({
+          listMcpTools,
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              executions.length === 1
+                ? '<mcp-call>{"calls":[{"serverId":"server-1","tool":"fetch","arguments":{"path":"/me/messages"}}]}</mcp-call>'
+                : 'Sarah wrote about the budget review.'
+            );
+          }
+        }) as never
+      );
+
+      const view = await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail from Sarah?',
+        idempotencyKey: 'mcp-round'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(2));
+      expect(callMcpTool).toHaveBeenCalledWith({
+        agentId: 'agent-1',
+        runId: view.id,
+        serverId: 'server-1',
+        tool: 'fetch',
+        arguments: { path: '/me/messages' }
+      });
+      expect(executions[0].messages.some((m) => m.content.includes('MCP tool transport'))).toBe(true);
+      const followUp = executions[1].messages.at(-1)!.content;
+      expect(followUp).toContain('MCP tool results');
+      expect(followUp).toContain('Subject: Budget review');
+    });
+
+    it('refuses tools that are not in the run catalog without calling the hub', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'never' }));
+      const executions: RunExecution[] = [];
+      const service = new RunService(
+        mcpDeps({
+          listMcpTools: async () => ({
+            tools: [{ serverId: 'server-1', serverLabel: 'Work IQ', name: 'fetch' }],
+            errors: []
+          }),
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              executions.length === 1
+                ? '<mcp-call>{"calls":[{"serverId":"server-1","tool":"delete_entity","arguments":{}}]}</mcp-call>'
+                : 'I could not run that tool.'
+            );
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Delete everything',
+        idempotencyKey: 'mcp-catalog'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(2));
+      expect(callMcpTool).not.toHaveBeenCalled();
+      expect(executions[1].messages.at(-1)!.content).toContain('not in the run tool catalog');
+    });
+
+    it('caps the tool rounds and completes with the model prose instead of failing', async () => {
+      const executions: RunExecution[] = [];
+      const events: RunEvent[] = [];
+      const service = new RunService(
+        mcpDeps({
+          onEvent: (event: RunEvent) => events.push(event),
+          listMcpTools: async () => ({
+            tools: [{ serverId: 'server-1', serverLabel: 'Work IQ', name: 'fetch' }],
+            errors: []
+          }),
+          callMcpTool: async () => ({ ok: true, content: 'data' }),
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              'Still checking.<mcp-call>{"calls":[{"serverId":"server-1","tool":"fetch","arguments":{}}]}</mcp-call>'
+            );
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Loop forever',
+        idempotencyKey: 'mcp-loop'
+      });
+
+      await vi.waitFor(() =>
+        expect(events.some((event) => event.run.status === 'completed')).toBe(true)
+      );
+      expect(events.some((event) => event.run.status === 'failed')).toBe(false);
+      // One initial call plus MAX_MCP_ROUNDS follow-ups, then the loop stops.
+      expect(executions).toHaveLength(5);
+      expect(events.find((event) => event.type === 'chunk')?.delta).toContain('Still checking.');
+    });
+
+    it('runs a tool call that the model wrapped in prose or a code fence', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'Subject: Budget review' }));
+      const executions: RunExecution[] = [];
+      const service = new RunService(
+        mcpDeps({
+          listMcpTools: async () => ({
+            tools: [{ serverId: 'server-1', serverLabel: 'Work IQ', name: 'fetch' }],
+            errors: []
+          }),
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              executions.length === 1
+                ? 'Let me check your inbox.\n\n<mcp-call>\n```json\n{"calls":[{"serverId":"server-1","tool":"fetch","arguments":{"entityUrls":["/me/messages"]}}]}\n```\n</mcp-call>'
+                : 'Sarah wrote about the budget review.'
+            );
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail from Sarah?',
+        idempotencyKey: 'mcp-prose'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(2));
+      expect(callMcpTool).toHaveBeenCalledWith(
+        expect.objectContaining({ tool: 'fetch', arguments: { entityUrls: ['/me/messages'] } })
+      );
+      expect(executions[1].messages.at(-1)!.content).toContain('Subject: Budget review');
+    });
+
+    it('asks the model to retry after a malformed envelope instead of failing the run', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'never' }));
+      const executions: RunExecution[] = [];
+      const events: RunEvent[] = [];
+      const service = new RunService(
+        mcpDeps({
+          onEvent: (event: RunEvent) => events.push(event),
+          listMcpTools: async () => ({
+            tools: [{ serverId: 'server-1', serverLabel: 'Work IQ', name: 'fetch' }],
+            errors: []
+          }),
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              executions.length === 1
+                ? '<mcp-call>{ not json at all }</mcp-call>'
+                : 'I could not read your mail.'
+            );
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail?',
+        idempotencyKey: 'mcp-malformed'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(2));
+      expect(callMcpTool).not.toHaveBeenCalled();
+      expect(executions[1].messages.at(-1)!.content).toContain('did not contain valid JSON');
+      await vi.waitFor(() =>
+        expect(events.some((event) => event.run.status === 'completed')).toBe(true)
+      );
+    });
+
+    it('repairs a wrong serverId when the tool name is unambiguous', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'inbox' }));
+      const executions: RunExecution[] = [];
+      const service = new RunService(
+        mcpDeps({
+          listMcpTools: async () => ({
+            tools: [{ serverId: 'server-1', serverLabel: 'Work IQ', name: 'fetch' }],
+            errors: []
+          }),
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              executions.length === 1
+                ? '<mcp-call>{"calls":[{"serverId":"Microsoft Work IQ","tool":"fetch","arguments":{}}]}</mcp-call>'
+                : 'Here is your mail.'
+            );
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail?',
+        idempotencyKey: 'mcp-repair'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(2));
+      expect(callMcpTool).toHaveBeenCalledWith(
+        expect.objectContaining({ serverId: 'server-1', tool: 'fetch' })
+      );
+    });
+
+    it('tells the agent when every configured server is unreachable', async () => {
+      let execution: RunExecution | undefined;
+      const service = new RunService(
+        mcpDeps({
+          listMcpTools: async () => ({
+            tools: [],
+            errors: [{ serverLabel: 'Microsoft Work IQ', message: 'Authentication required' }]
+          }),
+          callMcpTool: async () => ({ ok: true, content: '' }),
+          execute: async (value: RunExecution) => {
+            execution = value;
+            value.onChunk('Work IQ is not signed in.');
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail?',
+        idempotencyKey: 'mcp-unreachable'
+      });
+
+      await vi.waitFor(() => expect(execution).toBeDefined());
+      const instructions = execution!.messages.find((m) => m.content.includes('MCP tool transport'))!;
+      expect(instructions.content).toContain('No MCP tools are reachable');
+      expect(instructions.content).toContain('Authentication required');
+    });
   });
 });

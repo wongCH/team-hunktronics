@@ -14,6 +14,9 @@ import type {
   Conversation,
   LocalDataQuery,
   LocalDataResult,
+  McpServer,
+  McpToolCallResult,
+  ToolSideEffect,
   MemoryWriteCommand,
   ModelInfo,
   ProviderType,
@@ -33,6 +36,7 @@ import { RunService } from './runService';
 import type { MemoryService } from './memoryService';
 import { nextScheduleRun, type ScheduleService } from './scheduleService';
 import { validatePipeline, type PipelineService } from './pipelineService';
+import { testMcpServer, McpHub } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
 import type { LlmWikiService } from './llmWikiService';
 
@@ -83,6 +87,8 @@ function parseSkill(
 
 export interface IpcRuntime {
   runService: RunService;
+  /** Pooled MCP client sessions; dispose on quit so child processes do not leak. */
+  mcpHub: McpHub;
 }
 
 export function registerScheduleIpc(store: Store, scheduler: ScheduleService): void {
@@ -211,8 +217,65 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     return { conversationId, userContent, idempotencyKey, agentId };
   }
 
-  const runService = new RunService({
-    getConversation: (id) => store.getConversation(id),
+  const toolPolicy = new ToolPolicyBroker({
+    getAgent: (id) => store.getAgent(id),
+    saveAction: (action) => store.saveToolAction(action),
+    getApproval: (id) => store.getApproval(id),
+    saveApproval: (approval) => store.saveApproval(approval)
+  });
+
+  const mcpHub = new McpHub(() => store.listMcpServers());
+
+  /**
+   * Classify an MCP tool. The tool name is chosen by the remote server, so it is never
+   * trusted: only an explicit `annotations.readOnlyHint` from the server downgrades a call
+   * to a side-effect-free lookup. Everything else follows the agent's approval rules.
+   */
+  function mcpSideEffect(serverId: string, tool: string): ToolSideEffect {
+    return mcpHub.readOnlyHint(serverId, tool) === true ? 'none' : 'external';
+  }
+
+  async function authorizeAndCallMcpTool(call: {
+    agentId: string;
+    runId: string;
+    serverId: string;
+    tool: string;
+    arguments: Record<string, unknown>;
+  }): Promise<McpToolCallResult> {
+    let decision: Awaited<ReturnType<ToolPolicyBroker['authorize']>>;
+    try {
+      decision = await toolPolicy.authorize({
+        agentId: call.agentId,
+        runId: call.runId,
+        toolId: 'mcp',
+        // Nested so model-supplied arguments can never shadow the audited target.
+        arguments: { serverId: call.serverId, tool: call.tool, arguments: call.arguments },
+        sideEffect: mcpSideEffect(call.serverId, call.tool)
+      });
+    } catch (error) {
+      return { ok: false, content: `Authorization failed: ${(error as Error).message}` };
+    }
+    if (decision.action.status !== 'approved') {
+      return {
+        ok: false,
+        content:
+          decision.approval?.reason ??
+          decision.action.error ??
+          'The tool policy did not authorize this call.'
+      };
+    }
+    const result = await mcpHub.callTool(call.serverId, call.tool, call.arguments);
+    await store.saveToolAction({
+      ...decision.action,
+      status: result.ok ? 'succeeded' : 'failed',
+      error: result.ok ? null : result.content.slice(0, 500),
+      resultSummary: result.ok ? result.content.slice(0, 500) : null,
+      updatedAt: Date.now()
+    });
+    return result;
+  }
+
+  const runService = new RunService({    getConversation: (id) => store.getConversation(id),
     saveConversation: (conversation) => store.saveConversation(conversation),
     getAgent: (id) => store.getAgent(id),
     listAgents: () => store.listAgents(),
@@ -226,6 +289,8 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       };
     },
     getMemory: (agentId, query) => memory.getRunContext(agentId, query ?? ''),
+    listMcpTools: () => mcpHub.listTools(),
+    callMcpTool: (call) => authorizeAndCallMcpTool(call),
     getSkills: async (skillIds) => {
       const skills = await store.listSkills();
       return skillIds
@@ -361,12 +426,6 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       });
     }
   });
-  const toolPolicy = new ToolPolicyBroker({
-    getAgent: (id) => store.getAgent(id),
-    saveAction: (action) => store.saveToolAction(action),
-    getApproval: (id) => store.getApproval(id),
-    saveApproval: (approval) => store.saveApproval(approval)
-  });
 
   function validateConnection(input: unknown): ConnectionConfig {
     const c = input as Partial<ConnectionConfig>;
@@ -430,6 +489,64 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       autonomy: value.autonomy,
       delegatesTo: [],
       archived: value.archived === true,
+      createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
+      updatedAt: now
+    };
+  }
+
+  function validateMcpServer(input: unknown): McpServer {
+    if (!input || typeof input !== 'object') throw new Error('Invalid MCP server payload.');
+    const value = input as Partial<McpServer>;
+    const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : randomUUID();
+    const label = typeof value.label === 'string' ? value.label.trim() : '';
+    if (!label || label.length > 120) throw new Error('An MCP server name is required.');
+    const transport = value.transport === 'stdio' ? 'stdio' : 'http';
+
+    const tools = Array.isArray(value.tools)
+      ? value.tools.filter((item): item is string => typeof item === 'string').slice(0, 200)
+      : ['*'];
+
+    const sanitizeMap = (map: unknown): Record<string, string> | undefined => {
+      if (!map || typeof map !== 'object') return undefined;
+      const out: Record<string, string> = {};
+      for (const [key, val] of Object.entries(map as Record<string, unknown>)) {
+        if (typeof key === 'string' && key.trim() && typeof val === 'string') {
+          out[key.trim().slice(0, 200)] = val.slice(0, 2000);
+        }
+      }
+      return Object.keys(out).length ? out : undefined;
+    };
+
+    const now = Date.now();
+    if (transport === 'http') {
+      const url = typeof value.url === 'string' ? value.url.trim() : '';
+      if (!/^https?:\/\//i.test(url)) throw new Error('A valid http(s) URL is required.');
+      return {
+        id,
+        label,
+        transport,
+        url: url.slice(0, 2000),
+        env: sanitizeMap(value.env),
+        tools,
+        enabled: value.enabled !== false,
+        createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
+        updatedAt: now
+      };
+    }
+
+    const command = typeof value.command === 'string' ? value.command.trim() : '';
+    if (!command) throw new Error('A launch command is required for stdio servers.');
+    return {
+      id,
+      label,
+      transport,
+      command: command.slice(0, 1000),
+      args: Array.isArray(value.args)
+        ? value.args.filter((item): item is string => typeof item === 'string').slice(0, 100)
+        : [],
+      env: sanitizeMap(value.env),
+      tools,
+      enabled: value.enabled !== false,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
       updatedAt: now
     };
@@ -674,6 +791,14 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
   ipcMain.handle(IPC.conversationsSave, (_e, conv: Conversation) => store.saveConversation(conv));
   ipcMain.handle(IPC.conversationsDelete, (_e, id: string) => store.deleteConversation(id));
 
+  // ---- MCP servers ----
+  ipcMain.handle(IPC.mcpServersList, () => store.listMcpServers());
+  ipcMain.handle(IPC.mcpServersSave, (_e, input: unknown) =>
+    store.saveMcpServer(validateMcpServer(input))
+  );
+  ipcMain.handle(IPC.mcpServersDelete, (_e, id: string) => store.deleteMcpServer(id));
+  ipcMain.handle(IPC.mcpServersTest, (_e, input: unknown) => testMcpServer(validateMcpServer(input)));
+
   // ---- Agents ----
   ipcMain.handle(IPC.agentsList, () => store.listAgents());
   ipcMain.handle(IPC.agentsGet, (_e, id: string) => store.getAgent(id));
@@ -911,5 +1036,5 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     return { ok: true };
   });
 
-  return { runService };
+  return { runService, mcpHub };
 }

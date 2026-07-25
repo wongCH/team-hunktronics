@@ -6,6 +6,7 @@ import { DatabaseIcon, RefreshIcon } from '@/components/icons';
 
 const COLLECTIONS: Array<{ id: LocalDataCollection; label: string }> = [
   { id: 'connections', label: 'Connections' },
+  { id: 'mcp-servers', label: 'MCP servers' },
   { id: 'conversations', label: 'Conversations' },
   { id: 'agents', label: 'Agents' },
   { id: 'skills', label: 'Skills' },

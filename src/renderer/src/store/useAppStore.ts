@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   AppSettings,
   ConnectionConfig,
+  McpServer,
   ModelInfo,
   TestResult,
   VaultStatus
@@ -9,12 +10,13 @@ import type {
 import { PROVIDER_META } from '@shared/types';
 import { api } from '@/lib/api';
 
-export type Page = 'dashboard' | 'agents' | 'tasks' | 'chat' | 'memory' | 'operations' | 'data' | 'settings';
+export type Page = 'dashboard' | 'agents' | 'tasks' | 'chat' | 'memory' | 'operations' | 'data' | 'mcp' | 'settings';
 
 interface AppState {
   ready: boolean;
   vault: VaultStatus | null;
   connections: ConnectionConfig[];
+  mcpServers: McpServer[];
   settings: AppSettings | null;
   models: ModelInfo[];
   modelsLoading: boolean;
@@ -25,6 +27,8 @@ interface AppState {
   refreshConnections: () => Promise<void>;
   saveConnection: (conn: ConnectionConfig) => Promise<void>;
   deleteConnection: (id: string) => Promise<void>;
+  saveMcpServer: (server: McpServer) => Promise<void>;
+  deleteMcpServer: (id: string) => Promise<void>;
   setSecret: (id: string, secret: string) => Promise<void>;
   clearSecret: (id: string) => Promise<void>;
   testConnection: (id: string) => Promise<TestResult>;
@@ -39,6 +43,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
   vault: null,
   connections: [],
+  mcpServers: [],
   settings: null,
   models: [],
   modelsLoading: false,
@@ -46,12 +51,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   page: 'dashboard',
 
   loadAll: async () => {
-    const [vault, connections, settings] = await Promise.all([
+    const [vault, connections, mcpServers, settings] = await Promise.all([
       api.vault.status(),
       api.connections.list(),
+      api.mcpServers.list(),
       api.settings.get()
     ]);
-    set({ vault, connections, settings, ready: true });
+    set({ vault, connections, mcpServers, settings, ready: true });
     if (settings.activeConnectionId) {
       await get().loadModels(settings.activeConnectionId);
     }
@@ -76,6 +82,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ connections, models: [] });
     if (Object.keys(patch).length) await get().updateSettings(patch);
+  },
+
+  saveMcpServer: async (server) => {
+    const mcpServers = await api.mcpServers.save(server);
+    set({ mcpServers });
+  },
+
+  deleteMcpServer: async (id) => {
+    const mcpServers = await api.mcpServers.delete(id);
+    set({ mcpServers });
   },
 
   setSecret: async (id, secret) => {
