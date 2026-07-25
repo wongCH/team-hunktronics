@@ -7,8 +7,8 @@ node_modules/
 /release/
 *.tsbuildinfo
 
-# Local docs and generated reports (may contain data pulled from mail, meetings or chats)
-/docs/
+# Generated per-turn response page (may quote mail, meetings or chats)
+/docs/response.html
 
 # Secrets and credentials — never commit
 .env
