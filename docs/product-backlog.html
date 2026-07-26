@@ -863,7 +863,7 @@
       <footer class="page">
         <span>Owner: Product Management · team-hunktronics</span>
         <span id="savedNote">Changes auto-save to this browser.</span>
-        <span>Last updated: 2026-07-12</span>
+        <span>Last updated: 2026-07-25</span>
       </footer>
     </div>
 
@@ -1189,13 +1189,13 @@
             'As a user, I want theme options beyond neon-blue, so that I can personalize the app to my taste.',
           priority: 'Could',
           points: 3,
-          status: 'Ready',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'At least one additional theme + system light/dark',
-            'Theme choice persisted in settings',
-            'No layout regressions across views'
+            'DONE — Six themes ship in APP_THEMES, including two light themes',
+            'DONE — Theme choice persisted in settings and applied to documentElement.dataset.theme',
+            'DONE — Legacy neon-blue values migrate to Graphite Blue'
           ],
           traces: ['Future work §12', 'FR-SET-01']
         },
@@ -1227,13 +1227,13 @@
             'As an advanced user, I want tool and function-calling support, so that the agent can invoke external tools during a chat.',
           priority: 'Must',
           points: 13,
-          status: 'Ready',
+          status: 'In Progress',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'Define tool schemas surfaced to capable providers',
-            'Render tool calls and results in the transcript',
-            'User approval before a tool executes'
+            'PARTIAL — MCP tool schemas are injected as run context; no provider-native function-calling API is used',
+            'OPEN — Tool calls and results are not rendered in the transcript; only the synthesized answer appears',
+            'DONE — ToolPolicyBroker approval gates any call the server does not declare read-only'
           ],
           traces: ['Future work §12', 'US-1403']
         },
@@ -1415,14 +1415,14 @@
             'As a user, I want chat and agent requests to use one trusted context policy, so that the renderer cannot accidentally omit, duplicate, or leak context.',
           priority: 'Must',
           points: 8,
-          status: 'Ready',
+          status: 'In Review',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Renderer sends conversation ID and new user content instead of authoritative full history',
-            'Chat and agent runs share one ContextAssembler',
-            'Scope filtering occurs before relevance ranking',
-            'Selected context is snapshot before provider dispatch'
+            'DONE — StartRunCommand carries conversationId and userContent only; main loads authoritative history',
+            'DONE — Trusted runs, delegation synthesis and MCP rounds all call assembleContext',
+            'DONE — Memory retrieval is scoped to team and selected agent before lexical ranking',
+            'OPEN — Assembled context is not persisted as a snapshot; traces record counts only'
           ],
           traces: ['Context plan: Context assembly pipeline', 'FR-002', 'FR-005']
         },

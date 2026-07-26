@@ -376,7 +376,7 @@
         </ul>
       </nav>
       <div class="sidebar-note">
-        Assessment date: 19 July 2026<br>
+        Assessment date: 19 July 2026 &middot; metrics refreshed 25 July 2026<br>
         Scope: current working tree<br>
         Source edits: none
       </div>
@@ -394,10 +394,10 @@
           </div>
           <div>
             <div class="snapshot" aria-label="Repository snapshot">
-              <div class="snapshot-item"><span class="snapshot-value">15.4k</span><span class="snapshot-label">TypeScript, TSX, and CSS lines measured</span></div>
-              <div class="snapshot-item"><span class="snapshot-value">82</span><span class="snapshot-label">TypeScript and TSX files, including tests and declarations</span></div>
-              <div class="snapshot-item"><span class="snapshot-value">18</span><span class="snapshot-label">Co-located test files: 14 main, 4 renderer</span></div>
-              <div class="snapshot-item"><span class="snapshot-value">159</span><span class="snapshot-label">Tests reported passing during this assessment</span></div>
+              <div class="snapshot-item"><span class="snapshot-value">19.4k</span><span class="snapshot-label">TypeScript, TSX, and CSS lines measured</span></div>
+              <div class="snapshot-item"><span class="snapshot-value">87</span><span class="snapshot-label">TypeScript and TSX files, including tests and declarations</span></div>
+              <div class="snapshot-item"><span class="snapshot-value">20</span><span class="snapshot-label">Co-located test files: 15 main, 5 renderer</span></div>
+              <div class="snapshot-item"><span class="snapshot-value">222</span><span class="snapshot-label">Tests passing at the latest metric refresh</span></div>
             </div>
             <div class="scope-note"><strong>Read-only review.</strong> Application source was not changed. Existing dirty working-tree content was treated as the review target.</div>
           </div>
@@ -448,7 +448,7 @@
                 <div class="flow-arrow" aria-hidden="true">&darr;</div>
                 <div class="flow-node"><strong>Preload bridge</strong><span>Good typed capability boundary.</span></div>
                 <div class="flow-arrow" aria-hidden="true">&darr;</div>
-                <div class="flow-node hot"><strong><code>ipc.ts</code> - 863 lines</strong><span>Construction, validation, raw chat, tracing, tasks, dialogs, and handlers.</span></div>
+                <div class="flow-node hot"><strong><code>ipc.ts</code> - 1,040 lines</strong><span>Construction, validation, raw chat, tracing, tasks, dialogs, and handlers.</span></div>
                 <div class="flow-arrow" aria-hidden="true">&darr;</div>
                 <div class="flow-forks">
                   <div class="flow-node hot"><strong>Run events</strong><span>Several fire-and-forget projections.</span></div>
@@ -490,14 +490,14 @@
             <p>These are the largest production files. A split is recommended only where the file also contains independent reasons to change. <code>memoryService.ts</code>, for example, is large but mostly cohesive.</p>
           </div>
           <div class="hotspots" role="img" aria-label="Largest production source files by line count">
-            <div class="bar-row"><div class="bar-label"><code>main/ipc.ts</code></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="bar-value">863</div></div>
-            <div class="bar-row"><div class="bar-label"><code>main/runService.ts</code></div><div class="bar-track"><div class="bar-fill" style="width:85%"></div></div><div class="bar-value">733</div></div>
-            <div class="bar-row"><div class="bar-label"><code>shared/types.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:74%"></div></div><div class="bar-value">638</div></div>
-            <div class="bar-row"><div class="bar-label"><code>main/store.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:54%"></div></div><div class="bar-value">464</div></div>
-            <div class="bar-row"><div class="bar-label"><code>main/memoryService.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:48%"></div></div><div class="bar-value">414</div></div>
-            <div class="bar-row"><div class="bar-label"><code>components/AgentEditor.tsx</code></div><div class="bar-track"><div class="bar-fill warning" style="width:48%"></div></div><div class="bar-value">412</div></div>
-            <div class="bar-row"><div class="bar-label"><code>components/PipelinePanel.tsx</code></div><div class="bar-track"><div class="bar-fill warning" style="width:38%"></div></div><div class="bar-value">331</div></div>
-            <div class="bar-row"><div class="bar-label"><code>store/useChatStore.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:37%"></div></div><div class="bar-value">319</div></div>
+            <div class="bar-row"><div class="bar-label"><code>main/runService.ts</code></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="bar-value">1243</div></div>
+            <div class="bar-row"><div class="bar-label"><code>main/ipc.ts</code></div><div class="bar-track"><div class="bar-fill" style="width:84%"></div></div><div class="bar-value">1040</div></div>
+            <div class="bar-row"><div class="bar-label"><code>shared/types.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:57%"></div></div><div class="bar-value">708</div></div>
+            <div class="bar-row"><div class="bar-label"><code>main/mcpService.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:54%"></div></div><div class="bar-value">667</div></div>
+            <div class="bar-row"><div class="bar-label"><code>main/store.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:52%"></div></div><div class="bar-value">652</div></div>
+            <div class="bar-row"><div class="bar-label"><code>main/memoryService.ts</code></div><div class="bar-track"><div class="bar-fill warning" style="width:49%"></div></div><div class="bar-value">605</div></div>
+            <div class="bar-row"><div class="bar-label"><code>components/AgentEditor.tsx</code></div><div class="bar-track"><div class="bar-fill warning" style="width:37%"></div></div><div class="bar-value">459</div></div>
+            <div class="bar-row"><div class="bar-label"><code>components/PipelinePanel.tsx</code></div><div class="bar-track"><div class="bar-fill warning" style="width:27%"></div></div><div class="bar-value">331</div></div>
           </div>
           <p class="caption">Line counts include the current dirty working tree. Test files are intentionally excluded from this chart.</p>
         </div>
@@ -656,7 +656,7 @@
 |   |-- store/                 [3 stores]
 |   `-- lib/                   [mixed helpers]
 `-- shared/
-    |-- types.ts               [638 lines]
+    |-- types.ts               [708 lines]
     `-- ipc.ts</code></pre>
             </article>
             <article class="tree-panel">
@@ -838,7 +838,7 @@
 
       <footer class="footer">
         <div class="footer-inner">
-          <div><strong>Agent Control Panel maintainability assessment</strong><br>Prepared from the current repository state on 19 July 2026.</div>
+          <div><strong>Agent Control Panel maintainability assessment</strong><br>Prepared from the repository state on 19 July 2026; metrics refreshed 25 July 2026. Every prioritized finding below was re-verified as still open at that refresh.</div>
           <div>Recommendation style: XP feedback, small releases, collective clarity, and Ponytail/YAGNI.</div>
         </div>
       </footer>

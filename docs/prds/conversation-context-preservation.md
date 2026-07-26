@@ -1,7 +1,9 @@
 <!-- markdownlint-disable-file -->
 <!-- markdown-table-prettify-ignore-start -->
 # Conversation Context Preservation - Product Requirements Document (PRD)
-Version 0.1 | Status Draft | Owner Product and Engineering | Team Team Hunktronics | Target 2026 Q3 | Lifecycle Discovery
+Version 0.2 | Status Draft | Owner Product and Engineering | Team Team Hunktronics | Target 2026 Q3 | Lifecycle Discovery
+
+> **2026-07-25 revision.** Section 2 was rebased on the shipped implementation; context budgeting and completion reserve now exist in code. Goals, metrics and requirements below have **not** been re-validated against that baseline.
 
 ## Progress Tracker
 | Phase | Done | Gaps | Updated |
@@ -31,15 +33,17 @@ Introduce durable per-conversation memory management that preserves coherence wh
 
 ## 2. Problem Definition
 ### Current Situation
-Conversation history is stored and replayed from the active conversation object. There is no rolling summary, no explicit context budgeting, and no model-window-aware prompt assembly.
+> **Updated 2026-07-25.** Part of this problem has since been implemented. `src/main/contextAssembler.ts` now enforces an explicit context budget: a 32,768-token default window minus a 4,096-token completion reserve, with required context (identity, runtime instructions, wiki, skills, memory, current input) failing closed and older history dropped newest-first. Managed memory (`src/main/memoryService.ts`) additionally provides propose-then-apply compression of daily logs into a 200-line baseline. The remaining gap is per-model window awareness and an automatic rolling summary inside a conversation.
+
+Conversation history is stored and replayed from the active conversation object. Context is budgeted with a single fixed default rather than the selected model's real window, the estimator is a coarse four-characters-per-token approximation, and history that does not fit is dropped rather than summarized. There is no automatic rolling summary checkpoint within a conversation.
 
 ### Problem Statement
-The system preserves all history but does not manage context budgets, causing avoidable cost and quality instability at scale of turns.
+The system budgets context with a fixed default instead of the selected model's actual window, and discards overflow history rather than summarizing it, causing avoidable quality instability at scale of turns.
 
 ### Root Causes
-* Prompt construction does not enforce token budgets per model
-* No summary checkpoint strategy for older messages
-* No explicit policy to reserve completion tokens
+* Prompt construction enforces one global token budget, not a per-model window
+* Token estimation is a character-count heuristic, not a tokenizer
+* No summary checkpoint strategy for older messages; overflow is dropped
 
 ### Impact of Inaction
 Users experience slower responses and lower reliability in long conversations. Product operating cost per conversation increases and feature growth is constrained.
