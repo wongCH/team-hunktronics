@@ -600,7 +600,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.4.1</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.4.2</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -679,6 +679,14 @@
                   <td>
                     Made the MCP tool envelope tolerant of surrounding prose, code fences and
                     recoverable malformations; upgraded the runtime to Electron 43.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="mono">0.4.2</td>
+                  <td>2026-07-25</td>
+                  <td>
+                    Documentation accuracy pass against the working tree: recorded the
+                    <code>agents:get</code> targeted-hydration channel in the IPC contract.
                   </td>
                 </tr>
               </tbody>
@@ -1672,7 +1680,10 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                 </tr>
                 <tr>
                   <td class="mono">agents</td>
-                  <td><code>list</code>, <code>save</code>, <code>delete</code></td>
+                  <td>
+                    <code>list</code>, <code>get</code>, <code>save</code>,
+                    <code>delete</code>
+                  </td>
                 </tr>
                 <tr>
                   <td class="mono">skills</td>
@@ -2419,7 +2430,7 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.4.1, updated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.4.2, updated
           2026-07-25. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>
