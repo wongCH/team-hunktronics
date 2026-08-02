@@ -119,3 +119,41 @@ export function getActiveDelegationActivity(
   });
   return branches;
 }
+
+export interface TeamActivityState {
+  runs: ReadonlyMap<string, RunView>;
+  branches: ReadonlyMap<string, DelegationActivity>;
+}
+
+export const EMPTY_TEAM_ACTIVITY: TeamActivityState = {
+  runs: new Map(),
+  branches: new Map()
+};
+
+/**
+ * Fold one run event into the activity state.
+ *
+ * Kept here rather than inside the hook so it stays free of the IPC bridge and can be
+ * unit tested without a DOM.
+ */
+export function applyRunEvent(state: TeamActivityState, event: RunEvent): TeamActivityState {
+  return {
+    runs: event.type === 'state' ? mergeRunActivity(state.runs, [event.run]) : state.runs,
+    branches: mergeDelegationActivity(state.branches, event)
+  };
+}
+
+/**
+ * Seed from `runs:listActive` so a panel mounted mid-run shows work already in flight
+ * instead of waiting for the next event. Live branches win over reconstructed ones,
+ * which are always assumed outbound.
+ */
+export function seedActivity(
+  state: TeamActivityState,
+  runs: readonly RunView[]
+): TeamActivityState {
+  return {
+    runs: mergeRunActivity(state.runs, runs),
+    branches: new Map([...getActiveDelegationActivity(runs), ...state.branches])
+  };
+}

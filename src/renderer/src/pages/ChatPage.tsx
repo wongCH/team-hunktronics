@@ -1,6 +1,7 @@
 import { ConversationSidebar } from '@/components/ConversationSidebar';
 import { TopBar } from '@/components/TopBar';
 import { ChatView } from '@/components/ChatView';
+import { TeamActivityPanel } from '@/components/TeamActivityPanel';
 
 export function ChatPage() {
   return (
@@ -10,6 +11,7 @@ export function ChatPage() {
         <TopBar />
         <ChatView />
       </div>
+      <TeamActivityPanel />
     </div>
   );
 }

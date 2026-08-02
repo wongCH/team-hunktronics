@@ -1,18 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import type { AgentConfig, AgentRole, RunView } from '@shared/types';
+import type { AgentConfig, AgentRole } from '@shared/types';
 import { useAgentStore } from '@/store/useAgentStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useChatStore } from '@/store/useChatStore';
 import { api } from '@/lib/api';
-import {
-  getActiveDelegationActivity,
-  getEdgeActivity,
-  getWorkingAgentIds,
-  mergeDelegationActivity,
-  mergeRunActivity,
-  type DelegationActivity
-} from '@/lib/runActivity';
+import { useTeamActivity } from '@/hooks/useTeamActivity';
 import { AgentEditor } from '@/components/AgentEditor';
 import { CreateAgentModal } from '@/components/CreateAgentModal';
 import { AgentLibraryModal } from '@/components/AgentLibraryModal';
@@ -85,42 +78,16 @@ export function AgentsPage() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [view, setView] = useState<'map' | 'configure'>('map');
   const [wikiOnboarding, setWikiOnboarding] = useState(false);
-  const [runActivity, setRunActivity] = useState<ReadonlyMap<string, RunView>>(() => new Map());
-  const [delegationActivity, setDelegationActivity] = useState<
-    ReadonlyMap<string, DelegationActivity>
-  >(() => new Map());
+  const { workingAgentIds, edgeActivity } = useTeamActivity();
   const openAgentConversation = useChatStore((state) => state.openAgentConversation);
 
   useEffect(() => {
     void init();
   }, [init]);
 
-  useEffect(() => {
-    let mounted = true;
-    const update = (runs: readonly RunView[]) => {
-      if (mounted) setRunActivity((current) => mergeRunActivity(current, runs));
-    };
-    const unsubscribe = api.runs.onEvent((event) => {
-      if (event.type === 'state') update([event.run]);
-      setDelegationActivity((current) => mergeDelegationActivity(current, event));
-    });
-    void api.runs.listActive().then((runs) => {
-      update(runs);
-      setDelegationActivity(
-        (current) => new Map([...getActiveDelegationActivity(runs), ...current])
-      );
-    });
-    return () => {
-      mounted = false;
-      unsubscribe();
-    };
-  }, []);
-
   const selected = agents.find((a) => a.id === selectedId) ?? null;
   const activeAgents = agents.filter((agent) => !agent.archived);
   const archivedAgents = agents.filter((agent) => agent.archived);
-  const workingAgentIds = useMemo(() => getWorkingAgentIds(runActivity), [runActivity]);
-  const edgeActivity = useMemo(() => getEdgeActivity(delegationActivity), [delegationActivity]);
   const orchestrators = activeAgents.filter((a) => a.role === 'orchestrator');
   const leads = activeAgents.filter((a) => a.role === 'team-lead');
   const specialists = activeAgents.filter((a) => a.role === 'specialist');
