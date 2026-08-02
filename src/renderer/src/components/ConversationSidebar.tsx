@@ -7,9 +7,7 @@ import { getAgentIcon } from './AgentIconPicker';
 import { PlusIcon, TrashIcon, BotIcon } from './icons';
 
 function preview(conversation: Conversation | undefined, fallback: string): string {
-  const message = [...(conversation?.messages ?? [])]
-    .reverse()
-    .find((item) => item.content.trim());
+  const message = [...(conversation?.messages ?? [])].reverse().find((item) => item.content.trim());
   return message?.content.replace(/\s+/g, ' ').trim() || fallback;
 }
 
@@ -35,8 +33,7 @@ export function ConversationSidebar() {
   const visibleAgents = agents.filter(
     (agent) =>
       !agent.archived &&
-      (!normalizedQuery ||
-        `${agent.name} ${agent.title}`.toLowerCase().includes(normalizedQuery))
+      (!normalizedQuery || `${agent.name} ${agent.title}`.toLowerCase().includes(normalizedQuery))
   );
   const directConversations = conversations.filter((conversation) => !conversation.agentId);
 
@@ -144,7 +141,9 @@ export function ConversationSidebar() {
                   onClick={() => selectConversation(conversation.id)}
                 >
                   <BotIcon className="w-4 h-4 shrink-0 opacity-70" />
-                  <span className="flex-1 truncate text-xs">{conversation.title || 'Untitled'}</span>
+                  <span className="flex-1 truncate text-xs">
+                    {conversation.title || 'Untitled'}
+                  </span>
                   <button
                     className="opacity-0 group-hover:opacity-100 text-content-faint hover:text-red-300 transition-opacity"
                     onClick={(event) => {

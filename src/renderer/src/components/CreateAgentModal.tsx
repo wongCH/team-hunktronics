@@ -168,7 +168,11 @@ export function CreateAgentModal({
                   : 'border-border text-content-muted hover:border-borderStrong'
               )}
             >
-              {t === 'orchestrator' ? '◆ Orchestrator' : t === 'team-lead' ? '◇ Team lead' : '◈ Specialist'}
+              {t === 'orchestrator'
+                ? '◆ Orchestrator'
+                : t === 'team-lead'
+                  ? '◇ Team lead'
+                  : '◈ Specialist'}
             </button>
           ))}
         </div>

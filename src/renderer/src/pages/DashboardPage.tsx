@@ -19,7 +19,10 @@ function StatCard({
     <div className="panel bg-surface p-4">
       <div className="text-[11px] uppercase tracking-wider text-content-faint">{label}</div>
       <div
-        className={clsx('font-semibold mt-1 truncate', big ? 'text-2xl text-neon' : 'text-sm text-content')}
+        className={clsx(
+          'font-semibold mt-1 truncate',
+          big ? 'text-2xl text-neon' : 'text-sm text-content'
+        )}
       >
         {value}
       </div>
@@ -94,7 +97,10 @@ export function DashboardPage() {
                 return (
                   <div
                     key={c.id}
-                    className={clsx('panel bg-surface p-4 flex items-center gap-3', isActive && 'border-neon/40')}
+                    className={clsx(
+                      'panel bg-surface p-4 flex items-center gap-3',
+                      isActive && 'border-neon/40'
+                    )}
                   >
                     <div className="w-10 h-10 rounded-lg bg-neon/10 border border-neon/30 flex items-center justify-center text-neon shrink-0">
                       ◈
@@ -109,7 +115,9 @@ export function DashboardPage() {
                           <CheckIcon className="w-3 h-3" /> key
                         </span>
                       ) : (
-                        <span className="chip !py-0.5 border-amber-500/40 text-amber-300">no key</span>
+                        <span className="chip !py-0.5 border-amber-500/40 text-amber-300">
+                          no key
+                        </span>
                       ))}
                     <button className="btn-primary !py-1.5" onClick={() => void openChat(c.id)}>
                       Chat
@@ -122,7 +130,9 @@ export function DashboardPage() {
 
           <h2 className="text-sm font-semibold mb-3">Recent conversations</h2>
           {conversations.length === 0 ? (
-            <p className="text-sm text-content-faint">No conversations yet. Start a new chat to begin.</p>
+            <p className="text-sm text-content-faint">
+              No conversations yet. Start a new chat to begin.
+            </p>
           ) : (
             <div className="space-y-1.5">
               {conversations.slice(0, 6).map((c) => (

@@ -10,7 +10,8 @@ import type {
 import { PROVIDER_META } from '@shared/types';
 import { api } from '@/lib/api';
 
-export type Page = 'dashboard' | 'agents' | 'tasks' | 'chat' | 'memory' | 'operations' | 'data' | 'mcp' | 'settings';
+export type Page =
+  'dashboard' | 'agents' | 'tasks' | 'chat' | 'memory' | 'operations' | 'data' | 'mcp' | 'settings';
 
 interface AppState {
   ready: boolean;

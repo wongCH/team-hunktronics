@@ -39,7 +39,9 @@ export function validateTeam(agents: AgentConfig[]): void {
   const byId = new Map(active.map((agent) => [agent.id, agent]));
   for (const agent of active) {
     if (agent.role === 'specialist' && agent.tools.includes('code')) {
-      throw new Error('Specialists cannot receive the code execution tool. Delegate execution to a lead.');
+      throw new Error(
+        'Specialists cannot receive the code execution tool. Delegate execution to a lead.'
+      );
     }
     if (agent.id === root.id) continue;
     if (!agent.reportsTo) throw new Error(`${agent.name} must report to an active manager.`);

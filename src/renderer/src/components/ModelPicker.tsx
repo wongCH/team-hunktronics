@@ -4,15 +4,8 @@ import { useAppStore } from '@/store/useAppStore';
 import { CheckIcon, ChevronDownIcon, RefreshIcon } from './icons';
 
 export function ModelPicker() {
-  const {
-    models,
-    modelsLoading,
-    modelsError,
-    settings,
-    connections,
-    setActiveModel,
-    loadModels
-  } = useAppStore();
+  const { models, modelsLoading, modelsError, settings, connections, setActiveModel, loadModels } =
+    useAppStore();
 
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
@@ -35,8 +28,7 @@ export function ModelPicker() {
     () =>
       q
         ? models.filter(
-            (m) =>
-              m.id.toLowerCase().includes(q) || (m.label ?? '').toLowerCase().includes(q)
+            (m) => m.id.toLowerCase().includes(q) || (m.label ?? '').toLowerCase().includes(q)
           )
         : models,
     [models, q]
@@ -123,7 +115,9 @@ export function ModelPicker() {
 
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t border-border">
             <span className="text-[11px] text-content-faint truncate">
-              {modelsError ? 'List unavailable — type a name' : `${models.length} model${models.length === 1 ? '' : 's'}`}
+              {modelsError
+                ? 'List unavailable — type a name'
+                : `${models.length} model${models.length === 1 ? '' : 's'}`}
             </span>
             <button
               type="button"

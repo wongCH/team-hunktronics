@@ -1,10 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import type {
-  AgentConfig,
-  Approval,
-  ToolAction,
-  ToolActionRequest
-} from '@shared/types';
+import type { AgentConfig, Approval, ToolAction, ToolActionRequest } from '@shared/types';
 
 const SENSITIVE_KEY = /token|secret|password|api[-_]?key|authorization|cookie/i;
 
@@ -37,7 +32,9 @@ export class ToolPolicyBroker {
     this.now = deps.now ?? Date.now;
   }
 
-  async authorize(request: ToolActionRequest): Promise<{ action: ToolAction; approval?: Approval }> {
+  async authorize(
+    request: ToolActionRequest
+  ): Promise<{ action: ToolAction; approval?: Approval }> {
     const agent = await this.deps.getAgent(request.agentId);
     if (!agent) throw new Error('Agent not found.');
     const now = this.now();

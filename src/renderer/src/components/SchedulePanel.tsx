@@ -102,7 +102,11 @@ export function SchedulePanel() {
             Focused agent jobs run while this desktop application is open. Failures do not cascade.
           </p>
         </div>
-        <button className="btn-outline !px-2.5" title="Refresh schedules" onClick={() => void load()}>
+        <button
+          className="btn-outline !px-2.5"
+          title="Refresh schedules"
+          onClick={() => void load()}
+        >
           <RefreshIcon className="w-4 h-4" />
         </button>
         <button
@@ -149,26 +153,36 @@ export function SchedulePanel() {
                   return (
                     <tr key={schedule.id} className="border-b border-border/70 last:border-0">
                       <td className="px-4 py-3">
-                        <button className="text-left hover:text-neon" onClick={() => setEditing(schedule)}>
+                        <button
+                          className="text-left hover:text-neon"
+                          onClick={() => setEditing(schedule)}
+                        >
                           <div className="font-medium">{schedule.name}</div>
                           <div className="text-[10px] text-content-faint mt-0.5">
                             {schedule.enabled ? 'Enabled' : 'Disabled'}
                           </div>
                         </button>
                       </td>
-                      <td className="px-4 py-3 text-content-muted">{agent?.name ?? 'Missing agent'}</td>
+                      <td className="px-4 py-3 text-content-muted">
+                        {agent?.name ?? 'Missing agent'}
+                      </td>
                       <td className="px-4 py-3 font-mono text-content-muted">
                         {schedule.cron}
-                        <div className="text-[10px] text-content-faint mt-0.5">{schedule.timeZone}</div>
+                        <div className="text-[10px] text-content-faint mt-0.5">
+                          {schedule.timeZone}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-content-muted whitespace-nowrap">
-                        {schedule.enabled ? new Date(schedule.nextRunAt).toLocaleString() : 'Paused'}
+                        {schedule.enabled
+                          ? new Date(schedule.nextRunAt).toLocaleString()
+                          : 'Paused'}
                       </td>
                       <td className="px-4 py-3">
                         <span
                           className={clsx(
                             'chip !py-0.5 capitalize',
-                            schedule.lastRunStatus === 'succeeded' && 'border-emerald-500/40 text-emerald-300',
+                            schedule.lastRunStatus === 'succeeded' &&
+                              'border-emerald-500/40 text-emerald-300',
                             schedule.lastRunStatus === 'failed' && 'border-red-500/40 text-red-300',
                             schedule.lastRunStatus === 'running' && 'border-neon/40 text-neon'
                           )}
@@ -176,14 +190,20 @@ export function SchedulePanel() {
                           {schedule.lastRunStatus}
                         </span>
                         {schedule.lastError && (
-                          <div className="text-[10px] text-red-300 mt-1 max-w-48 truncate" title={schedule.lastError}>
+                          <div
+                            className="text-[10px] text-red-300 mt-1 max-w-48 truncate"
+                            title={schedule.lastError}
+                          >
                             {schedule.lastError}
                           </div>
                         )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-2">
-                          <button className="btn-outline !py-1" onClick={() => void toggle(schedule)}>
+                          <button
+                            className="btn-outline !py-1"
+                            onClick={() => void toggle(schedule)}
+                          >
                             {schedule.enabled ? 'Pause' : 'Enable'}
                           </button>
                           <button
@@ -191,7 +211,9 @@ export function SchedulePanel() {
                             disabled={busyId === schedule.id || Boolean(schedule.currentRunId)}
                             onClick={() => void runNow(schedule)}
                           >
-                            {busyId === schedule.id || schedule.currentRunId ? 'Running…' : 'Run now'}
+                            {busyId === schedule.id || schedule.currentRunId
+                              ? 'Running…'
+                              : 'Run now'}
                           </button>
                         </div>
                       </td>
@@ -238,14 +260,20 @@ function ScheduleModal({
       footer={
         <div className="flex items-center gap-2 w-full">
           {onDelete && (
-            <button className="btn-danger !px-2.5" title="Delete schedule" onClick={() => void onDelete(schedule.id)}>
+            <button
+              className="btn-danger !px-2.5"
+              title="Delete schedule"
+              onClick={() => void onDelete(schedule.id)}
+            >
               <TrashIcon className="w-4 h-4" />
             </button>
           )}
           <div className="flex-1" />
           <button
             className="btn-primary"
-            disabled={!draft.name.trim() || !draft.agentId || !draft.prompt.trim() || !draft.cron.trim()}
+            disabled={
+              !draft.name.trim() || !draft.agentId || !draft.prompt.trim() || !draft.cron.trim()
+            }
             onClick={() => void onSave(draft)}
           >
             Save schedule
@@ -256,30 +284,64 @@ function ScheduleModal({
       <div className="space-y-4">
         <div>
           <label className="label">Name</label>
-          <input className="field" autoFocus value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Daily research scan" />
+          <input
+            className="field"
+            autoFocus
+            value={draft.name}
+            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            placeholder="Daily research scan"
+          />
         </div>
         <div>
           <label className="label">Agent</label>
-          <select className="field cursor-pointer" value={draft.agentId} onChange={(event) => setDraft({ ...draft, agentId: event.target.value })}>
-            {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} · {agent.role}</option>)}
+          <select
+            className="field cursor-pointer"
+            value={draft.agentId}
+            onChange={(event) => setDraft({ ...draft, agentId: event.target.value })}
+          >
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name} · {agent.role}
+              </option>
+            ))}
           </select>
         </div>
         <div>
           <label className="label">Focused prompt</label>
-          <textarea className="field min-h-28" value={draft.prompt} onChange={(event) => setDraft({ ...draft, prompt: event.target.value })} placeholder="Fetch one input, make one decision, and write one review-ready result." />
+          <textarea
+            className="field min-h-28"
+            value={draft.prompt}
+            onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+            placeholder="Fetch one input, make one decision, and write one review-ready result."
+          />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="label">Cron expression</label>
-            <input className="field font-mono" value={draft.cron} onChange={(event) => setDraft({ ...draft, cron: event.target.value })} placeholder="0 9 * * *" />
+            <input
+              className="field font-mono"
+              value={draft.cron}
+              onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
+              placeholder="0 9 * * *"
+            />
           </div>
           <div>
             <label className="label">Timezone</label>
-            <input className="field" value={draft.timeZone} onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })} placeholder="UTC" />
+            <input
+              className="field"
+              value={draft.timeZone}
+              onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })}
+              placeholder="UTC"
+            />
           </div>
         </div>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="accent-neon" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} />
+          <input
+            type="checkbox"
+            className="accent-neon"
+            checked={draft.enabled}
+            onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
+          />
           Enabled while the application is open
         </label>
       </div>

@@ -11,9 +11,7 @@ export function ChatView({ compact = false }: { compact?: boolean }) {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const selectedAgentId = useChatStore((s) => s.selectedAgentId);
   const agents = useAgentStore((s) => s.agents);
-  const selectedAgent = agents.find(
-    (agent) => agent.id === selectedAgentId && !agent.archived
-  );
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId && !agent.archived);
 
   const activeConn = connections.find(
     (c) => c.id === (selectedAgent?.connectionId ?? settings?.activeConnectionId)

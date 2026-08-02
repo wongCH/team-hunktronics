@@ -11,7 +11,10 @@ describe('assembleContext', () => {
       history: [{ role: 'assistant', content: 'Earlier response' }],
       userContent: 'Research this topic.'
     });
-    expect(result.messages[0]).toEqual({ role: 'system', content: 'You are a research specialist.' });
+    expect(result.messages[0]).toEqual({
+      role: 'system',
+      content: 'You are a research specialist.'
+    });
     expect(result.messages[1].content).toContain('## Human LLM Wiki');
     expect(result.messages[1].content).toContain('Name: Ada');
     expect(result.messages[2].content).toContain('## Team Memory');

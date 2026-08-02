@@ -61,7 +61,9 @@ async function main(): Promise<void> {
 
   const meta = PROVIDER_META[conn.providerType];
   console.log(`\n▶ Connection : ${conn.label}  [${conn.providerType}]`);
-  console.log(`  Encryption : ${vault.isAvailable() ? 'available' : 'UNAVAILABLE'} (${vault.backendName()})`);
+  console.log(
+    `  Encryption : ${vault.isAvailable() ? 'available' : 'UNAVAILABLE'} (${vault.backendName()})`
+  );
 
   const needsCred = meta.needsKey || meta.supportsDeviceFlow;
   const apiKey = needsCred ? await vault.getSecret(conn.id) : null;
@@ -81,14 +83,20 @@ async function main(): Promise<void> {
   try {
     const models = await provider.listModels(ctx);
     firstModel = models[0]?.id;
-    console.log(`  ${models.length} model(s). Sample: ${models.slice(0, 8).map((m) => m.id).join(', ')}`);
+    console.log(
+      `  ${models.length} model(s). Sample: ${models
+        .slice(0, 8)
+        .map((m) => m.id)
+        .join(', ')}`
+    );
   } catch (err) {
     console.log(`  Could not list models: ${(err as Error).message}`);
   }
 
   const model =
     arg('model') ?? conn.defaultModel ?? firstModel ?? meta.suggestedModels?.[0] ?? 'gpt-4o';
-  const prompt = arg('prompt') ?? 'Reply with a short one-sentence greeting and name the model you are.';
+  const prompt =
+    arg('prompt') ?? 'Reply with a short one-sentence greeting and name the model you are.';
 
   console.log(`\n▶ Sending message   model=${model}`);
   console.log(`  Prompt: ${prompt}`);
@@ -104,7 +112,12 @@ async function main(): Promise<void> {
       [{ role: 'user', content: prompt }],
       undefined,
       controller.signal,
-      { onChunk: (delta) => { process.stdout.write(delta); full += delta; } }
+      {
+        onChunk: (delta) => {
+          process.stdout.write(delta);
+          full += delta;
+        }
+      }
     );
   } catch (err) {
     console.error(`\n\n❌ Chat failed: ${(err as Error).message}`);
@@ -121,7 +134,10 @@ async function main(): Promise<void> {
   return void app.exit(2);
 }
 
-app.whenReady().then(main).catch((err) => {
-  console.error('\n❌ ERROR:', err?.message ?? err);
-  app.exit(1);
-});
+app
+  .whenReady()
+  .then(main)
+  .catch((err) => {
+    console.error('\n❌ ERROR:', err?.message ?? err);
+    app.exit(1);
+  });

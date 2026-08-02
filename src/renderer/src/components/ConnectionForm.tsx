@@ -84,15 +84,17 @@ export function ConnectionForm({
       setTest(await testConnection(initial.id));
     });
 
-  const onSave = () => run(async () => {
-    await persist();
-    onDone();
-  });
+  const onSave = () =>
+    run(async () => {
+      await persist();
+      onDone();
+    });
 
-  const onDelete = () => run(async () => {
-    await deleteConnection(initial.id);
-    onDone();
-  });
+  const onDelete = () =>
+    run(async () => {
+      await deleteConnection(initial.id);
+      onDone();
+    });
 
   const showCredentials = meta.needsKey || meta.supportsDeviceFlow;
 
@@ -178,7 +180,11 @@ export function ConnectionForm({
                   {showKey ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
                 </button>
               </div>
-              <button className="btn-primary" onClick={onSaveKey} disabled={busy || !keyInput.trim()}>
+              <button
+                className="btn-primary"
+                onClick={onSaveKey}
+                disabled={busy || !keyInput.trim()}
+              >
                 Save key
               </button>
             </div>
@@ -203,7 +209,9 @@ export function ConnectionForm({
 
           {deviceCode && (
             <div className="rounded-lg border border-neon/40 bg-neon/5 p-3 text-sm">
-              <p className="text-content-muted text-xs mb-1">Enter this code at {deviceCode.verificationUri}:</p>
+              <p className="text-content-muted text-xs mb-1">
+                Enter this code at {deviceCode.verificationUri}:
+              </p>
               <div className="flex items-center gap-3">
                 <span className="font-mono text-lg tracking-[0.3em] text-neon neon-text">
                   {deviceCode.userCode}

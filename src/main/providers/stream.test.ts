@@ -28,7 +28,10 @@ describe('streamLines', () => {
   });
 
   it('reassembles lines split across chunk boundaries', async () => {
-    expect(await collect(streamLines(body(['he', 'llo\nwor', 'ld\n'])))).toEqual(['hello', 'world']);
+    expect(await collect(streamLines(body(['he', 'llo\nwor', 'ld\n'])))).toEqual([
+      'hello',
+      'world'
+    ]);
   });
 
   it('emits a trailing line with no final newline', async () => {

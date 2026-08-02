@@ -44,7 +44,8 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
 
     const unsubscribe = api.runs.onEvent((event) => {
       if (event.run.agentId !== agent.id) return;
-      if (event.run.id !== runIdRef.current && event.run.idempotencyKey !== pendingKeyRef.current) return;
+      if (event.run.id !== runIdRef.current && event.run.idempotencyKey !== pendingKeyRef.current)
+        return;
       runIdRef.current = event.run.id;
       setRunId(event.run.id);
       if (event.type === 'chunk' && event.delta) {
@@ -58,7 +59,10 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
           return { ...current, messages, updatedAt: Date.now() };
         });
       }
-      if (event.type === 'state' && ['completed', 'failed', 'cancelled'].includes(event.run.status)) {
+      if (
+        event.type === 'state' &&
+        ['completed', 'failed', 'cancelled'].includes(event.run.status)
+      ) {
         runIdRef.current = null;
         pendingKeyRef.current = null;
         setRunId(null);
@@ -129,18 +133,36 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
         {!ready ? (
-          <div className="h-full grid place-items-center text-center text-sm text-content-faint">Assign a connection and model in Configure.</div>
+          <div className="h-full grid place-items-center text-center text-sm text-content-faint">
+            Assign a connection and model in Configure.
+          </div>
         ) : !conversation?.messages.length ? (
-          <div className="h-full grid place-items-center text-center text-sm text-content-faint">Message {agent.name} using its character and managed memory.</div>
+          <div className="h-full grid place-items-center text-center text-sm text-content-faint">
+            Message {agent.name} using its character and managed memory.
+          </div>
         ) : (
           <div className="max-w-2xl mx-auto space-y-4">
             {conversation.messages.map((message, index) => (
-              <div key={`${message.role}-${index}`} className={clsx('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}>
-                <div className={clsx('max-w-[80%] rounded-lg px-4 py-2.5 text-sm border', message.role === 'user' ? 'bg-white/[0.04] border-border' : 'bg-surface border-border')}>
+              <div
+                key={`${message.role}-${index}`}
+                className={clsx('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}
+              >
+                <div
+                  className={clsx(
+                    'max-w-[80%] rounded-lg px-4 py-2.5 text-sm border',
+                    message.role === 'user'
+                      ? 'bg-white/[0.04] border-border'
+                      : 'bg-surface border-border'
+                  )}
+                >
                   {message.content === '' && streaming ? (
                     <span className="inline-block w-2 h-4 bg-neon animate-blink align-middle" />
                   ) : (
-                    <div className="prose-acp"><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{message.content}</Markdown></div>
+                    <div className="prose-acp">
+                      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+                        {message.content}
+                      </Markdown>
+                    </div>
                   )}
                 </div>
               </div>
@@ -150,7 +172,11 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
         )}
       </div>
 
-      {error && <div className="mx-5 mb-2 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">{error}</div>}
+      {error && (
+        <div className="mx-5 mb-2 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+          {error}
+        </div>
+      )}
       <div className="border-t border-border p-3">
         <div className="max-w-2xl mx-auto flex items-end gap-2 panel bg-overlay p-2">
           <textarea
@@ -168,9 +194,17 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
             }}
           />
           {streaming ? (
-            <button className="btn-danger" onClick={stop} disabled={!runId}><StopIcon className="w-4 h-4" /> Stop</button>
+            <button className="btn-danger" onClick={stop} disabled={!runId}>
+              <StopIcon className="w-4 h-4" /> Stop
+            </button>
           ) : (
-            <button className="btn-primary" onClick={() => void send()} disabled={!ready || !text.trim()}><SendIcon className="w-4 h-4" /></button>
+            <button
+              className="btn-primary"
+              onClick={() => void send()}
+              disabled={!ready || !text.trim()}
+            >
+              <SendIcon className="w-4 h-4" />
+            </button>
           )}
         </div>
       </div>

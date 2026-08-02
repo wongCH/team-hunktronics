@@ -26,7 +26,10 @@ describe('team graph', () => {
   it('migrates workers and derives direct reports from one canonical edge', () => {
     const team = normalizeTeam([
       agent({ delegatesTo: ['legacy-worker'] }),
-      { ...agent({ id: 'legacy-worker', name: 'Legacy', role: 'specialist' }), role: 'worker' } as never
+      {
+        ...agent({ id: 'legacy-worker', name: 'Legacy', role: 'specialist' }),
+        role: 'worker'
+      } as never
     ]);
 
     expect(team[1]).toMatchObject({ role: 'specialist', reportsTo: 'root' });

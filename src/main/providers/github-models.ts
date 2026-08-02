@@ -34,7 +34,9 @@ export class GitHubModelsProvider implements Provider {
     const json = (await res.json()) as CatalogModel[];
     const list = Array.isArray(json) ? json : [];
     return list
-      .filter((m) => !m.supported_output_modalities || m.supported_output_modalities.includes('text'))
+      .filter(
+        (m) => !m.supported_output_modalities || m.supported_output_modalities.includes('text')
+      )
       .map((m) => ({ id: m.id, label: m.name }))
       .sort((a, b) => a.id.localeCompare(b.id));
   }

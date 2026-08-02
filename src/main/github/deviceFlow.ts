@@ -74,7 +74,10 @@ export function startDeviceFlow(opts: {
 
       const tokenRes = await fetch(ACCESS_TOKEN_URL, {
         method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/x-www-form-urlencoded'
+        },
         body: new URLSearchParams({
           client_id: opts.clientId,
           device_code: code.device_code,

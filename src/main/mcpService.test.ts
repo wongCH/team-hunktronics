@@ -51,7 +51,9 @@ afterEach(() => {
 
 describe('parseRpcBody', () => {
   it('parses a plain JSON body', () => {
-    expect(parseRpcBody('{"id":1,"result":{"ok":true}}')).toEqual([{ id: 1, result: { ok: true } }]);
+    expect(parseRpcBody('{"id":1,"result":{"ok":true}}')).toEqual([
+      { id: 1, result: { ok: true } }
+    ]);
   });
 
   it('parses JSON-RPC messages out of an SSE stream', () => {
@@ -112,13 +114,20 @@ describe('isToolAllowed', () => {
 
 describe('flattenToolContent', () => {
   it('joins text content blocks', () => {
-    expect(flattenToolContent({ content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] })).toBe(
-      'a\n\nb'
-    );
+    expect(
+      flattenToolContent({
+        content: [
+          { type: 'text', text: 'a' },
+          { type: 'text', text: 'b' }
+        ]
+      })
+    ).toBe('a\n\nb');
   });
 
   it('falls back to structured content', () => {
-    expect(flattenToolContent({ content: [], structuredContent: { count: 2 } })).toBe('{"count":2}');
+    expect(flattenToolContent({ content: [], structuredContent: { count: 2 } })).toBe(
+      '{"count":2}'
+    );
   });
 });
 
@@ -166,7 +175,11 @@ describe('testMcpServer over streamable HTTP', () => {
           versions.push(version);
           if (version !== '2024-11-05') return new Response('unsupported', { status: 400 });
           return response(
-            sse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'Legacy' } } })
+            sse({
+              jsonrpc: '2.0',
+              id: 1,
+              result: { protocolVersion: '2024-11-05', serverInfo: { name: 'Legacy' } }
+            })
           );
         }
         if (body.includes('notifications/initialized')) return new Response(null, { status: 202 });
@@ -342,7 +355,11 @@ describe('McpHub', () => {
     stubLearnServer(['microsoft_docs_search']);
     const hub = new McpHub(async () => [httpServer()]);
 
-    await Promise.all([hub.listTools(), hub.listTools(), hub.callTool('server-1', 'microsoft_docs_search', {})]);
+    await Promise.all([
+      hub.listTools(),
+      hub.listTools(),
+      hub.callTool('server-1', 'microsoft_docs_search', {})
+    ]);
 
     const initializes = (
       fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }
@@ -367,7 +384,9 @@ describe('McpHub', () => {
           return response(sse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'search' }] } }));
         }
         if (expire) return new Response('gone', { status: 404 });
-        return response(sse({ jsonrpc: '2.0', id: 3, result: { content: [{ type: 'text', text: 'ok' }] } }));
+        return response(
+          sse({ jsonrpc: '2.0', id: 3, result: { content: [{ type: 'text', text: 'ok' }] } })
+        );
       })
     );
     const hub = new McpHub(async () => [httpServer()]);

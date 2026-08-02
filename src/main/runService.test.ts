@@ -54,7 +54,8 @@ function agent(): AgentConfig {
 }
 
 describe('parseMcpCallRequest', () => {
-  const envelope = '<mcp-call>{"calls":[{"serverId":"s1","tool":"fetch","arguments":{"a":1}}]}</mcp-call>';
+  const envelope =
+    '<mcp-call>{"calls":[{"serverId":"s1","tool":"fetch","arguments":{"a":1}}]}</mcp-call>';
 
   it('returns none for an ordinary answer', () => {
     expect(parseMcpCallRequest('Here are your three latest emails.')).toEqual({ kind: 'none' });
@@ -1490,9 +1491,7 @@ describe('RunService', () => {
 
     it('executes a tool round and feeds the result back to the model', async () => {
       const listMcpTools = async () => ({
-        tools: [
-          { serverId: 'server-1', serverLabel: 'Microsoft Work IQ', name: 'fetch' }
-        ],
+        tools: [{ serverId: 'server-1', serverLabel: 'Microsoft Work IQ', name: 'fetch' }],
         errors: []
       });
       const callMcpTool = vi.fn(async () => ({ ok: true, content: 'Subject: Budget review' }));
@@ -1527,7 +1526,9 @@ describe('RunService', () => {
         tool: 'fetch',
         arguments: { path: '/me/messages' }
       });
-      expect(executions[0].messages.some((m) => m.content.includes('MCP tool transport'))).toBe(true);
+      expect(executions[0].messages.some((m) => m.content.includes('MCP tool transport'))).toBe(
+        true
+      );
       const followUp = executions[1].messages.at(-1)!.content;
       expect(followUp).toContain('MCP tool results');
       expect(followUp).toContain('Subject: Budget review');
@@ -1733,7 +1734,9 @@ describe('RunService', () => {
       });
 
       await vi.waitFor(() => expect(execution).toBeDefined());
-      const instructions = execution!.messages.find((m) => m.content.includes('MCP tool transport'))!;
+      const instructions = execution!.messages.find((m) =>
+        m.content.includes('MCP tool transport')
+      )!;
       expect(instructions.content).toContain('No MCP tools are reachable');
       expect(instructions.content).toContain('Authentication required');
     });

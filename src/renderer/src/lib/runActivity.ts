@@ -30,7 +30,8 @@ export function mergeRunActivity(
     if (
       !existing ||
       run.updatedAt > existing.updatedAt ||
-      (run.updatedAt === existing.updatedAt && STATUS_ORDER[run.status] >= STATUS_ORDER[existing.status])
+      (run.updatedAt === existing.updatedAt &&
+        STATUS_ORDER[run.status] >= STATUS_ORDER[existing.status])
     ) {
       next.set(run.id, run);
     }
@@ -85,7 +86,9 @@ export function getEdgeActivity(
       const current = edges.get(edgeId);
       edges.set(edgeId, {
         direction:
-          current && current.direction !== branch.direction ? 'both' : current?.direction ?? branch.direction,
+          current && current.direction !== branch.direction
+            ? 'both'
+            : (current?.direction ?? branch.direction),
         branchRunIds: [...(current?.branchRunIds ?? []), branch.branchRunId]
       });
     }

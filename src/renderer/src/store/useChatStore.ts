@@ -110,7 +110,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return;
       }
 
-      if (event.type === 'state' && ['completed', 'failed', 'cancelled'].includes(event.run.status)) {
+      if (
+        event.type === 'state' &&
+        ['completed', 'failed', 'cancelled'].includes(event.run.status)
+      ) {
         set({
           error: event.run.status === 'failed' ? event.run.error : null,
           isStreaming: false,
@@ -227,10 +230,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((s) => ({
       conversations,
       activeId: s.activeId === id ? (conversations[0]?.id ?? null) : s.activeId,
-      selectedAgentId:
-        s.activeId === id
-          ? (conversations[0]?.agentId ?? null)
-          : s.selectedAgentId
+      selectedAgentId: s.activeId === id ? (conversations[0]?.agentId ?? null) : s.selectedAgentId
     }));
   },
 
@@ -241,7 +241,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const app = useAppStore.getState();
     const selectedAgentId = get().selectedAgentId;
     const selectedAgent = selectedAgentId
-      ? useAgentStore.getState().agents.find((agent) => agent.id === selectedAgentId && !agent.archived)
+      ? useAgentStore
+          .getState()
+          .agents.find((agent) => agent.id === selectedAgentId && !agent.archived)
       : undefined;
     if (selectedAgentId && !selectedAgent) {
       set({ error: 'The selected agent is no longer available.' });

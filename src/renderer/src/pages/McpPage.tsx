@@ -206,11 +206,11 @@ export function McpPage() {
             <div className="flex-1">
               <h1 className="text-2xl font-semibold mb-1">MCP Servers</h1>
               <p className="text-content-muted text-sm">
-                Connect Model Context Protocol servers — Microsoft Work IQ for your mail,
-                meetings and Teams messages, or Microsoft Learn for documentation. Grant an
-                agent the <span className="font-mono text-xs">MCP server</span> tool and it can
-                call these tools during a run. Calls a server does not declare read-only need
-                approval in Operations unless the agent is set to autonomous.
+                Connect Model Context Protocol servers — Microsoft Work IQ for your mail, meetings
+                and Teams messages, or Microsoft Learn for documentation. Grant an agent the{' '}
+                <span className="font-mono text-xs">MCP server</span> tool and it can call these
+                tools during a run. Calls a server does not declare read-only need approval in
+                Operations unless the agent is set to autonomous.
               </p>
             </div>
             {!draft && (
@@ -324,9 +324,7 @@ export function McpPage() {
                   id="mcp-env"
                   className="field font-mono text-xs min-h-[76px]"
                   placeholder={
-                    draft.transport === 'http'
-                      ? 'Authorization=Bearer <token>'
-                      : 'API_KEY=your-key'
+                    draft.transport === 'http' ? 'Authorization=Bearer <token>' : 'API_KEY=your-key'
                   }
                   value={draft.env}
                   onChange={(e) => setDraft({ ...draft, env: e.currentTarget.value })}
@@ -447,8 +445,8 @@ export function McpPage() {
               ))}
               {mcpServers.length === 0 && (
                 <p className="px-4 py-5 text-xs text-content-faint">
-                  No MCP servers yet. Add one to extend your agents with external tools — start
-                  with the Microsoft Work IQ preset to reach your mail and calendar.
+                  No MCP servers yet. Add one to extend your agents with external tools — start with
+                  the Microsoft Work IQ preset to reach your mail and calendar.
                 </p>
               )}
             </div>
@@ -464,9 +462,7 @@ function TestResultCard({ result }: { result: McpTestResult }) {
     <div
       className={clsx(
         'rounded-lg border p-3 text-xs space-y-1.5',
-        result.ok
-          ? 'border-emerald-500/40 bg-emerald-500/10'
-          : 'border-red-500/40 bg-red-500/10'
+        result.ok ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-red-500/40 bg-red-500/10'
       )}
     >
       <div className={clsx('font-medium', result.ok ? 'text-emerald-300' : 'text-red-300')}>

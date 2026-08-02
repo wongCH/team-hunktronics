@@ -15,9 +15,7 @@ export function TopBar() {
   const isStreaming = useChatStore((state) => state.isStreaming);
   const newConversation = useChatStore((state) => state.newConversation);
   const clearConversation = useChatStore((state) => state.clearConversation);
-  const selectedAgent = agents.find(
-    (agent) => agent.id === selectedAgentId && !agent.archived
-  );
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId && !agent.archived);
   const activeConversation = conversations.find((conversation) => conversation.id === activeId);
 
   const activeConnectionId = selectedAgent?.connectionId ?? settings?.activeConnectionId;

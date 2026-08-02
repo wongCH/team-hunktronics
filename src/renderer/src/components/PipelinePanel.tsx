@@ -115,10 +115,15 @@ export function PipelinePanel({ agents }: { agents: AgentConfig[] }) {
         <div className="flex-1">
           <h2 className="text-sm font-semibold">Agent pipelines</h2>
           <p className="text-[11px] text-content-muted mt-0.5">
-            Leads delegate bounded sequential stages to direct reports; every brief and output is preserved.
+            Leads delegate bounded sequential stages to direct reports; every brief and output is
+            preserved.
           </p>
         </div>
-        <button className="btn-outline !px-2.5" title="Refresh pipelines" onClick={() => void load()}>
+        <button
+          className="btn-outline !px-2.5"
+          title="Refresh pipelines"
+          onClick={() => void load()}
+        >
           <RefreshIcon className="w-4 h-4" />
         </button>
         <button
@@ -156,11 +161,15 @@ export function PipelinePanel({ agents }: { agents: AgentConfig[] }) {
                 >
                   <div className="text-sm font-medium">{pipeline.name}</div>
                   <div className="text-[10px] text-content-faint mt-0.5">
-                    {pipeline.stages.length} stages · {agents.find((agent) => agent.id === pipeline.ownerAgentId)?.name ?? 'Missing owner'}
+                    {pipeline.stages.length} stages ·{' '}
+                    {agents.find((agent) => agent.id === pipeline.ownerAgentId)?.name ??
+                      'Missing owner'}
                   </div>
                 </button>
               ))}
-              {pipelines.length === 0 && <p className="text-xs text-content-faint px-2 py-4">No pipelines defined.</p>}
+              {pipelines.length === 0 && (
+                <p className="text-xs text-content-faint px-2 py-4">No pipelines defined.</p>
+              )}
             </div>
           </div>
           <div>
@@ -197,11 +206,19 @@ export function PipelinePanel({ agents }: { agents: AgentConfig[] }) {
                 <div className="flex-1">
                   <h2 className="text-xl font-semibold">{selectedPipeline.name}</h2>
                   <p className="text-xs text-content-muted mt-1">
-                    Owner: {agents.find((agent) => agent.id === selectedPipeline.ownerAgentId)?.name ?? 'Missing owner'}
+                    Owner:{' '}
+                    {agents.find((agent) => agent.id === selectedPipeline.ownerAgentId)?.name ??
+                      'Missing owner'}
                   </p>
                 </div>
-                <button className="btn-outline" onClick={() => setEditing(selectedPipeline)}>Edit</button>
-                <button className="btn-primary" disabled={busy || !selectedPipeline.enabled} onClick={() => void start(selectedPipeline)}>
+                <button className="btn-outline" onClick={() => setEditing(selectedPipeline)}>
+                  Edit
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={busy || !selectedPipeline.enabled}
+                  onClick={() => void start(selectedPipeline)}
+                >
                   {busy ? 'Starting…' : 'Run pipeline'}
                 </button>
               </div>
@@ -209,12 +226,18 @@ export function PipelinePanel({ agents }: { agents: AgentConfig[] }) {
               <div className="grid gap-2">
                 {selectedPipeline.stages.map((stage, index) => (
                   <div key={stage.id} className="panel bg-surface px-4 py-3 flex gap-3">
-                    <span className="w-7 h-7 rounded-md bg-neon/10 text-neon grid place-items-center text-xs shrink-0">{index + 1}</span>
+                    <span className="w-7 h-7 rounded-md bg-neon/10 text-neon grid place-items-center text-xs shrink-0">
+                      {index + 1}
+                    </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{stage.name}</div>
-                      <div className="text-[11px] text-content-muted mt-1">{stage.instructions}</div>
+                      <div className="text-[11px] text-content-muted mt-1">
+                        {stage.instructions}
+                      </div>
                       <div className="text-[10px] text-content-faint mt-2">
-                        {agents.find((agent) => agent.id === stage.agentId)?.name ?? 'Missing agent'} · Output: {stage.expectedOutput}
+                        {agents.find((agent) => agent.id === stage.agentId)?.name ??
+                          'Missing agent'}{' '}
+                        · Output: {stage.expectedOutput}
                       </div>
                     </div>
                   </div>
@@ -225,21 +248,41 @@ export function PipelinePanel({ agents }: { agents: AgentConfig[] }) {
                 <div className="border-t border-border pt-5 space-y-4">
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm font-semibold flex-1">Execution review</h3>
-                    <span className={clsx('chip capitalize', selectedExecution.status === 'review' && 'border-emerald-500/40 text-emerald-300', selectedExecution.status === 'failed' && 'border-red-500/40 text-red-300', selectedExecution.status === 'running' && 'border-neon/40 text-neon')}>
+                    <span
+                      className={clsx(
+                        'chip capitalize',
+                        selectedExecution.status === 'review' &&
+                          'border-emerald-500/40 text-emerald-300',
+                        selectedExecution.status === 'failed' && 'border-red-500/40 text-red-300',
+                        selectedExecution.status === 'running' && 'border-neon/40 text-neon'
+                      )}
+                    >
                       {selectedExecution.status}
                     </span>
                   </div>
                   <p className="text-sm text-content-muted">{selectedExecution.goal}</p>
-                  {selectedExecution.error && <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">{selectedExecution.error}</div>}
+                  {selectedExecution.error && (
+                    <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+                      {selectedExecution.error}
+                    </div>
+                  )}
                   <div className="space-y-2">
                     {executionArtifacts.map((artifact) => {
-                      const stage = selectedPipeline.stages.find((item) => item.id === artifact.stageId);
+                      const stage = selectedPipeline.stages.find(
+                        (item) => item.id === artifact.stageId
+                      );
                       return (
-                        <details key={artifact.id} className="panel bg-surface px-4 py-3" open={artifact.kind === 'output'}>
+                        <details
+                          key={artifact.id}
+                          className="panel bg-surface px-4 py-3"
+                          open={artifact.kind === 'output'}
+                        >
                           <summary className="cursor-pointer text-xs font-medium">
                             {stage?.name ?? artifact.stageId} · {artifact.kind} v{artifact.version}
                           </summary>
-                          <pre className="mt-3 text-[11px] whitespace-pre-wrap break-words text-content-muted bg-black/20 border border-border rounded-md p-3 max-h-80 overflow-auto">{artifact.content || '(empty output)'}</pre>
+                          <pre className="mt-3 text-[11px] whitespace-pre-wrap break-words text-content-muted bg-black/20 border border-border rounded-md p-3 max-h-80 overflow-auto">
+                            {artifact.content || '(empty output)'}
+                          </pre>
                         </details>
                       );
                     })}
@@ -295,7 +338,10 @@ function PipelineModal({
     setDraft({ ...draft, stages: [...draft.stages, stage] });
   };
   const updateStage = (id: string, patch: Partial<PipelineStage>) =>
-    setDraft({ ...draft, stages: draft.stages.map((stage) => stage.id === id ? { ...stage, ...patch } : stage) });
+    setDraft({
+      ...draft,
+      stages: draft.stages.map((stage) => (stage.id === id ? { ...stage, ...patch } : stage))
+    });
   return (
     <Modal
       title={onDelete ? 'Edit pipeline' : 'New pipeline'}
@@ -303,28 +349,125 @@ function PipelineModal({
       wide
       footer={
         <div className="flex items-center gap-2 w-full">
-          {onDelete && <button className="btn-danger !px-2.5" title="Delete pipeline" onClick={() => void onDelete(pipeline.id)}><TrashIcon className="w-4 h-4" /></button>}
+          {onDelete && (
+            <button
+              className="btn-danger !px-2.5"
+              title="Delete pipeline"
+              onClick={() => void onDelete(pipeline.id)}
+            >
+              <TrashIcon className="w-4 h-4" />
+            </button>
+          )}
           <div className="flex-1" />
-          <button className="btn-primary" disabled={!draft.name.trim() || !draft.ownerAgentId || draft.stages.length === 0} onClick={() => void onSave(draft)}>Save pipeline</button>
+          <button
+            className="btn-primary"
+            disabled={!draft.name.trim() || !draft.ownerAgentId || draft.stages.length === 0}
+            onClick={() => void onSave(draft)}
+          >
+            Save pipeline
+          </button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
-          <div><label className="label">Name</label><input className="field" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></div>
-          <div><label className="label">Owner</label><select className="field cursor-pointer" value={draft.ownerAgentId} onChange={(event) => setDraft({ ...draft, ownerAgentId: event.target.value, stages: [] })}>{agents.filter((agent) => agent.role !== 'specialist').map((agent) => <option key={agent.id} value={agent.id}>{agent.name} · {agent.role}</option>)}</select></div>
+          <div>
+            <label className="label">Name</label>
+            <input
+              className="field"
+              value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </div>
+          <div>
+            <label className="label">Owner</label>
+            <select
+              className="field cursor-pointer"
+              value={draft.ownerAgentId}
+              onChange={(event) =>
+                setDraft({ ...draft, ownerAgentId: event.target.value, stages: [] })
+              }
+            >
+              {agents
+                .filter((agent) => agent.role !== 'specialist')
+                .map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name} · {agent.role}
+                  </option>
+                ))}
+            </select>
+          </div>
         </div>
-        <div className="flex items-center"><div className="flex-1"><h3 className="text-sm font-semibold">Stages</h3><p className="text-[11px] text-content-faint">One focused job per direct report, maximum eight.</p></div><button className="btn-outline" disabled={reports.length === 0 || draft.stages.length >= 8} onClick={addStage}><PlusIcon className="w-4 h-4" /> Add stage</button></div>
+        <div className="flex items-center">
+          <div className="flex-1">
+            <h3 className="text-sm font-semibold">Stages</h3>
+            <p className="text-[11px] text-content-faint">
+              One focused job per direct report, maximum eight.
+            </p>
+          </div>
+          <button
+            className="btn-outline"
+            disabled={reports.length === 0 || draft.stages.length >= 8}
+            onClick={addStage}
+          >
+            <PlusIcon className="w-4 h-4" /> Add stage
+          </button>
+        </div>
         <div className="space-y-3">
           {draft.stages.map((stage, index) => (
             <div key={stage.id} className="panel bg-overlay p-3 space-y-3">
-              <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-md bg-neon/10 text-neon grid place-items-center text-xs">{index + 1}</span><input className="field flex-1" value={stage.name} onChange={(event) => updateStage(stage.id, { name: event.target.value })} placeholder="Stage name" /><button className="btn-ghost !p-1.5" onClick={() => setDraft({ ...draft, stages: draft.stages.filter((item) => item.id !== stage.id) })}><XIcon className="w-4 h-4" /></button></div>
-              <select className="field cursor-pointer" value={stage.agentId} onChange={(event) => updateStage(stage.id, { agentId: event.target.value })}>{reports.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select>
-              <textarea className="field min-h-20" value={stage.instructions} onChange={(event) => updateStage(stage.id, { instructions: event.target.value })} placeholder="Focused instructions" />
-              <input className="field" value={stage.expectedOutput} onChange={(event) => updateStage(stage.id, { expectedOutput: event.target.value })} placeholder="Expected output contract" />
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-md bg-neon/10 text-neon grid place-items-center text-xs">
+                  {index + 1}
+                </span>
+                <input
+                  className="field flex-1"
+                  value={stage.name}
+                  onChange={(event) => updateStage(stage.id, { name: event.target.value })}
+                  placeholder="Stage name"
+                />
+                <button
+                  className="btn-ghost !p-1.5"
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      stages: draft.stages.filter((item) => item.id !== stage.id)
+                    })
+                  }
+                >
+                  <XIcon className="w-4 h-4" />
+                </button>
+              </div>
+              <select
+                className="field cursor-pointer"
+                value={stage.agentId}
+                onChange={(event) => updateStage(stage.id, { agentId: event.target.value })}
+              >
+                {reports.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </option>
+                ))}
+              </select>
+              <textarea
+                className="field min-h-20"
+                value={stage.instructions}
+                onChange={(event) => updateStage(stage.id, { instructions: event.target.value })}
+                placeholder="Focused instructions"
+              />
+              <input
+                className="field"
+                value={stage.expectedOutput}
+                onChange={(event) => updateStage(stage.id, { expectedOutput: event.target.value })}
+                placeholder="Expected output contract"
+              />
             </div>
           ))}
-          {reports.length === 0 && <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">The selected owner needs direct reports before it can own a pipeline.</p>}
+          {reports.length === 0 && (
+            <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+              The selected owner needs direct reports before it can own a pipeline.
+            </p>
+          )}
         </div>
       </div>
     </Modal>

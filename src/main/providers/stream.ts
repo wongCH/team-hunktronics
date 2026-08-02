@@ -28,9 +28,7 @@ export async function* streamLines(
  * Yields the raw string after `data: `. Skips comments/empty lines.
  * Stops the caller via the `[DONE]` sentinel (still yielded — caller decides).
  */
-export async function* streamSSE(
-  body: ReadableStream<Uint8Array> | null
-): AsyncGenerator<string> {
+export async function* streamSSE(body: ReadableStream<Uint8Array> | null): AsyncGenerator<string> {
   for await (const rawLine of streamLines(body)) {
     const line = rawLine.replace(/\r$/, '');
     if (!line.startsWith('data:')) continue;

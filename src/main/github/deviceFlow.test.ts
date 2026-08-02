@@ -84,7 +84,9 @@ describe('startDeviceFlow (US-501)', () => {
   it('rejects with a friendly message when the code expires', async () => {
     mockFlow({ error: 'expired_token' });
     const handle = startDeviceFlow({ clientId: 'Iv1.test', scope: 'read:user', onCode: () => {} });
-    const expectation = expect(handle.promise).rejects.toThrow('The device code expired. Try again.');
+    const expectation = expect(handle.promise).rejects.toThrow(
+      'The device code expired. Try again.'
+    );
     await vi.runAllTimersAsync();
     await expectation;
   });

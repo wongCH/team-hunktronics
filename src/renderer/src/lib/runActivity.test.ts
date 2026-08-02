@@ -27,16 +27,20 @@ function run(id: string, agentId: string, status: RunStatus, updatedAt: number):
 
 describe('run activity', () => {
   it('tracks concurrent work until every run for an agent is terminal', () => {
-    let activity = mergeRunActivity(
-      new Map(),
-      [run('a', 'agent-1', 'running', 2), run('b', 'agent-1', 'queued', 2), run('c', 'agent-2', 'running', 2)]
-    );
+    let activity = mergeRunActivity(new Map(), [
+      run('a', 'agent-1', 'running', 2),
+      run('b', 'agent-1', 'queued', 2),
+      run('c', 'agent-2', 'running', 2)
+    ]);
     expect([...getWorkingAgentIds(activity)].sort()).toEqual(['agent-1', 'agent-2']);
 
     activity = mergeRunActivity(activity, [run('a', 'agent-1', 'completed', 3)]);
     expect([...getWorkingAgentIds(activity)].sort()).toEqual(['agent-1', 'agent-2']);
 
-    activity = mergeRunActivity(activity, [run('b', 'agent-1', 'failed', 3), run('c', 'agent-2', 'cancelled', 3)]);
+    activity = mergeRunActivity(activity, [
+      run('b', 'agent-1', 'failed', 3),
+      run('c', 'agent-2', 'cancelled', 3)
+    ]);
     expect(getWorkingAgentIds(activity).size).toBe(0);
   });
 
@@ -82,13 +86,21 @@ describe('run activity', () => {
     const events: RunEvent[] = [
       {
         type: 'delegation',
-        run: { ...run('lta-run', 'lta', 'running', 2), parentRunId: 'root-run', rootRunId: 'root-run' },
+        run: {
+          ...run('lta-run', 'lta', 'running', 2),
+          parentRunId: 'root-run',
+          rootRunId: 'root-run'
+        },
         direction: 'outbound',
         agentPath: ['jennifer', 'lta']
       },
       {
         type: 'delegation',
-        run: { ...run('bob-run', 'bob', 'running', 2), parentRunId: 'root-run', rootRunId: 'root-run' },
+        run: {
+          ...run('bob-run', 'bob', 'running', 2),
+          parentRunId: 'root-run',
+          rootRunId: 'root-run'
+        },
         direction: 'outbound',
         agentPath: ['jennifer', 'bob']
       }
@@ -102,7 +114,11 @@ describe('run activity', () => {
 
     branches = mergeDelegationActivity(branches, {
       type: 'state',
-      run: { ...run('root-run', 'jennifer', 'completed', 4), parentRunId: null, rootRunId: 'root-run' }
+      run: {
+        ...run('root-run', 'jennifer', 'completed', 4),
+        parentRunId: null,
+        rootRunId: 'root-run'
+      }
     });
     expect(branches.size).toBe(0);
   });
@@ -110,7 +126,11 @@ describe('run activity', () => {
   it('restores an active nested path from run lineage without selected-agent state', () => {
     const root = { ...run('root', 'jennifer', 'running', 2), parentRunId: null, rootRunId: 'root' };
     const lead = { ...run('lead', 'lta', 'running', 2), parentRunId: root.id, rootRunId: root.id };
-    const child = { ...run('child', 'samuel', 'running', 2), parentRunId: lead.id, rootRunId: root.id };
+    const child = {
+      ...run('child', 'samuel', 'running', 2),
+      parentRunId: lead.id,
+      rootRunId: root.id
+    };
 
     expect(getActiveDelegationActivity([root, lead, child]).get(child.id)?.agentPath).toEqual([
       'jennifer',

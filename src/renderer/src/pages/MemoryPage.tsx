@@ -42,7 +42,10 @@ export function MemoryPage() {
     setBusy(true);
     setError(null);
     try {
-      const [nextDocuments, nextHealth] = await Promise.all([api.memory.list(), api.memory.health()]);
+      const [nextDocuments, nextHealth] = await Promise.all([
+        api.memory.list(),
+        api.memory.health()
+      ]);
       setDocuments(nextDocuments);
       setHealth(nextHealth);
       setSelectedId((current) => current ?? nextDocuments[0]?.id ?? null);
@@ -168,10 +171,17 @@ export function MemoryPage() {
         {health && (
           <div className="text-right">
             <div className="text-2xl font-semibold text-neon">{health.score}</div>
-            <div className="text-[10px] uppercase tracking-wider text-content-faint">health score</div>
+            <div className="text-[10px] uppercase tracking-wider text-content-faint">
+              health score
+            </div>
           </div>
         )}
-        <button className="btn-outline !px-2.5" title="Refresh memory" onClick={() => void load()} disabled={busy}>
+        <button
+          className="btn-outline !px-2.5"
+          title="Refresh memory"
+          onClick={() => void load()}
+          disabled={busy}
+        >
           <RefreshIcon className={clsx('w-4 h-4', busy && 'animate-spin')} />
         </button>
       </header>
@@ -208,12 +218,20 @@ export function MemoryPage() {
               placeholder="Search memory…"
             />
             <div className="grid grid-cols-2 gap-2">
-              <select className="field !py-1.5 cursor-pointer" value={scope} onChange={(event) => setScope(event.target.value as MemoryScope | 'all')}>
+              <select
+                className="field !py-1.5 cursor-pointer"
+                value={scope}
+                onChange={(event) => setScope(event.target.value as MemoryScope | 'all')}
+              >
                 <option value="all">All scopes</option>
                 <option value="team">Team</option>
                 <option value="agent">Agent</option>
               </select>
-              <select className="field !py-1.5 cursor-pointer" value={kind} onChange={(event) => setKind(event.target.value as MemoryKind | 'all')}>
+              <select
+                className="field !py-1.5 cursor-pointer"
+                value={kind}
+                onChange={(event) => setKind(event.target.value as MemoryKind | 'all')}
+              >
                 <option value="all">All types</option>
                 <option value="baseline">Baseline</option>
                 <option value="evergreen">Evergreen</option>
@@ -239,12 +257,23 @@ export function MemoryPage() {
               >
                 <div className="text-sm truncate">{document.name}</div>
                 <div className="text-[10px] text-content-faint mt-0.5 flex justify-between gap-2">
-                  <span>{document.agentId ? agents.find((agent) => agent.id === document.agentId)?.name ?? document.agentId : 'Team'}</span>
-                  <span>{KIND_LABELS[document.kind]} · {document.lineCount} lines</span>
+                  <span>
+                    {document.agentId
+                      ? (agents.find((agent) => agent.id === document.agentId)?.name ??
+                        document.agentId)
+                      : 'Team'}
+                  </span>
+                  <span>
+                    {KIND_LABELS[document.kind]} · {document.lineCount} lines
+                  </span>
                 </div>
               </button>
             ))}
-            {visible.length === 0 && <p className="text-xs text-content-faint px-3 py-6 text-center">No memory files match.</p>}
+            {visible.length === 0 && (
+              <p className="text-xs text-content-faint px-3 py-6 text-center">
+                No memory files match.
+              </p>
+            )}
           </nav>
         </aside>
 
@@ -255,25 +284,43 @@ export function MemoryPage() {
                 <div className="flex-1 min-w-0">
                   <h2 className="text-sm font-semibold truncate">{selected.id}</h2>
                   <p className="text-[10px] text-content-faint">
-                    {selected.sizeBytes.toLocaleString()} bytes · updated {new Date(selected.updatedAt).toLocaleString()}
+                    {selected.sizeBytes.toLocaleString()} bytes · updated{' '}
+                    {new Date(selected.updatedAt).toLocaleString()}
                   </p>
                 </div>
                 {selected.kind === 'baseline' && (
-                  <span className={clsx('chip', selected.lineCount >= 150 && 'border-amber-500/40 text-amber-300')}>
+                  <span
+                    className={clsx(
+                      'chip',
+                      selected.lineCount >= 150 && 'border-amber-500/40 text-amber-300'
+                    )}
+                  >
                     {draft ? draft.split(/\r?\n/).length : 0}/200 lines
                   </span>
                 )}
                 {selected.agentId && selected.kind === 'baseline' && (
-                  <button className="btn-outline" onClick={() => void proposeCompression()} disabled={busy}>
+                  <button
+                    className="btn-outline"
+                    onClick={() => void proposeCompression()}
+                    disabled={busy}
+                  >
                     Compress logs
                   </button>
                 )}
-                <button className="btn-primary" onClick={() => void save()} disabled={busy || draft === selected.content}>
+                <button
+                  className="btn-primary"
+                  onClick={() => void save()}
+                  disabled={busy || draft === selected.content}
+                >
                   {saved ? <CheckIcon className="w-4 h-4" /> : null}
                   {saved ? 'Saved' : 'Save'}
                 </button>
               </div>
-              {error && <div className="mx-5 mt-3 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">{error}</div>}
+              {error && (
+                <div className="mx-5 mt-3 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+                  {error}
+                </div>
+              )}
               <textarea
                 className="flex-1 min-h-0 resize-none bg-transparent px-5 py-4 font-mono text-sm leading-relaxed outline-none"
                 value={draft}
@@ -282,24 +329,47 @@ export function MemoryPage() {
               />
             </>
           ) : (
-            <div className="flex-1 grid place-items-center text-sm text-content-faint">Select a memory file.</div>
+            <div className="flex-1 grid place-items-center text-sm text-content-faint">
+              Select a memory file.
+            </div>
           )}
         </section>
       </div>
       {proposal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm p-6 grid place-items-center" onMouseDown={() => setProposal(null)}>
-          <div className="panel bg-surface w-full max-w-3xl max-h-[85vh] flex flex-col" onMouseDown={(event) => event.stopPropagation()}>
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm p-6 grid place-items-center"
+          onMouseDown={() => setProposal(null)}
+        >
+          <div
+            className="panel bg-surface w-full max-w-3xl max-h-[85vh] flex flex-col"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
             <header className="px-5 py-4 border-b border-border">
               <h2 className="text-sm font-semibold">Review memory compression</h2>
               <p className="text-[11px] text-content-muted mt-1">
-                {proposal.sourceDocumentIds.length} daily logs will be archived only after this proposal is applied.
+                {proposal.sourceDocumentIds.length} daily logs will be archived only after this
+                proposal is applied.
               </p>
             </header>
-            {proposal.warnings.length > 0 && <div className="mx-5 mt-3 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">{proposal.warnings.join(' ')}</div>}
-            <pre className="flex-1 min-h-0 overflow-auto m-5 text-xs whitespace-pre-wrap break-words font-mono bg-black/20 border border-border rounded-md p-4">{proposal.proposedContent}</pre>
+            {proposal.warnings.length > 0 && (
+              <div className="mx-5 mt-3 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                {proposal.warnings.join(' ')}
+              </div>
+            )}
+            <pre className="flex-1 min-h-0 overflow-auto m-5 text-xs whitespace-pre-wrap break-words font-mono bg-black/20 border border-border rounded-md p-4">
+              {proposal.proposedContent}
+            </pre>
             <footer className="px-5 py-4 border-t border-border flex justify-end gap-2">
-              <button className="btn-ghost" onClick={() => setProposal(null)}>Cancel</button>
-              <button className="btn-primary" onClick={() => void applyCompression()} disabled={busy}>Apply and archive logs</button>
+              <button className="btn-ghost" onClick={() => setProposal(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => void applyCompression()}
+                disabled={busy}
+              >
+                Apply and archive logs
+              </button>
             </footer>
           </div>
         </div>

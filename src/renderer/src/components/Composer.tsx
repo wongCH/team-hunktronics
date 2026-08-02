@@ -10,9 +10,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const settings = useAppStore((s) => s.settings);
   const agents = useAgentStore((s) => s.agents);
   const initAgents = useAgentStore((s) => s.init);
-  const selectedAgent = agents.find(
-    (agent) => agent.id === selectedAgentId && !agent.archived
-  );
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId && !agent.archived);
   const ready = selectedAgent
     ? Boolean(selectedAgent.connectionId && selectedAgent.model)
     : Boolean(settings?.activeConnectionId && settings?.activeModel);
@@ -36,7 +34,13 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   };
 
   return (
-    <div className={compact ? 'border-t border-border bg-surface/40 px-2 py-2' : 'border-t border-border bg-surface/40 px-4 py-3'}>
+    <div
+      className={
+        compact
+          ? 'border-t border-border bg-surface/40 px-2 py-2'
+          : 'border-t border-border bg-surface/40 px-4 py-3'
+      }
+    >
       <div className="max-w-3xl mx-auto">
         <div className="panel bg-overlay p-2 transition-all focus-within:border-neon/60 focus-within:shadow-neon-sm">
           <div className="flex items-end gap-2">

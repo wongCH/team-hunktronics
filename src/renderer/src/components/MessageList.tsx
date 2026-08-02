@@ -23,7 +23,13 @@ function Bubble({
 }) {
   const isUser = message.role === 'user';
   return (
-    <div className={clsx('flex', compact ? 'gap-2' : 'gap-3', isUser ? 'flex-row-reverse' : 'flex-row')}>
+    <div
+      className={clsx(
+        'flex',
+        compact ? 'gap-2' : 'gap-3',
+        isUser ? 'flex-row-reverse' : 'flex-row'
+      )}
+    >
       <div
         className={clsx(
           compact ? 'w-7 h-7' : 'w-8 h-8',
@@ -43,7 +49,9 @@ function Bubble({
       </div>
       <div
         className={clsx(
-          compact ? 'max-w-[85%] rounded-lg px-3 py-2 text-xs' : 'max-w-[75%] rounded-2xl px-4 py-3 text-sm',
+          compact
+            ? 'max-w-[85%] rounded-lg px-3 py-2 text-xs'
+            : 'max-w-[75%] rounded-2xl px-4 py-3 text-sm',
           'leading-relaxed',
           isUser
             ? 'bg-white/[0.04] border border-border text-content'
@@ -57,7 +65,9 @@ function Bubble({
             <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
               {message.content}
             </Markdown>
-            {streaming && <span className="inline-block w-2 h-4 ml-0.5 bg-neon animate-blink align-middle" />}
+            {streaming && (
+              <span className="inline-block w-2 h-4 ml-0.5 bg-neon animate-blink align-middle" />
+            )}
           </div>
         )}
       </div>
@@ -73,8 +83,18 @@ function Welcome({ compact }: { compact: boolean }) {
     state.agents.find((agent) => agent.id === selectedAgentId && !agent.archived)
   );
   return (
-    <div className={clsx('h-full flex flex-col items-center justify-center text-center', compact ? 'px-4' : 'px-6')}>
-      <div className={clsx('bg-neon/10 border border-neon/40 shadow-neon flex items-center justify-center', compact ? 'w-10 h-10 rounded-lg mb-2' : 'w-16 h-16 rounded-2xl mb-5')}>
+    <div
+      className={clsx(
+        'h-full flex flex-col items-center justify-center text-center',
+        compact ? 'px-4' : 'px-6'
+      )}
+    >
+      <div
+        className={clsx(
+          'bg-neon/10 border border-neon/40 shadow-neon flex items-center justify-center',
+          compact ? 'w-10 h-10 rounded-lg mb-2' : 'w-16 h-16 rounded-2xl mb-5'
+        )}
+      >
         <span className={clsx('text-neon neon-text', compact ? 'text-lg' : 'text-2xl')}>
           {selectedAgent ? getAgentIcon(selectedAgent.icon, selectedAgent.role) : '◈'}
         </span>
@@ -112,7 +132,12 @@ export function MessageList({ compact = false }: { compact?: boolean }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className={clsx('max-w-3xl mx-auto', compact ? 'px-3 py-3 space-y-3' : 'px-6 py-6 space-y-5')}>
+      <div
+        className={clsx(
+          'max-w-3xl mx-auto',
+          compact ? 'px-3 py-3 space-y-3' : 'px-6 py-6 space-y-5'
+        )}
+      >
         {conv.messages.map((m, i) => {
           const isLast = i === conv.messages.length - 1;
           const streaming =

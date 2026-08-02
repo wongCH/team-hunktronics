@@ -66,7 +66,10 @@ export function TasksPage() {
     void initChat();
     void load();
     return api.runs.onEvent((event) => {
-      if (event.type === 'state' && ['completed', 'failed', 'cancelled'].includes(event.run.status)) {
+      if (
+        event.type === 'state' &&
+        ['completed', 'failed', 'cancelled'].includes(event.run.status)
+      ) {
         window.setTimeout(() => void load(), 50);
       }
     });
@@ -82,7 +85,9 @@ export function TasksPage() {
     try {
       const next = await api.tasks.save(task);
       setTasks(next);
-      setSelected((current) => (current?.id === task.id ? next.find((item) => item.id === task.id) ?? null : current));
+      setSelected((current) =>
+        current?.id === task.id ? (next.find((item) => item.id === task.id) ?? null) : current
+      );
       setCreating(null);
     } catch (reason) {
       setError((reason as Error).message);
@@ -126,15 +131,29 @@ export function TasksPage() {
       <header className="px-6 pb-4 border-b border-border flex items-end gap-4">
         <div className="flex-1">
           <h1 className="text-xl font-semibold">Tasks</h1>
-          <p className="text-xs text-content-muted mt-1">Durable work assigned to agents, with review before completion.</p>
+          <p className="text-xs text-content-muted mt-1">
+            Durable work assigned to agents, with review before completion.
+          </p>
         </div>
         {view === 'board' && (
           <>
-            <select className="field !w-52 !py-1.5 cursor-pointer" value={filterAgentId ?? ''} onChange={(event) => setFilterAgentId(event.target.value || null)}>
+            <select
+              className="field !w-52 !py-1.5 cursor-pointer"
+              value={filterAgentId ?? ''}
+              onChange={(event) => setFilterAgentId(event.target.value || null)}
+            >
               <option value="">All agents</option>
-              {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
             </select>
-            <button className="btn-outline !px-2.5" title="Refresh tasks" onClick={() => void load()}>
+            <button
+              className="btn-outline !px-2.5"
+              title="Refresh tasks"
+              onClick={() => void load()}
+            >
               <RefreshIcon className="w-4 h-4" />
             </button>
             <button className="btn-primary" onClick={() => setCreating('backlog')}>
@@ -159,76 +178,101 @@ export function TasksPage() {
         ))}
       </div>
 
-      {error && <div className="mx-6 mt-3 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">{error}</div>}
+      {error && (
+        <div className="mx-6 mt-3 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+          {error}
+        </div>
+      )}
 
       {view === 'pipelines' ? (
         <PipelinePanel agents={agents} />
       ) : (
         <>
-      <div className="flex-1 min-h-0 overflow-x-auto p-4">
-        <div className="grid grid-cols-4 gap-3 min-w-[980px] h-full">
-          {COLUMNS.map((column) => {
-            const columnTasks = visibleTasks.filter((task) => task.status === column.id);
-            return (
-              <section
-                key={column.id}
-                className="min-w-0 flex flex-col rounded-lg border border-border bg-overlay/35"
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => void move(event.dataTransfer.getData('taskId'), column.id)}
-              >
-                <header className="h-11 px-3 flex items-center gap-2 border-b border-border">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider flex-1">{column.label}</h2>
-                  <span className="chip !py-0.5">{columnTasks.length}</span>
-                  <button className="btn-ghost !p-1" title={`Add to ${column.label}`} onClick={() => setCreating(column.id)}>
-                    <PlusIcon className="w-4 h-4" />
-                  </button>
-                </header>
-                <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
-                  {columnTasks.map((task) => {
-                    const agent = agents.find((candidate) => candidate.id === task.agentId);
-                    return (
-                      <article
-                        key={task.id}
-                        draggable
-                        onDragStart={(event) => event.dataTransfer.setData('taskId', task.id)}
-                        onClick={() => setSelected(task)}
-                        className="panel bg-surface p-3 cursor-pointer hover:border-borderStrong active:opacity-60"
+          <div className="flex-1 min-h-0 overflow-x-auto p-4">
+            <div className="grid grid-cols-4 gap-3 min-w-[980px] h-full">
+              {COLUMNS.map((column) => {
+                const columnTasks = visibleTasks.filter((task) => task.status === column.id);
+                return (
+                  <section
+                    key={column.id}
+                    className="min-w-0 flex flex-col rounded-lg border border-border bg-overlay/35"
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => void move(event.dataTransfer.getData('taskId'), column.id)}
+                  >
+                    <header className="h-11 px-3 flex items-center gap-2 border-b border-border">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider flex-1">
+                        {column.label}
+                      </h2>
+                      <span className="chip !py-0.5">{columnTasks.length}</span>
+                      <button
+                        className="btn-ghost !p-1"
+                        title={`Add to ${column.label}`}
+                        onClick={() => setCreating(column.id)}
                       >
-                        <div className="flex items-start gap-2">
-                          <span className={clsx('w-2 h-2 rounded-full mt-1.5 shrink-0', PRIORITY_STYLE[task.priority])} />
-                          <h3 className="text-sm font-medium leading-snug flex-1">{task.title}</h3>
-                        </div>
-                        {task.description && <p className="text-[11px] text-content-muted mt-2 line-clamp-3">{task.description}</p>}
-                        <div className="mt-3 flex items-center gap-2 text-[10px] text-content-faint">
-                          <span className="flex-1 truncate">{agent?.name ?? 'Unassigned'}</span>
-                          {task.currentRunId && <span className="text-neon animate-pulseGlow">Working</span>}
-                          {task.lastError && <span className="text-red-300">Needs attention</span>}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      </div>
+                        <PlusIcon className="w-4 h-4" />
+                      </button>
+                    </header>
+                    <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
+                      {columnTasks.map((task) => {
+                        const agent = agents.find((candidate) => candidate.id === task.agentId);
+                        return (
+                          <article
+                            key={task.id}
+                            draggable
+                            onDragStart={(event) => event.dataTransfer.setData('taskId', task.id)}
+                            onClick={() => setSelected(task)}
+                            className="panel bg-surface p-3 cursor-pointer hover:border-borderStrong active:opacity-60"
+                          >
+                            <div className="flex items-start gap-2">
+                              <span
+                                className={clsx(
+                                  'w-2 h-2 rounded-full mt-1.5 shrink-0',
+                                  PRIORITY_STYLE[task.priority]
+                                )}
+                              />
+                              <h3 className="text-sm font-medium leading-snug flex-1">
+                                {task.title}
+                              </h3>
+                            </div>
+                            {task.description && (
+                              <p className="text-[11px] text-content-muted mt-2 line-clamp-3">
+                                {task.description}
+                              </p>
+                            )}
+                            <div className="mt-3 flex items-center gap-2 text-[10px] text-content-faint">
+                              <span className="flex-1 truncate">{agent?.name ?? 'Unassigned'}</span>
+                              {task.currentRunId && (
+                                <span className="text-neon animate-pulseGlow">Working</span>
+                              )}
+                              {task.lastError && (
+                                <span className="text-red-300">Needs attention</span>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </div>
 
-      {(selected || creating) && (
-        <TaskModal
-          task={selected ?? emptyTask(creating!)}
-          agents={agents}
-          busy={busyId === selected?.id}
-          onClose={() => {
-            setSelected(null);
-            setCreating(null);
-          }}
-          onSave={save}
-          onDelete={selected ? remove : undefined}
-          onStart={selected ? start : undefined}
-          onOpenConversation={selected?.conversationId ? openConversation : undefined}
-        />
-      )}
+          {(selected || creating) && (
+            <TaskModal
+              task={selected ?? emptyTask(creating!)}
+              agents={agents}
+              busy={busyId === selected?.id}
+              onClose={() => {
+                setSelected(null);
+                setCreating(null);
+              }}
+              onSave={save}
+              onDelete={selected ? remove : undefined}
+              onStart={selected ? start : undefined}
+              onOpenConversation={selected?.conversationId ? openConversation : undefined}
+            />
+          )}
         </>
       )}
     </div>
@@ -262,52 +306,113 @@ function TaskModal({
       footer={
         <div className="flex items-center gap-2 w-full">
           {onDelete && (
-            <button className="btn-danger !px-2.5" title="Delete task" onClick={() => void onDelete(task.id)}>
+            <button
+              className="btn-danger !px-2.5"
+              title="Delete task"
+              onClick={() => void onDelete(task.id)}
+            >
               <TrashIcon className="w-4 h-4" />
             </button>
           )}
-          {onOpenConversation && <button className="btn-outline" onClick={() => onOpenConversation(task)}>Open conversation</button>}
-          <div className="flex-1" />
-          {onStart && draft.agentId && draft.status !== 'done' && (
-            <button className="btn-outline" disabled={busy || Boolean(draft.currentRunId)} onClick={() => void onStart(draft)}>
-              {busy || draft.currentRunId ? 'Working…' : draft.lastError ? 'Retry work' : 'Run task'}
+          {onOpenConversation && (
+            <button className="btn-outline" onClick={() => onOpenConversation(task)}>
+              Open conversation
             </button>
           )}
-          <button className="btn-primary" disabled={!draft.title.trim()} onClick={() => void onSave(draft)}>Save</button>
+          <div className="flex-1" />
+          {onStart && draft.agentId && draft.status !== 'done' && (
+            <button
+              className="btn-outline"
+              disabled={busy || Boolean(draft.currentRunId)}
+              onClick={() => void onStart(draft)}
+            >
+              {busy || draft.currentRunId
+                ? 'Working…'
+                : draft.lastError
+                  ? 'Retry work'
+                  : 'Run task'}
+            </button>
+          )}
+          <button
+            className="btn-primary"
+            disabled={!draft.title.trim()}
+            onClick={() => void onSave(draft)}
+          >
+            Save
+          </button>
         </div>
       }
     >
       <div className="space-y-4">
         <div>
           <label className="label">Title</label>
-          <input className="field" autoFocus value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+          <input
+            className="field"
+            autoFocus
+            value={draft.title}
+            onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+          />
         </div>
         <div>
           <label className="label">Description</label>
-          <textarea className="field min-h-32" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+          <textarea
+            className="field min-h-32"
+            value={draft.description}
+            onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+          />
         </div>
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label className="label">Status</label>
-            <select className="field cursor-pointer" value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as TaskStatus })}>
-              {COLUMNS.map((column) => <option key={column.id} value={column.id}>{column.label}</option>)}
+            <select
+              className="field cursor-pointer"
+              value={draft.status}
+              onChange={(event) => setDraft({ ...draft, status: event.target.value as TaskStatus })}
+            >
+              {COLUMNS.map((column) => (
+                <option key={column.id} value={column.id}>
+                  {column.label}
+                </option>
+              ))}
             </select>
           </div>
           <div>
             <label className="label">Priority</label>
-            <select className="field cursor-pointer" value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as TaskPriority })}>
-              {(['low', 'medium', 'high', 'urgent'] as const).map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+            <select
+              className="field cursor-pointer"
+              value={draft.priority}
+              onChange={(event) =>
+                setDraft({ ...draft, priority: event.target.value as TaskPriority })
+              }
+            >
+              {(['low', 'medium', 'high', 'urgent'] as const).map((priority) => (
+                <option key={priority} value={priority}>
+                  {priority}
+                </option>
+              ))}
             </select>
           </div>
           <div>
             <label className="label">Agent</label>
-            <select className="field cursor-pointer" value={draft.agentId ?? ''} onChange={(event) => setDraft({ ...draft, agentId: event.target.value || null })}>
+            <select
+              className="field cursor-pointer"
+              value={draft.agentId ?? ''}
+              onChange={(event) => setDraft({ ...draft, agentId: event.target.value || null })}
+            >
               <option value="">Unassigned</option>
-              {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
             </select>
           </div>
         </div>
-        {draft.lastError && <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">{draft.lastError}</div>}
+        {draft.lastError && (
+          <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+            {draft.lastError}
+          </div>
+        )}
       </div>
     </Modal>
   );

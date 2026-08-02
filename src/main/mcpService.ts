@@ -101,7 +101,9 @@ export function flattenToolContent(result: Record<string, unknown> | undefined):
 
 function normalizeTools(result: Record<string, unknown> | undefined): RawTool[] {
   const tools = result?.tools;
-  return Array.isArray(tools) ? (tools as RawTool[]).filter((tool) => typeof tool?.name === 'string') : [];
+  return Array.isArray(tools)
+    ? (tools as RawTool[]).filter((tool) => typeof tool?.name === 'string')
+    : [];
 }
 
 interface Transport {
@@ -130,7 +132,11 @@ class StdioTransport implements Transport {
   private readonly stderr: string[] = [];
   private readonly pending = new Map<
     number,
-    { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+    {
+      resolve: (value: Record<string, unknown>) => void;
+      reject: (error: Error) => void;
+      timer: NodeJS.Timeout;
+    }
   >();
 
   private constructor(private readonly server: McpServer) {}
@@ -291,7 +297,10 @@ class HttpTransport implements Transport {
   private nextId = 1;
   private closed = false;
 
-  private constructor(private readonly url: string, private readonly extraHeaders: Record<string, string>) {}
+  private constructor(
+    private readonly url: string,
+    private readonly extraHeaders: Record<string, string>
+  ) {}
 
   get alive(): boolean {
     return !this.closed;
@@ -360,8 +369,10 @@ class HttpTransport implements Transport {
       }
 
       const message = parseRpcBody(await response.text())[0];
-      if (!message) throw new Error('Server responded but no valid JSON-RPC initialize result was found.');
-      if (message.error) throw new Error(`initialize failed: ${message.error.message ?? 'unknown error'}`);
+      if (!message)
+        throw new Error('Server responded but no valid JSON-RPC initialize result was found.');
+      if (message.error)
+        throw new Error(`initialize failed: ${message.error.message ?? 'unknown error'}`);
 
       this.sessionId = response.headers.get('mcp-session-id') ?? undefined;
       this.serverName = (message.result?.serverInfo as { name?: string } | undefined)?.name;
@@ -381,7 +392,11 @@ class HttpTransport implements Transport {
     throw new Error(lastError);
   }
 
-  async request(method: string, params: unknown, timeoutMs = HTTP_TIMEOUT_MS): Promise<Record<string, unknown>> {
+  async request(
+    method: string,
+    params: unknown,
+    timeoutMs = HTTP_TIMEOUT_MS
+  ): Promise<Record<string, unknown>> {
     if (this.closed) throw new Error('MCP session is closed.');
     let response: Response;
     try {
@@ -428,7 +443,9 @@ export class McpSession {
 
   static async open(server: McpServer): Promise<McpSession> {
     const transport =
-      server.transport === 'http' ? await HttpTransport.open(server) : await StdioTransport.open(server);
+      server.transport === 'http'
+        ? await HttpTransport.open(server)
+        : await StdioTransport.open(server);
     return new McpSession(server, transport);
   }
 
@@ -465,7 +482,10 @@ export class McpSession {
 
   async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
     if (!isToolAllowed(this.server, name)) {
-      return { ok: false, content: `Tool "${name}" is not in the allow-list for ${this.server.label}.` };
+      return {
+        ok: false,
+        content: `Tool "${name}" is not in the allow-list for ${this.server.label}.`
+      };
     }
     try {
       const result = await this.transport.request('tools/call', { name, arguments: args });
@@ -614,7 +634,10 @@ export class McpHub {
   }
 
   /** Every tool exposed by every enabled server. Unreachable servers are reported, not thrown. */
-  async listTools(): Promise<{ tools: McpToolDescriptor[]; errors: Array<{ serverLabel: string; message: string }> }> {
+  async listTools(): Promise<{
+    tools: McpToolDescriptor[];
+    errors: Array<{ serverLabel: string; message: string }>;
+  }> {
     const servers = (await this.listServers()).filter((server) => server.enabled);
     const tools: McpToolDescriptor[] = [];
     const errors: Array<{ serverLabel: string; message: string }> = [];

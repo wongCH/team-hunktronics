@@ -35,7 +35,8 @@ export function validatePipeline(pipeline: AgentPipeline, agents: AgentConfig[])
     throw new Error('Pipelines require between one and eight focused stages.');
   }
   const owner = agents.find((agent) => agent.id === pipeline.ownerAgentId && !agent.archived);
-  if (!owner || owner.role === 'specialist') throw new Error('A pipeline owner must be an orchestrator or team lead.');
+  if (!owner || owner.role === 'specialist')
+    throw new Error('A pipeline owner must be an orchestrator or team lead.');
   const seenStageIds = new Set<string>();
   for (const stage of pipeline.stages) {
     if (seenStageIds.has(stage.id)) throw new Error('Pipeline stage ids must be unique.');
@@ -83,14 +84,20 @@ export class PipelineService {
   }
 
   async handleRunEvent(event: RunEvent): Promise<void> {
-    if (event.type !== 'state' || !['completed', 'failed', 'cancelled'].includes(event.run.status)) return;
-    const executions = (await this.deps.listExecutions()).filter((item) => item.status === 'running');
+    if (event.type !== 'state' || !['completed', 'failed', 'cancelled'].includes(event.run.status))
+      return;
+    const executions = (await this.deps.listExecutions()).filter(
+      (item) => item.status === 'running'
+    );
     let execution = executions.find((item) => item.currentRunId === event.run.id);
     if (!execution) {
       for (const candidate of executions) {
         const candidatePipeline = await this.deps.getPipeline(candidate.pipelineId);
         const candidateStage = candidatePipeline?.stages[candidate.currentStageIndex];
-        if (candidateStage && event.run.idempotencyKey === `pipeline-${candidate.id}-${candidateStage.id}`) {
+        if (
+          candidateStage &&
+          event.run.idempotencyKey === `pipeline-${candidate.id}-${candidateStage.id}`
+        ) {
           execution = candidate;
           break;
         }
@@ -113,11 +120,15 @@ export class PipelineService {
     }
 
     const conversation = await this.deps.getConversation(event.run.conversationId);
-    const output = [...(conversation?.messages ?? [])]
-      .reverse()
-      .find((message) => message.role === 'assistant' && message.content.trim())?.content ?? '';
+    const output =
+      [...(conversation?.messages ?? [])]
+        .reverse()
+        .find((message) => message.role === 'assistant' && message.content.trim())?.content ?? '';
     const existingOutputs = (await this.deps.listArtifacts()).filter(
-      (artifact) => artifact.executionId === execution.id && artifact.stageId === stage.id && artifact.kind === 'output'
+      (artifact) =>
+        artifact.executionId === execution.id &&
+        artifact.stageId === stage.id &&
+        artifact.kind === 'output'
     );
     const artifact: RunArtifact = {
       id: this.createId(),
@@ -164,7 +175,9 @@ export class PipelineService {
       priorArtifacts.length
         ? `## Upstream Outputs\n${priorArtifacts.map((artifact) => artifact.content).join('\n\n---\n\n')}`
         : ''
-    ].filter(Boolean).join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     const brief: RunArtifact = {
       id: this.createId(),
       executionId: execution.id,

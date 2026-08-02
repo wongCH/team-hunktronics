@@ -275,7 +275,8 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     return result;
   }
 
-  const runService = new RunService({    getConversation: (id) => store.getConversation(id),
+  const runService = new RunService({
+    getConversation: (id) => store.getConversation(id),
     saveConversation: (conversation) => store.saveConversation(conversation),
     getAgent: (id) => store.getAgent(id),
     listAgents: () => store.listAgents(),
@@ -797,7 +798,9 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     store.saveMcpServer(validateMcpServer(input))
   );
   ipcMain.handle(IPC.mcpServersDelete, (_e, id: string) => store.deleteMcpServer(id));
-  ipcMain.handle(IPC.mcpServersTest, (_e, input: unknown) => testMcpServer(validateMcpServer(input)));
+  ipcMain.handle(IPC.mcpServersTest, (_e, input: unknown) =>
+    testMcpServer(validateMcpServer(input))
+  );
 
   // ---- Agents ----
   ipcMain.handle(IPC.agentsList, () => store.listAgents());
