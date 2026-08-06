@@ -21,6 +21,19 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
   copy-paste is required.
 - **Streaming responses** with Markdown and syntax highlighting.
 
+## Documentation
+
+Open these in a browser — they are self-contained HTML, styled with the app's
+default **Indigo Nebula** theme.
+
+| Document | What it covers |
+| --- | --- |
+| [`docs/user-guide.html`](docs/user-guide.html) | **Start here.** End-to-end guide: first-time setup checklist, connecting each provider, agents and souls, team hierarchy, skills, memory, LLM Wiki, MCP servers, tool approvals, schedules, pipelines, tasks, operations, context budgets, troubleshooting, glossary. |
+| [`docs/technical-spec.html`](docs/technical-spec.html) | Current technical specification. |
+| [`docs/product-backlog.html`](docs/product-backlog.html) | Feature backlog and roadmap. |
+| [`docs/code_improvement.html`](docs/code_improvement.html) | Code quality findings. |
+| [`docs/theme.html`](docs/theme.html) | Gallery of all six built-in themes. |
+
 ## Security
 
 - API keys and tokens are encrypted at rest using the OS keychain and stored as
@@ -81,6 +94,9 @@ npm run dev
 
 Add your provider API keys from the app's Connections screen. Keys are encrypted
 by the OS keychain and never written to this repository.
+
+From here, follow [`docs/user-guide.html`](docs/user-guide.html) to set up agents,
+MCP tools, memory, and schedules.
 
 ### 4. GitHub authentication (for pushing)
 
