@@ -101,6 +101,46 @@ export const MIGRATIONS: Migration[] = [
         );
       `);
     }
+  },
+  {
+    id: 2,
+    name: 'projects-tasks',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE projects (
+          id          TEXT    PRIMARY KEY,
+          name        TEXT    NOT NULL,
+          description TEXT    NOT NULL DEFAULT '',
+          repo        TEXT,
+          icon        TEXT,
+          color       TEXT,
+          archived    INTEGER NOT NULL DEFAULT 0,
+          sort_order  INTEGER NOT NULL,
+          created_at  INTEGER NOT NULL,
+          updated_at  INTEGER NOT NULL
+        );
+        CREATE INDEX projects_order ON projects (sort_order);
+
+        -- Cards on the project board. Deleting a project keeps its work: the card is
+        -- unfiled (project_id NULL) rather than destroyed.
+        CREATE TABLE tasks (
+          id              TEXT    PRIMARY KEY,
+          project_id      TEXT    REFERENCES projects (id) ON DELETE SET NULL,
+          title           TEXT    NOT NULL DEFAULT '',
+          description     TEXT    NOT NULL DEFAULT '',
+          status          TEXT    NOT NULL,
+          priority        TEXT    NOT NULL,
+          agent_id        TEXT,
+          conversation_id TEXT,
+          current_run_id  TEXT,
+          last_error      TEXT,
+          sort_order      INTEGER NOT NULL,
+          created_at      INTEGER NOT NULL,
+          updated_at      INTEGER NOT NULL
+        );
+        CREATE INDEX tasks_column ON tasks (project_id, status, sort_order);
+      `);
+    }
   }
 ];
 

@@ -240,16 +240,34 @@ export interface MemoryRunContext {
 export type TaskStatus = 'backlog' | 'in-progress' | 'review' | 'done';
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
+/** A swimlane on the project board. Tasks are its cards, grouped by {@link TaskStatus}. */
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  /** Free-text label such as `acme-tech/mobile-app`; not wired to any GitHub API. */
+  repo: string | null;
+  icon: string | null;
+  color: string | null;
+  archived: boolean;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AgentTask {
   id: string;
   title: string;
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
+  projectId: string | null;
   agentId: string | null;
   conversationId: string | null;
   currentRunId: string | null;
   lastError: string | null;
+  /** Position within its (project, status) column. */
+  sortOrder: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -682,6 +700,11 @@ export interface ToolMeta {
 }
 
 export const TOOL_CATALOG: ToolMeta[] = [
+  {
+    id: 'projects',
+    name: 'Projects',
+    description: 'Create projects and track work on their kanban boards'
+  },
   { id: 'email', name: 'Email', description: 'Compose and send emails' },
   { id: 'calendar', name: 'Calendar', description: 'Create and send calendar invites' },
   { id: 'web-search', name: 'Web search', description: 'Search the web for information' },

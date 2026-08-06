@@ -30,6 +30,7 @@ import type {
   MemorySearchResult,
   MemoryWriteCommand,
   ModelInfo,
+  Project,
   RunView,
   PipelineExecution,
   RunArtifact,
@@ -142,8 +143,17 @@ const api = {
     list: (): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.tasksList),
     save: (task: AgentTask): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.tasksSave, task),
     delete: (id: string): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.tasksDelete, id),
+    move: (
+      id: string,
+      target: { status: AgentTask['status']; projectId?: string | null }
+    ): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.tasksMove, id, target),
     start: (id: string): Promise<{ task: AgentTask; run: RunView }> =>
       ipcRenderer.invoke(IPC.tasksStart, id)
+  },
+  projects: {
+    list: (): Promise<Project[]> => ipcRenderer.invoke(IPC.projectsList),
+    save: (project: Project): Promise<Project[]> => ipcRenderer.invoke(IPC.projectsSave, project),
+    delete: (id: string): Promise<Project[]> => ipcRenderer.invoke(IPC.projectsDelete, id)
   },
   schedules: {
     list: (): Promise<AgentSchedule[]> => ipcRenderer.invoke(IPC.schedulesList),

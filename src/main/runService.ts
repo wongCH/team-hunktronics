@@ -28,6 +28,13 @@ const MAX_MCP_INSTRUCTION_CHARS = 12_000;
 const MAX_DELEGATION_DEPTH = 2;
 const MAX_DELEGATION_CONCURRENCY = 3;
 const MAX_DELEGATION_TASK_CHARS = 20_000;
+
+/** Tool ids that put an agent on the `<mcp-call>` transport. */
+const TOOL_TRANSPORT_IDS = ['mcp', 'projects'];
+
+function hasToolAccess(agent: AgentConfig): boolean {
+  return agent.tools.some((tool) => TOOL_TRANSPORT_IDS.includes(tool));
+}
 const MAX_DELEGATION_RESULT_CHARS = 20_000;
 const MAX_DELEGATION_ROOT_CONTEXT_CHARS = 20_000;
 const MAX_SYNTHESIS_TASK_CHARS = 2_000;
@@ -114,8 +121,8 @@ export interface RunServiceDeps {
       Partial<Pick<MemoryRunContext, 'retrievedMemory'>>
   >;
   getSkills: (skillIds: string[]) => Promise<Array<{ name: string; instructions: string }>>;
-  /** Tools advertised by every enabled MCP server, plus per-server connection failures. */
-  listMcpTools?: () => Promise<{
+  /** Tools advertised to this agent: enabled MCP servers plus built-in packs it may use. */
+  listMcpTools?: (agent?: AgentConfig) => Promise<{
     tools: McpToolDescriptor[];
     errors: Array<{ serverLabel: string; message: string }>;
   }>;
@@ -758,8 +765,8 @@ export class RunService {
           : undefined;
       // MCP tools are a root-run capability: delegated children stay text-only.
       const mcp =
-        agent && lineage.depth === 0 && agent.tools.includes('mcp') && this.deps.listMcpTools
-          ? await this.deps.listMcpTools().catch((error: Error) => ({
+        agent && lineage.depth === 0 && hasToolAccess(agent) && this.deps.listMcpTools
+          ? await this.deps.listMcpTools(agent).catch((error: Error) => ({
               tools: [] as McpToolDescriptor[],
               errors: [{ serverLabel: 'MCP', message: error.message }]
             }))
@@ -908,7 +915,7 @@ export class RunService {
 
       // Enter the loop whenever the agent may call tools, even if none are reachable, so an
       // envelope is answered with a correction round instead of leaking raw markup to the user.
-      if (agent?.tools.includes('mcp') && !automaticRequests && this.deps.callMcpTool) {
+      if (agent && hasToolAccess(agent) && !automaticRequests && this.deps.callMcpTool) {
         firstResponse = await this.runMcpRounds({
           run,
           agent,

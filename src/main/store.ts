@@ -14,10 +14,12 @@ import type {
   Conversation,
   McpServer,
   PipelineExecution,
+  Project,
   RunArtifact,
   RunContextSnapshot,
   RunView,
   SkillDefinition,
+  TaskStatus,
   ToolAction,
   LocalDataCollection,
   LocalDataQuery,
@@ -33,6 +35,8 @@ const SAFE_AGENT_ID = /^[a-zA-Z0-9_-]{1,200}$/;
 const MAX_CAPABILITY_CHARS = 500;
 /** Marks the one-time pre-SQLite conversations.json import as applied. */
 const CONVERSATIONS_IMPORT_KEY = 'import:conversations.json';
+/** Marks the one-time pre-SQLite tasks.json import as applied. */
+const TASKS_IMPORT_KEY = 'import:tasks.json';
 
 function soulPathFor(agentId: string): string {
   return `agents/${agentId}/SOUL.md`;
@@ -172,6 +176,7 @@ export class Store {
   private readonly settingsFile: string;
   private readonly db: DatabaseSync;
   private conversationImport: Promise<void> | null = null;
+  private taskImport: Promise<void> | null = null;
   private agentMutationQueue: Promise<void> = Promise.resolve();
   private agentMigration: Promise<void> | null = null;
   private agentsCache: AgentConfig[] | null = null;
@@ -748,27 +753,254 @@ export class Store {
     return result;
   }
 
-  listTasks(): Promise<AgentTask[]> {
-    return readJson<AgentTask[]>(this.tasksFile, []);
+  private importLegacyTasks(): Promise<void> {
+    if (!this.taskImport) {
+      this.taskImport = this.runTaskImport().catch((error: unknown) => {
+        this.taskImport = null;
+        throw error;
+      });
+    }
+    return this.taskImport;
+  }
+
+  private async runTaskImport(): Promise<void> {
+    if (this.db.prepare('SELECT value FROM meta WHERE key = ?').get(TASKS_IMPORT_KEY)) return;
+
+    let raw: string | null = null;
+    try {
+      raw = await fs.readFile(this.tasksFile, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+
+    let legacy: AgentTask[] = [];
+    if (raw !== null) {
+      try {
+        legacy = JSON.parse(raw) as AgentTask[];
+      } catch {
+        const backup = await fs.readFile(`${this.tasksFile}.bak`, 'utf8').catch(() => {
+          throw new Error('Stored data is corrupt and no valid backup is available: tasks.json');
+        });
+        legacy = JSON.parse(backup) as AgentTask[];
+      }
+      if (!Array.isArray(legacy)) legacy = [];
+      await atomicWriteText(`${this.tasksFile}.pre-sqlite.bak`, raw);
+    }
+
+    transaction(this.db, () => {
+      legacy.forEach((task, index) => {
+        if (!task || typeof task.id !== 'string' || !task.id) return;
+        this.writeTask({ ...task, sortOrder: index });
+      });
+      this.db
+        .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+        .run(TASKS_IMPORT_KEY, JSON.stringify({ at: Date.now(), tasks: legacy.length }));
+    });
+  }
+
+  private writeProject(project: Project, sortOrder?: number): void {
+    const existing = this.db
+      .prepare('SELECT sort_order FROM projects WHERE id = ?')
+      .get(project.id) as { sort_order: number } | undefined;
+    const [tail] = this.db.prepare('SELECT MAX(sort_order) AS highest FROM projects').all() as [
+      { highest: number | null }
+    ];
+    const order = sortOrder ?? existing?.sort_order ?? (tail?.highest ?? -1) + 1;
+    const createdAt = Number(project.createdAt) || Date.now();
+
+    this.db
+      .prepare(
+        `INSERT INTO projects
+           (id, name, description, repo, icon, color, archived, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           name = excluded.name,
+           description = excluded.description,
+           repo = excluded.repo,
+           icon = excluded.icon,
+           color = excluded.color,
+           archived = excluded.archived,
+           sort_order = excluded.sort_order,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        project.id,
+        project.name,
+        project.description ?? '',
+        project.repo ?? null,
+        project.icon ?? null,
+        project.color ?? null,
+        project.archived ? 1 : 0,
+        order,
+        createdAt,
+        Number(project.updatedAt) || createdAt
+      );
+  }
+
+  private readProjects(id?: string): Project[] {
+    const rows = (
+      id
+        ? this.db.prepare('SELECT * FROM projects WHERE id = ?').all(id)
+        : this.db.prepare('SELECT * FROM projects ORDER BY sort_order, created_at').all()
+    ) as Array<Record<string, string | number | null>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name ?? ''),
+      description: String(row.description ?? ''),
+      repo: (row.repo as string | null) ?? null,
+      icon: (row.icon as string | null) ?? null,
+      color: (row.color as string | null) ?? null,
+      archived: Number(row.archived) === 1,
+      sortOrder: Number(row.sort_order),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at)
+    }));
+  }
+
+  private writeTask(task: AgentTask): void {
+    const existing = this.db.prepare('SELECT sort_order FROM tasks WHERE id = ?').get(task.id) as
+      | { sort_order: number }
+      | undefined;
+    const order =
+      Number.isFinite(task.sortOrder) && task.sortOrder !== undefined
+        ? Number(task.sortOrder)
+        : (existing?.sort_order ?? this.nextTaskOrder(task.projectId ?? null, task.status));
+    const createdAt = Number(task.createdAt) || Date.now();
+
+    this.db
+      .prepare(
+        `INSERT INTO tasks
+           (id, project_id, title, description, status, priority, agent_id, conversation_id,
+            current_run_id, last_error, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           project_id = excluded.project_id,
+           title = excluded.title,
+           description = excluded.description,
+           status = excluded.status,
+           priority = excluded.priority,
+           agent_id = excluded.agent_id,
+           conversation_id = excluded.conversation_id,
+           current_run_id = excluded.current_run_id,
+           last_error = excluded.last_error,
+           sort_order = excluded.sort_order,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        task.id,
+        task.projectId ?? null,
+        task.title ?? '',
+        task.description ?? '',
+        task.status,
+        task.priority,
+        task.agentId ?? null,
+        task.conversationId ?? null,
+        task.currentRunId ?? null,
+        task.lastError ?? null,
+        order,
+        createdAt,
+        Number(task.updatedAt) || createdAt
+      );
+  }
+
+  /** Next free position at the bottom of a (project, status) column. */
+  private nextTaskOrder(projectId: string | null, status: TaskStatus): number {
+    const [row] = this.db
+      .prepare(
+        `SELECT MAX(sort_order) AS highest FROM tasks
+         WHERE status = ? AND project_id IS ?`
+      )
+      .all(status, projectId) as [{ highest: number | null }];
+    return (row?.highest ?? -1) + 1;
+  }
+
+  private readTasks(id?: string): AgentTask[] {
+    const rows = (
+      id
+        ? this.db.prepare('SELECT * FROM tasks WHERE id = ?').all(id)
+        : this.db.prepare('SELECT * FROM tasks ORDER BY sort_order, created_at').all()
+    ) as Array<Record<string, string | number | null>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      title: String(row.title ?? ''),
+      description: String(row.description ?? ''),
+      status: row.status as AgentTask['status'],
+      priority: row.priority as AgentTask['priority'],
+      projectId: (row.project_id as string | null) ?? null,
+      agentId: (row.agent_id as string | null) ?? null,
+      conversationId: (row.conversation_id as string | null) ?? null,
+      currentRunId: (row.current_run_id as string | null) ?? null,
+      lastError: (row.last_error as string | null) ?? null,
+      sortOrder: Number(row.sort_order),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at)
+    }));
+  }
+
+  async listProjects(): Promise<Project[]> {
+    return this.readProjects();
+  }
+
+  async getProject(id: string): Promise<Project | undefined> {
+    return this.readProjects(id)[0];
+  }
+
+  async saveProject(project: Project): Promise<Project[]> {
+    transaction(this.db, () => this.writeProject(project));
+    return this.readProjects();
+  }
+
+  /** Deleting a project unfiles its cards (ON DELETE SET NULL) rather than destroying them. */
+  async deleteProject(id: string): Promise<Project[]> {
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+    });
+    return this.readProjects();
+  }
+
+  async listTasks(): Promise<AgentTask[]> {
+    await this.importLegacyTasks();
+    return this.readTasks();
   }
 
   async getTask(id: string): Promise<AgentTask | undefined> {
-    return (await this.listTasks()).find((task) => task.id === id);
+    await this.importLegacyTasks();
+    return this.readTasks(id)[0];
   }
 
   async saveTask(task: AgentTask): Promise<AgentTask[]> {
-    const list = await this.listTasks();
-    const index = list.findIndex((item) => item.id === task.id);
-    if (index >= 0) list[index] = task;
-    else list.unshift(task);
-    await writeJson(this.tasksFile, list);
-    return list;
+    await this.importLegacyTasks();
+    transaction(this.db, () => this.writeTask(task));
+    return this.readTasks();
+  }
+
+  /** Moves a card to the end of another column, optionally reassigning its project. */
+  async moveTask(
+    id: string,
+    target: { status: TaskStatus; projectId?: string | null }
+  ): Promise<AgentTask[]> {
+    await this.importLegacyTasks();
+    const task = this.readTasks(id)[0];
+    if (!task) throw new Error('Task not found.');
+    const projectId = target.projectId === undefined ? task.projectId : target.projectId;
+    transaction(this.db, () => {
+      this.writeTask({
+        ...task,
+        projectId,
+        status: target.status,
+        sortOrder: this.nextTaskOrder(projectId, target.status),
+        updatedAt: Date.now()
+      });
+    });
+    return this.readTasks();
   }
 
   async deleteTask(id: string): Promise<AgentTask[]> {
-    const list = (await this.listTasks()).filter((task) => task.id !== id);
-    await writeJson(this.tasksFile, list);
-    return list;
+    await this.importLegacyTasks();
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
+    });
+    return this.readTasks();
   }
 
   listSchedules(): Promise<AgentSchedule[]> {

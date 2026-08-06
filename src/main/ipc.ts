@@ -19,9 +19,11 @@ import type {
   ToolSideEffect,
   MemoryWriteCommand,
   ModelInfo,
+  Project,
   ProviderType,
   SkillDefinition,
   StartRunCommand,
+  TaskStatus,
   ToolActionRequest,
   TestResult
 } from '@shared/types';
@@ -40,6 +42,13 @@ import { validatePipeline, type PipelineService } from './pipelineService';
 import { testMcpServer, McpHub } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
 import type { LlmWikiService } from './llmWikiService';
+import {
+  callProjectTool,
+  describeProjectTools,
+  isProjectToolReadOnly,
+  PROJECT_SERVER_ID,
+  PROJECT_TOOL_ID
+} from './projectTools';
 
 const VALID_TYPES: ProviderType[] = [
   'ollama',
@@ -244,14 +253,19 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     arguments: Record<string, unknown>;
   }): Promise<McpToolCallResult> {
     let decision: Awaited<ReturnType<ToolPolicyBroker['authorize']>>;
+    const builtInProjects = call.serverId === PROJECT_SERVER_ID;
     try {
       decision = await toolPolicy.authorize({
         agentId: call.agentId,
         runId: call.runId,
-        toolId: 'mcp',
+        toolId: builtInProjects ? PROJECT_TOOL_ID : 'mcp',
         // Nested so model-supplied arguments can never shadow the audited target.
         arguments: { serverId: call.serverId, tool: call.tool, arguments: call.arguments },
-        sideEffect: mcpSideEffect(call.serverId, call.tool)
+        sideEffect: builtInProjects
+          ? isProjectToolReadOnly(call.tool)
+            ? 'none'
+            : 'local-write'
+          : mcpSideEffect(call.serverId, call.tool)
       });
     } catch (error) {
       return { ok: false, content: `Authorization failed: ${(error as Error).message}` };
@@ -265,7 +279,9 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
           'The tool policy did not authorize this call.'
       };
     }
-    const result = await mcpHub.callTool(call.serverId, call.tool, call.arguments);
+    const result = builtInProjects
+      ? await callProjectTool(store, call.tool, call.arguments)
+      : await mcpHub.callTool(call.serverId, call.tool, call.arguments);
     await store.saveToolAction({
       ...decision.action,
       status: result.ok ? 'succeeded' : 'failed',
@@ -299,7 +315,12 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     getMemory: (agentId, query) => memory.getRunContext(agentId, query ?? ''),
     recordRun: (run) => store.recordRun(run),
     recordContextSnapshot: (snapshot) => store.recordContextSnapshot(snapshot),
-    listMcpTools: () => mcpHub.listTools(),
+    listMcpTools: async (agent) => {
+      const projectTools = agent?.tools.includes(PROJECT_TOOL_ID) ? describeProjectTools() : [];
+      if (!agent?.tools.includes('mcp')) return { tools: projectTools, errors: [] };
+      const result = await mcpHub.listTools();
+      return { ...result, tools: [...projectTools, ...result.tools] };
+    },
     callMcpTool: (call) => authorizeAndCallMcpTool(call),
     getSkills: async (skillIds) => {
       const skills = await store.listSkills();
@@ -590,6 +611,7 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       description: typeof value.description === 'string' ? value.description.slice(0, 100_000) : '',
       status: value.status,
       priority: value.priority,
+      projectId: typeof value.projectId === 'string' && value.projectId ? value.projectId : null,
       agentId: typeof value.agentId === 'string' && value.agentId ? value.agentId : null,
       conversationId:
         typeof value.conversationId === 'string' && value.conversationId
@@ -598,6 +620,28 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       currentRunId:
         typeof value.currentRunId === 'string' && value.currentRunId ? value.currentRunId : null,
       lastError: typeof value.lastError === 'string' ? value.lastError.slice(0, 10_000) : null,
+      sortOrder: typeof value.sortOrder === 'number' ? value.sortOrder : Number.NaN,
+      createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
+      updatedAt: now
+    };
+  }
+
+  function validateProject(input: unknown): Project {
+    if (!input || typeof input !== 'object') throw new Error('Invalid project payload.');
+    const value = input as Partial<Project>;
+    const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : randomUUID();
+    const name = typeof value.name === 'string' ? value.name.trim() : '';
+    if (!name || name.length > 240) throw new Error('A project name is required.');
+    const now = Date.now();
+    return {
+      id,
+      name,
+      description: typeof value.description === 'string' ? value.description.slice(0, 10_000) : '',
+      repo: typeof value.repo === 'string' && value.repo.trim() ? value.repo.trim().slice(0, 240) : null,
+      icon: typeof value.icon === 'string' && value.icon.trim() ? value.icon.trim().slice(0, 16) : null,
+      color: typeof value.color === 'string' && value.color.trim() ? value.color.trim().slice(0, 32) : null,
+      archived: value.archived === true,
+      sortOrder: typeof value.sortOrder === 'number' ? value.sortOrder : Number.NaN,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
       updatedAt: now
     };
@@ -950,6 +994,12 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
   ipcMain.handle(IPC.tasksList, () => store.listTasks());
   ipcMain.handle(IPC.tasksSave, (_e, input: unknown) => store.saveTask(validateTask(input)));
   ipcMain.handle(IPC.tasksDelete, (_e, id: string) => store.deleteTask(id));
+  ipcMain.handle(IPC.tasksMove, (_e, id: string, target: { status: TaskStatus; projectId?: string | null }) =>
+    store.moveTask(id, target)
+  );
+  ipcMain.handle(IPC.projectsList, () => store.listProjects());
+  ipcMain.handle(IPC.projectsSave, (_e, input: unknown) => store.saveProject(validateProject(input)));
+  ipcMain.handle(IPC.projectsDelete, (_e, id: string) => store.deleteProject(id));
   ipcMain.handle(IPC.tasksStart, async (_e, taskId: string) => {
     const task = await store.getTask(taskId);
     if (!task) throw new Error('Task not found.');
