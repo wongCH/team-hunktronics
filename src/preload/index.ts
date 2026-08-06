@@ -35,6 +35,7 @@ import type {
   PipelineExecution,
   RunArtifact,
   SkillDefinition,
+  Swimlane,
   ToolAction,
   ToolActionRequest,
   StartRunCommand,
@@ -145,7 +146,7 @@ const api = {
     delete: (id: string): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.tasksDelete, id),
     move: (
       id: string,
-      target: { status: AgentTask['status']; projectId?: string | null }
+      target: { status: AgentTask['status']; projectId?: string | null; swimlaneId?: string | null }
     ): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.tasksMove, id, target),
     start: (id: string): Promise<{ task: AgentTask; run: RunView }> =>
       ipcRenderer.invoke(IPC.tasksStart, id)
@@ -154,6 +155,11 @@ const api = {
     list: (): Promise<Project[]> => ipcRenderer.invoke(IPC.projectsList),
     save: (project: Project): Promise<Project[]> => ipcRenderer.invoke(IPC.projectsSave, project),
     delete: (id: string): Promise<Project[]> => ipcRenderer.invoke(IPC.projectsDelete, id)
+  },
+  swimlanes: {
+    list: (): Promise<Swimlane[]> => ipcRenderer.invoke(IPC.swimlanesList),
+    save: (lane: Swimlane): Promise<Swimlane[]> => ipcRenderer.invoke(IPC.swimlanesSave, lane),
+    delete: (id: string): Promise<Swimlane[]> => ipcRenderer.invoke(IPC.swimlanesDelete, id)
   },
   schedules: {
     list: (): Promise<AgentSchedule[]> => ipcRenderer.invoke(IPC.schedulesList),

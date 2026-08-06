@@ -117,6 +117,8 @@ export interface StartRunCommand {
   userContent: string;
   agentId?: string;
   idempotencyKey: string;
+  /** Restrict the run to tools whose descriptors explicitly declare read-only behavior. */
+  toolMode?: 'read-only';
 }
 
 export interface RunView {
@@ -240,7 +242,7 @@ export interface MemoryRunContext {
 export type TaskStatus = 'backlog' | 'in-progress' | 'review' | 'done';
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
-/** A swimlane on the project board. Tasks are its cards, grouped by {@link TaskStatus}. */
+/** A top-level board an agent (or a person) declares to track durable work. */
 export interface Project {
   id: string;
   name: string;
@@ -255,6 +257,16 @@ export interface Project {
   updatedAt: number;
 }
 
+/** A horizontal grouping of cards within one project's board, e.g. by workstream or owner. */
+export interface Swimlane {
+  id: string;
+  projectId: string;
+  name: string;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AgentTask {
   id: string;
   title: string;
@@ -262,11 +274,13 @@ export interface AgentTask {
   status: TaskStatus;
   priority: TaskPriority;
   projectId: string | null;
+  /** Which of the project's swimlanes this card sits in; null means unassigned. */
+  swimlaneId: string | null;
   agentId: string | null;
   conversationId: string | null;
   currentRunId: string | null;
   lastError: string | null;
-  /** Position within its (project, status) column. */
+  /** Position within its (project, swimlane, status) column. */
   sortOrder: number;
   createdAt: number;
   updatedAt: number;

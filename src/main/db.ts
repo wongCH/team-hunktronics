@@ -141,6 +141,27 @@ export const MIGRATIONS: Migration[] = [
         CREATE INDEX tasks_column ON tasks (project_id, status, sort_order);
       `);
     }
+  },
+  {
+    id: 3,
+    name: 'swimlanes',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE swimlanes (
+          id         TEXT    PRIMARY KEY,
+          project_id TEXT    NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+          name       TEXT    NOT NULL,
+          sort_order INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX swimlanes_project ON swimlanes (project_id, sort_order);
+
+        -- Deleting a swimlane unfiles its cards (ON DELETE SET NULL) rather than destroying them.
+        ALTER TABLE tasks ADD COLUMN swimlane_id TEXT REFERENCES swimlanes (id) ON DELETE SET NULL;
+        CREATE INDEX tasks_swimlane ON tasks (swimlane_id, status, sort_order);
+      `);
+    }
   }
 ];
 

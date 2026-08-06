@@ -211,6 +211,7 @@ export async function callProjectTool(
         status,
         priority,
         projectId,
+        swimlaneId: null,
         agentId: null,
         conversationId: null,
         currentRunId: null,

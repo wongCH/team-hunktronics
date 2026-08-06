@@ -44,6 +44,19 @@ interface Preset {
  */
 const PRESETS: Preset[] = [
   {
+    id: 'msx',
+    name: 'Microsoft MSX CRM (pipeline, accounts, ACR)',
+    hint: 'Microsoft sales CRM server used by Scout. Requires Node.js 22+, Azure CLI, Microsoft corporate VPN, and access to the mcaps-microsoft repository. After connecting, run msx_auth_status or msx_login before querying CRM data.',
+    draft: {
+      label: 'Microsoft MSX CRM',
+      transport: 'stdio',
+      command: 'npx',
+      args: '-y github:mcaps-microsoft/msx-mcp#v0.20.0',
+      tools: '*',
+      url: ''
+    }
+  },
+  {
     id: 'workiq',
     name: 'Microsoft Work IQ (email, meetings, Teams)',
     hint: 'Official Work IQ MCP server (13 tools). The first Test opens a browser for Entra ID sign-in and can take a minute. Accept the EULA once with `npx -y @microsoft/workiq accept-eula`, or let an agent call the server\'s accept_eula tool. Mail lives behind fetch — e.g. entityUrls ["/me/messages"].',
@@ -206,11 +219,11 @@ export function McpPage() {
             <div className="flex-1">
               <h1 className="text-2xl font-semibold mb-1">MCP Servers</h1>
               <p className="text-content-muted text-sm">
-                Connect Model Context Protocol servers — Microsoft Work IQ for your mail, meetings
-                and Teams messages, or Microsoft Learn for documentation. Grant an agent the{' '}
-                <span className="font-mono text-xs">MCP server</span> tool and it can call these
-                tools during a run. Calls a server does not declare read-only need approval in
-                Operations unless the agent is set to autonomous.
+                Connect Model Context Protocol servers — Microsoft MSX for CRM pipeline and account
+                data, Work IQ for Microsoft 365, or Microsoft Learn for documentation. Grant an
+                agent the <span className="font-mono text-xs">MCP server</span> tool and it can call
+                these tools during a run. Calls a server does not declare read-only need approval
+                in Operations unless the agent is set to autonomous.
               </p>
             </div>
             {!draft && (
@@ -446,7 +459,7 @@ export function McpPage() {
               {mcpServers.length === 0 && (
                 <p className="px-4 py-5 text-xs text-content-faint">
                   No MCP servers yet. Add one to extend your agents with external tools — start with
-                  the Microsoft Work IQ preset to reach your mail and calendar.
+                  Microsoft MSX CRM for sales data or Work IQ for mail and calendar.
                 </p>
               )}
             </div>

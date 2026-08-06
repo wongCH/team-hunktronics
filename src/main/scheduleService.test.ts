@@ -83,7 +83,10 @@ describe('ScheduleService', () => {
     await service.tick(at);
     expect(startRun).toHaveBeenCalledTimes(1);
     expect(startRun).toHaveBeenCalledWith(
-      expect.objectContaining({ idempotencyKey: `schedule-schedule-1-${at}` })
+      expect.objectContaining({
+        idempotencyKey: `schedule-schedule-1-${at}`,
+        toolMode: 'read-only'
+      })
     );
     expect(stored.nextRunAt).toBeGreaterThan(at);
     expect(stored.currentRunId).toBe('run-1');

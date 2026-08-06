@@ -163,10 +163,13 @@ function task(id: string, title = `Task ${id}`): AgentTask {
     description: '',
     status: 'backlog',
     priority: 'medium',
+    projectId: null,
+    swimlaneId: null,
     agentId: null,
     conversationId: null,
     currentRunId: null,
     lastError: null,
+    sortOrder: Number.NaN,
     createdAt: 1,
     updatedAt: 1
   };
@@ -641,6 +644,41 @@ describe('Store — tasks', () => {
     expect(await new Store(dir).getTask('a')).toMatchObject({ title: 'Updated' });
     await store.deleteTask('a');
     expect(await store.listTasks()).toEqual([]);
+  });
+});
+
+describe('Store — swimlanes', () => {
+  it('scopes a swimlane to a project and unfiles its cards on delete', async () => {
+    const now = Date.now();
+    await store.saveProject({
+      id: 'p1',
+      name: 'Mobile App',
+      description: '',
+      repo: null,
+      icon: null,
+      color: null,
+      archived: false,
+      sortOrder: Number.NaN,
+      createdAt: now,
+      updatedAt: now
+    });
+    await store.saveSwimlane({
+      id: 'lane-1',
+      projectId: 'p1',
+      name: 'Backend',
+      sortOrder: Number.NaN,
+      createdAt: now,
+      updatedAt: now
+    });
+    await store.saveTask({ ...task('a'), projectId: 'p1', swimlaneId: 'lane-1' });
+
+    expect(await store.listSwimlanes()).toEqual([
+      expect.objectContaining({ id: 'lane-1', projectId: 'p1' })
+    ]);
+
+    await store.deleteSwimlane('lane-1');
+    expect(await store.listSwimlanes()).toEqual([]);
+    expect(await store.getTask('a')).toMatchObject({ projectId: 'p1', swimlaneId: null });
   });
 });
 

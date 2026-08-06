@@ -23,6 +23,7 @@ import type {
   ProviderType,
   SkillDefinition,
   StartRunCommand,
+  Swimlane,
   TaskStatus,
   ToolActionRequest,
   TestResult
@@ -220,11 +221,13 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     const idempotencyKey =
       typeof command.idempotencyKey === 'string' ? command.idempotencyKey.trim() : '';
     const agentId = typeof command.agentId === 'string' ? command.agentId.trim() : undefined;
+    const toolMode = command.toolMode === 'read-only' ? command.toolMode : undefined;
     if (!conversationId || conversationId.length > 200) throw new Error('Invalid conversation id.');
     if (!userContent || userContent.length > 1_000_000) throw new Error('Invalid run input.');
     if (!idempotencyKey || idempotencyKey.length > 200) throw new Error('Invalid idempotency key.');
     if (command.agentId !== undefined && !agentId) throw new Error('Invalid agent id.');
-    return { conversationId, userContent, idempotencyKey, agentId };
+    if (command.toolMode !== undefined && !toolMode) throw new Error('Invalid run tool mode.');
+    return { conversationId, userContent, idempotencyKey, agentId, toolMode };
   }
 
   const toolPolicy = new ToolPolicyBroker({
@@ -612,6 +615,8 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       status: value.status,
       priority: value.priority,
       projectId: typeof value.projectId === 'string' && value.projectId ? value.projectId : null,
+      swimlaneId:
+        typeof value.swimlaneId === 'string' && value.swimlaneId ? value.swimlaneId : null,
       agentId: typeof value.agentId === 'string' && value.agentId ? value.agentId : null,
       conversationId:
         typeof value.conversationId === 'string' && value.conversationId
@@ -641,6 +646,25 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       icon: typeof value.icon === 'string' && value.icon.trim() ? value.icon.trim().slice(0, 16) : null,
       color: typeof value.color === 'string' && value.color.trim() ? value.color.trim().slice(0, 32) : null,
       archived: value.archived === true,
+      sortOrder: typeof value.sortOrder === 'number' ? value.sortOrder : Number.NaN,
+      createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
+      updatedAt: now
+    };
+  }
+
+  function validateSwimlane(input: unknown): Swimlane {
+    if (!input || typeof input !== 'object') throw new Error('Invalid swim lane payload.');
+    const value = input as Partial<Swimlane>;
+    const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : randomUUID();
+    const projectId = typeof value.projectId === 'string' ? value.projectId.trim() : '';
+    if (!projectId) throw new Error('A swim lane must belong to a project.');
+    const name = typeof value.name === 'string' ? value.name.trim() : '';
+    if (!name || name.length > 120) throw new Error('A swim lane name is required.');
+    const now = Date.now();
+    return {
+      id,
+      projectId,
+      name,
       sortOrder: typeof value.sortOrder === 'number' ? value.sortOrder : Number.NaN,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
       updatedAt: now
@@ -994,12 +1018,17 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
   ipcMain.handle(IPC.tasksList, () => store.listTasks());
   ipcMain.handle(IPC.tasksSave, (_e, input: unknown) => store.saveTask(validateTask(input)));
   ipcMain.handle(IPC.tasksDelete, (_e, id: string) => store.deleteTask(id));
-  ipcMain.handle(IPC.tasksMove, (_e, id: string, target: { status: TaskStatus; projectId?: string | null }) =>
+  ipcMain.handle(IPC.tasksMove, (_e, id: string, target: { status: TaskStatus; projectId?: string | null; swimlaneId?: string | null }) =>
     store.moveTask(id, target)
   );
   ipcMain.handle(IPC.projectsList, () => store.listProjects());
   ipcMain.handle(IPC.projectsSave, (_e, input: unknown) => store.saveProject(validateProject(input)));
   ipcMain.handle(IPC.projectsDelete, (_e, id: string) => store.deleteProject(id));
+  ipcMain.handle(IPC.swimlanesList, () => store.listSwimlanes());
+  ipcMain.handle(IPC.swimlanesSave, (_e, input: unknown) =>
+    store.saveSwimlane(validateSwimlane(input))
+  );
+  ipcMain.handle(IPC.swimlanesDelete, (_e, id: string) => store.deleteSwimlane(id));
   ipcMain.handle(IPC.tasksStart, async (_e, taskId: string) => {
     const task = await store.getTask(taskId);
     if (!task) throw new Error('Task not found.');

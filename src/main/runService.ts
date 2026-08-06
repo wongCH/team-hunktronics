@@ -476,17 +476,32 @@ function automaticDelegation(
     .map(({ report }) => ({ agentId: report.id, task: userContent }));
 }
 
-function runtimePolicyInstructions(agent: AgentConfig): string {
+function runtimePolicyInstructions(agent: AgentConfig, toolMode?: StartRunCommand['toolMode']): string {
   const grants = agent.tools.length ? agent.tools.join(', ') : 'none';
   const header = `## Runtime authorization
 Autonomy mode: ${agent.autonomy}
-Granted external tool IDs: ${grants}`;
-  if (!agent.tools.includes('mcp')) {
+Granted external tool IDs: ${grants}${
+    toolMode === 'read-only'
+      ? '\nRun tool mode: read-only. Only tools explicitly declared read-only are reachable.'
+      : ''
+  }`;
+  if (!hasToolAccess(agent)) {
     return `${header}
 This run supports text generation and internal delegation only. It cannot execute external tools or MCP calls. Do not claim an external action occurred. Any future external action must be separately authorized for this agent by the ToolPolicyBroker.`;
   }
+  const projectTracking = agent.tools.includes('projects')
+    ? `
+
+## Project tracking
+Decide whether the current request should become tracked work.
+- Declare a project only for a durable outcome that needs multiple concrete tasks and progress across turns or runs.
+- Do not create a project for a one-off question, lookup, summary, or single immediate action.
+- Before declaring, call projects.list and reuse a matching board instead of creating a duplicate.
+- To declare, create the project and its concrete next cards. Keep those cards current with cards.update and cards.move as work changes.
+- A project is declared only after projects.create succeeds. Tell the user which board and cards were created.`
+    : '';
   return `${header}
-This run supports text generation, internal delegation, and authorized MCP tool calls. MCP calls execute only through the documented envelope below, and only after the ToolPolicyBroker authorizes each one. Do not claim an external action occurred unless the runtime returned its result. Any other external action must be separately authorized for this agent by the ToolPolicyBroker.`;
+This run supports text generation, internal delegation, and authorized MCP tool calls. MCP calls execute only through the documented envelope below, and only after the ToolPolicyBroker authorizes each one. Do not claim an external action occurred unless the runtime returned its result. Any other external action must be separately authorized for this agent by the ToolPolicyBroker.${projectTracking}`;
 }
 
 /**
@@ -764,13 +779,20 @@ export class RunService {
           ? delegationInstructions(agent, directReports, agents, userContent)
           : undefined;
       // MCP tools are a root-run capability: delegated children stay text-only.
-      const mcp =
+      const availableMcp =
         agent && lineage.depth === 0 && hasToolAccess(agent) && this.deps.listMcpTools
           ? await this.deps.listMcpTools(agent).catch((error: Error) => ({
               tools: [] as McpToolDescriptor[],
               errors: [{ serverLabel: 'MCP', message: error.message }]
             }))
           : { tools: [] as McpToolDescriptor[], errors: [] };
+      const mcp =
+        command.toolMode === 'read-only'
+          ? {
+              ...availableMcp,
+              tools: availableMcp.tools.filter((tool) => tool.readOnlyHint === true)
+            }
+          : availableMcp;
       const toolInstructions = mcpInstructions(mcp.tools, mcp.errors);
       const budget = resolveContextBudget({
         providerType: connection.providerType,
@@ -780,7 +802,7 @@ export class RunService {
       const runContext: RunContext = {
         identity: agent?.soul,
         runtimeInstructions: agent
-          ? [runtimePolicyInstructions(agent), transportInstructions, toolInstructions]
+          ? [runtimePolicyInstructions(agent, command.toolMode), transportInstructions, toolInstructions]
               .filter(Boolean)
               .join('\n\n')
           : undefined,
@@ -884,7 +906,7 @@ export class RunService {
     let response = '';
     try {
       let firstResponse = '';
-      const automaticRequests = agent
+      const automaticRequests = agent && !(lineage.depth === 0 && hasToolAccess(agent))
         ? automaticDelegation(
             agent,
             directReports,

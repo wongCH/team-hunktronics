@@ -1491,6 +1491,50 @@ describe('RunService', () => {
       expect(execution!.messages.some((m) => m.content.includes('MCP tool transport'))).toBe(false);
     });
 
+    it('gives a Projects-only agent consistent project declaration instructions', async () => {
+      const projectsAgent = { ...agent(), tools: ['projects'] };
+      const listMcpTools = vi.fn(async () => ({
+        tools: [
+          {
+            serverId: 'projects',
+            serverLabel: 'Projects (built-in)',
+            name: 'projects.create',
+            description: 'Create a project board.'
+          }
+        ],
+        errors: []
+      }));
+      let execution: RunExecution | undefined;
+      const service = new RunService(
+        mcpDeps({
+          getAgent: async () => projectsAgent,
+          listAgents: async () => [projectsAgent],
+          listMcpTools,
+          callMcpTool: async () => ({ ok: true, content: '' }),
+          execute: async (value: RunExecution) => {
+            execution = value;
+            value.onChunk('done');
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Build and launch a customer portal over the next month.',
+        idempotencyKey: 'projects-only'
+      });
+
+      await vi.waitFor(() => expect(execution).toBeDefined());
+      const instructions = execution!.messages.map((message) => message.content).join('\n');
+      expect(listMcpTools).toHaveBeenCalledOnce();
+      expect(instructions).toContain('## Project tracking');
+      expect(instructions).toContain('durable outcome');
+      expect(instructions).toContain('projects.list');
+      expect(instructions).toContain('projects.create');
+      expect(instructions).not.toContain('It cannot execute external tools or MCP calls');
+    });
+
     it('executes a tool round and feeds the result back to the model', async () => {
       const listMcpTools = async () => ({
         tools: [{ serverId: 'server-1', serverLabel: 'Microsoft Work IQ', name: 'fetch' }],
@@ -1534,6 +1578,127 @@ describe('RunService', () => {
       const followUp = executions[1].messages.at(-1)!.content;
       expect(followUp).toContain('MCP tool results');
       expect(followUp).toContain('Subject: Budget review');
+    });
+
+    it('lets a tool-enabled orchestrator inspect MCP data before delegating', async () => {
+      const root = {
+        ...mcpAgent(),
+        id: 'jennifer',
+        name: 'Jennifer',
+        role: 'orchestrator' as const,
+        autonomy: 'autonomous' as const
+      };
+      const child = {
+        ...agent(),
+        id: 'project-agent',
+        name: 'Project Agent',
+        title: 'Project operations specialist',
+        reportsTo: root.id,
+        soul: 'Own project management and meeting follow-up.'
+      };
+      const agents = [root, child];
+      const conversations = new Map([[conversation().id, conversation()]]);
+      const executions: RunExecution[] = [];
+      const service = new RunService(
+        mcpDeps({
+          getConversation: async (id: string) => conversations.get(id),
+          saveConversation: async (value: Conversation) =>
+            conversations.set(value.id, structuredClone(value)),
+          getAgent: async (id: string) => agents.find((candidate) => candidate.id === id),
+          listAgents: async () => agents,
+          listMcpTools: async () => ({
+            tools: [{ serverId: 'work-iq', serverLabel: 'Microsoft Work IQ', name: 'fetch' }],
+            errors: []
+          }),
+          callMcpTool: async () => ({ ok: true, content: 'New project review at 10:00.' }),
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            const prompt = value.messages.at(-1)?.content ?? '';
+            if (value.run.agentId === child.id) {
+              value.onChunk('Project Agent prepared the follow-up.');
+            } else if (prompt.includes('## MCP tool results')) {
+              value.onChunk(
+                '<delegation-request>{"requests":[{"agentId":"project-agent","task":"Handle the project review follow-up."}]}</delegation-request>'
+              );
+            } else if (prompt.includes('## Delegation results')) {
+              value.onChunk('Jennifer completed the heartbeat.');
+            } else {
+              value.onChunk(
+                '<mcp-call>{"calls":[{"serverId":"work-iq","tool":"fetch","arguments":{}}]}</mcp-call>'
+              );
+            }
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: conversation().id,
+        agentId: root.id,
+        userContent:
+          'Check meeting and project management updates, then pass follow-up to the project agent.',
+        idempotencyKey: 'mcp-before-delegation'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(4));
+      expect(executions.map((execution) => execution.run.agentId)).toEqual([
+        root.id,
+        root.id,
+        child.id,
+        root.id
+      ]);
+      expect(conversations.get(conversation().id)?.messages.at(-1)?.content).toBe(
+        'Jennifer completed the heartbeat.'
+      );
+    });
+
+    it('hides mutating tools from a read-only run', async () => {
+      const executions: RunExecution[] = [];
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'sent' }));
+      const service = new RunService(
+        mcpDeps({
+          listMcpTools: async () => ({
+            tools: [
+              {
+                serverId: 'work-iq',
+                serverLabel: 'Microsoft Work IQ',
+                name: 'fetch',
+                readOnlyHint: true
+              },
+              {
+                serverId: 'work-iq',
+                serverLabel: 'Microsoft Work IQ',
+                name: 'send_message',
+                readOnlyHint: false
+              }
+            ],
+            errors: []
+          }),
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk(
+              executions.length === 1
+                ? '<mcp-call>{"calls":[{"serverId":"work-iq","tool":"send_message","arguments":{}}]}</mcp-call>'
+                : 'No changes made.'
+            );
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Run the heartbeat without changing anything.',
+        idempotencyKey: 'read-only-tools',
+        toolMode: 'read-only'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(2));
+      const instructions = executions[0].messages.map((message) => message.content).join('\n');
+      expect(instructions).toContain('Run tool mode: read-only');
+      expect(instructions).toContain('"tool":"fetch"');
+      expect(instructions).not.toContain('"tool":"send_message"');
+      expect(callMcpTool).not.toHaveBeenCalled();
     });
 
     it('refuses tools that are not in the run catalog without calling the hub', async () => {

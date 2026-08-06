@@ -19,6 +19,7 @@ import type {
   RunContextSnapshot,
   RunView,
   SkillDefinition,
+  Swimlane,
   TaskStatus,
   ToolAction,
   LocalDataCollection,
@@ -864,17 +865,19 @@ export class Store {
     const order =
       Number.isFinite(task.sortOrder) && task.sortOrder !== undefined
         ? Number(task.sortOrder)
-        : (existing?.sort_order ?? this.nextTaskOrder(task.projectId ?? null, task.status));
+        : (existing?.sort_order ??
+          this.nextTaskOrder(task.projectId ?? null, task.swimlaneId ?? null, task.status));
     const createdAt = Number(task.createdAt) || Date.now();
 
     this.db
       .prepare(
         `INSERT INTO tasks
-           (id, project_id, title, description, status, priority, agent_id, conversation_id,
-            current_run_id, last_error, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, project_id, swimlane_id, title, description, status, priority, agent_id,
+            conversation_id, current_run_id, last_error, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            project_id = excluded.project_id,
+           swimlane_id = excluded.swimlane_id,
            title = excluded.title,
            description = excluded.description,
            status = excluded.status,
@@ -889,6 +892,7 @@ export class Store {
       .run(
         task.id,
         task.projectId ?? null,
+        task.swimlaneId ?? null,
         task.title ?? '',
         task.description ?? '',
         task.status,
@@ -903,14 +907,18 @@ export class Store {
       );
   }
 
-  /** Next free position at the bottom of a (project, status) column. */
-  private nextTaskOrder(projectId: string | null, status: TaskStatus): number {
+  /** Next free position at the bottom of a (project, swimlane, status) column. */
+  private nextTaskOrder(
+    projectId: string | null,
+    swimlaneId: string | null,
+    status: TaskStatus
+  ): number {
     const [row] = this.db
       .prepare(
         `SELECT MAX(sort_order) AS highest FROM tasks
-         WHERE status = ? AND project_id IS ?`
+         WHERE status = ? AND project_id IS ? AND swimlane_id IS ?`
       )
-      .all(status, projectId) as [{ highest: number | null }];
+      .all(status, projectId, swimlaneId) as [{ highest: number | null }];
     return (row?.highest ?? -1) + 1;
   }
 
@@ -927,6 +935,7 @@ export class Store {
       status: row.status as AgentTask['status'],
       priority: row.priority as AgentTask['priority'],
       projectId: (row.project_id as string | null) ?? null,
+      swimlaneId: (row.swimlane_id as string | null) ?? null,
       agentId: (row.agent_id as string | null) ?? null,
       conversationId: (row.conversation_id as string | null) ?? null,
       currentRunId: (row.current_run_id as string | null) ?? null,
@@ -935,6 +944,66 @@ export class Store {
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at)
     }));
+  }
+
+  private writeSwimlane(lane: Swimlane, sortOrder?: number): void {
+    const existing = this.db
+      .prepare('SELECT sort_order FROM swimlanes WHERE id = ?')
+      .get(lane.id) as { sort_order: number } | undefined;
+    const [tail] = this.db
+      .prepare('SELECT MAX(sort_order) AS highest FROM swimlanes WHERE project_id = ?')
+      .all(lane.projectId) as [{ highest: number | null }];
+    const order = sortOrder ?? existing?.sort_order ?? (tail?.highest ?? -1) + 1;
+    const createdAt = Number(lane.createdAt) || Date.now();
+
+    this.db
+      .prepare(
+        `INSERT INTO swimlanes (id, project_id, name, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           project_id = excluded.project_id,
+           name = excluded.name,
+           sort_order = excluded.sort_order,
+           updated_at = excluded.updated_at`
+      )
+      .run(lane.id, lane.projectId, lane.name, order, createdAt, Number(lane.updatedAt) || createdAt);
+  }
+
+  private readSwimlanes(id?: string): Swimlane[] {
+    const rows = (
+      id
+        ? this.db.prepare('SELECT * FROM swimlanes WHERE id = ?').all(id)
+        : this.db.prepare('SELECT * FROM swimlanes ORDER BY sort_order, created_at').all()
+    ) as Array<Record<string, string | number | null>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      projectId: String(row.project_id ?? ''),
+      name: String(row.name ?? ''),
+      sortOrder: Number(row.sort_order),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at)
+    }));
+  }
+
+  async listSwimlanes(): Promise<Swimlane[]> {
+    return this.readSwimlanes();
+  }
+
+  async getSwimlane(id: string): Promise<Swimlane | undefined> {
+    return this.readSwimlanes(id)[0];
+  }
+
+  async saveSwimlane(lane: Swimlane): Promise<Swimlane[]> {
+    transaction(this.db, () => this.writeSwimlane(lane));
+    return this.readSwimlanes();
+  }
+
+  /** Deleting a swimlane unfiles its cards (ON DELETE SET NULL) rather than destroying them. */
+  async deleteSwimlane(id: string): Promise<Swimlane[]> {
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM swimlanes WHERE id = ?').run(id);
+    });
+    return this.readSwimlanes();
   }
 
   async listProjects(): Promise<Project[]> {
@@ -974,21 +1043,29 @@ export class Store {
     return this.readTasks();
   }
 
-  /** Moves a card to the end of another column, optionally reassigning its project. */
+  /** Moves a card to the end of another column, optionally reassigning its project/swimlane. */
   async moveTask(
     id: string,
-    target: { status: TaskStatus; projectId?: string | null }
+    target: { status: TaskStatus; projectId?: string | null; swimlaneId?: string | null }
   ): Promise<AgentTask[]> {
     await this.importLegacyTasks();
     const task = this.readTasks(id)[0];
     if (!task) throw new Error('Task not found.');
     const projectId = target.projectId === undefined ? task.projectId : target.projectId;
+    // A swimlane belongs to one project; moving projects without saying otherwise unfiles it.
+    const swimlaneId =
+      target.swimlaneId !== undefined
+        ? target.swimlaneId
+        : projectId === task.projectId
+          ? task.swimlaneId
+          : null;
     transaction(this.db, () => {
       this.writeTask({
         ...task,
         projectId,
+        swimlaneId,
         status: target.status,
-        sortOrder: this.nextTaskOrder(projectId, target.status),
+        sortOrder: this.nextTaskOrder(projectId, swimlaneId, target.status),
         updatedAt: Date.now()
       });
     });
