@@ -4,11 +4,12 @@ import type {
   ChatMessage,
   ConnectionConfig,
   Conversation,
+  McpToolDescriptor,
   RunContextSnapshot,
   RunEvent,
   RunView
 } from '@shared/types';
-import { RunService, parseMcpCallRequest, type RunExecution } from './runService';
+import { RunService, mcpInstructions, parseMcpCallRequest, type RunExecution } from './runService';
 
 function conversation(): Conversation {
   return {
@@ -2056,5 +2057,53 @@ describe('RunService — durable run records and context budgets', () => {
 
     expect(snapshots[0]).toMatchObject({ contextWindow: 65_536, completionReserve: 4_096 });
     expect(snapshots[0].droppedMessages).toBe(0);
+  });
+});
+
+describe('mcpInstructions', () => {
+  function bulkyTool(serverId: string, serverLabel: string, name: string): McpToolDescriptor {
+    return {
+      serverId,
+      serverLabel,
+      name,
+      description: 'd'.repeat(600),
+      inputSchema: {
+        type: 'object',
+        properties: { padding: { type: 'string', description: 'p'.repeat(1_500) } }
+      }
+    };
+  }
+
+  function catalogOf(instructions: string): Array<{ server: string; tool: string }> {
+    return JSON.parse(instructions.split('Tool catalog:\n')[1].split('\n')[0]);
+  }
+
+  it('keeps every connected server reachable when the catalog exceeds the budget', () => {
+    const tools = [
+      ...Array.from({ length: 3 }, (_, i) => bulkyTool('learn', 'Microsoft Learn', `learn_${i}`)),
+      ...Array.from({ length: 13 }, (_, i) => bulkyTool('work-iq', 'Work IQ', `workiq_${i}`)),
+      ...Array.from({ length: 25 }, (_, i) => bulkyTool('msx', 'Microsoft MSX CRM', `msx_${i}`))
+    ];
+
+    const instructions = mcpInstructions(tools, []) ?? '';
+    const catalog = catalogOf(instructions);
+
+    // The last-listed server used to be sliced away entirely once the budget was spent.
+    expect(new Set(catalog.map((entry) => entry.server))).toEqual(
+      new Set(['Microsoft Learn', 'Work IQ', 'Microsoft MSX CRM'])
+    );
+    expect(catalog.length).toBeLessThan(tools.length);
+    expect(instructions).toContain('further tool(s)');
+  });
+
+  it('reports unreachable servers even when the catalog is oversized', () => {
+    const tools = Array.from({ length: 40 }, (_, i) =>
+      bulkyTool('msx', 'Microsoft MSX CRM', `msx_${i}`)
+    );
+
+    const instructions = mcpInstructions(tools, [{ serverLabel: 'Work IQ', message: 'timed out' }]);
+
+    expect(instructions).toContain('Unavailable servers this run');
+    expect(instructions).toContain('Work IQ');
   });
 });

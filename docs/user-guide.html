@@ -1,0 +1,1960 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Control Panel — User Guide</title>
+    <style>
+      /* Indigo Nebula — matches :root[data-theme='indigo-nebula'] in src/renderer/src/globals.css */
+      :root,
+      html[data-theme='dark'],
+      html[data-theme='light'] {
+        color-scheme: dark;
+        --cp-bg: #0b0d1a;
+        --cp-bg-elevated: #0f1222;
+        --cp-surface: #14172a;
+        --cp-surface-soft: #191d33;
+        --cp-border: #242a45;
+        --cp-border-strong: #3a4266;
+        --cp-text: #e8eaf6;
+        --cp-text-muted: #9aa0c4;
+        --cp-text-soft: #646a92;
+        --cp-accent: #818cf8;
+        --cp-accent-soft: rgba(129, 140, 248, 0.14);
+        --cp-accent-fg: #0b0d1a;
+        --cp-success: #6ee7b7;
+        --cp-danger: #fca5a5;
+        --cp-warning: #fcd34d;
+        --cp-link: #a5b0ff;
+        --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+        --cp-nebula: radial-gradient(130% 90% at 10% 0%, rgb(99 102 241 / 0.22), transparent 55%),
+          radial-gradient(130% 90% at 95% 100%, rgb(168 85 247 / 0.2), transparent 55%);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background-color: var(--cp-bg);
+        background-image: var(--cp-nebula);
+        background-attachment: fixed;
+        color: var(--cp-text);
+        font-family: 'Segoe UI', Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif;
+        line-height: 1.6;
+        font-size: 15px;
+      }
+      code,
+      pre,
+      kbd {
+        font-family: Consolas, 'SF Mono', 'Courier New', monospace;
+      }
+      a {
+        color: var(--cp-link);
+      }
+
+      /* ---------- layout ---------- */
+      .shell {
+        display: grid;
+        grid-template-columns: 268px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      aside {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        overflow-y: auto;
+        background: var(--cp-bg-elevated);
+        border-right: 1px solid var(--cp-border);
+        padding: 20px 16px 40px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 4px;
+      }
+      .brand .dot {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        background: var(--cp-accent);
+        color: var(--cp-accent-fg);
+        display: grid;
+        place-items: center;
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .brand b {
+        font-size: 15px;
+      }
+      .brand small {
+        display: block;
+        color: var(--cp-text-soft);
+        font-size: 11px;
+        line-height: 1.2;
+      }
+      #q {
+        width: 100%;
+        margin: 14px 0 12px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--cp-border);
+        background: var(--cp-surface);
+        color: var(--cp-text);
+        font-size: 13px;
+      }
+      #q:focus {
+        outline: 2px solid var(--cp-accent-soft);
+        border-color: var(--cp-accent);
+      }
+      nav a {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 7px;
+        color: var(--cp-text-muted);
+        text-decoration: none;
+        font-size: 13.5px;
+        border-left: 2px solid transparent;
+      }
+      nav a:hover {
+        background: var(--cp-surface);
+        color: var(--cp-text);
+      }
+      nav a.active {
+        background: var(--cp-accent-soft);
+        color: var(--cp-accent);
+        border-left-color: var(--cp-accent);
+        font-weight: 600;
+      }
+      nav .grp {
+        margin: 16px 0 4px;
+        padding-left: 10px;
+        font-size: 10.5px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--cp-text-soft);
+        font-weight: 700;
+      }
+      main {
+        padding: 40px clamp(20px, 5vw, 64px) 120px;
+        max-width: 1020px;
+      }
+
+      header.hero {
+        border-bottom: 1px solid var(--cp-border);
+        padding-bottom: 26px;
+        margin-bottom: 8px;
+      }
+      .eyebrow {
+        color: var(--cp-accent);
+        text-transform: uppercase;
+        letter-spacing: 0.16em;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      h1 {
+        font-size: clamp(28px, 4vw, 42px);
+        line-height: 1.15;
+        margin: 8px 0 10px;
+      }
+      .lede {
+        color: var(--cp-text-muted);
+        font-size: 17px;
+        margin: 0 0 16px;
+        max-width: 68ch;
+      }
+      .metas {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .pill {
+        background: var(--cp-surface);
+        border: 1px solid var(--cp-border);
+        border-radius: 999px;
+        padding: 3px 11px;
+        font-size: 12px;
+        color: var(--cp-text-muted);
+      }
+      .pill b {
+        color: var(--cp-text);
+      }
+
+      section {
+        padding-top: 44px;
+        scroll-margin-top: 20px;
+      }
+      section > h2 {
+        font-size: 24px;
+        margin: 0 0 6px;
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+      section > h2 .num {
+        color: var(--cp-accent);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+      section > p.sub {
+        color: var(--cp-text-muted);
+        margin: 0 0 18px;
+        max-width: 72ch;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 24px 0 8px;
+      }
+
+      .card {
+        background: var(--cp-surface);
+        border: 1px solid var(--cp-border);
+        border-radius: 12px;
+        padding: 16px 18px;
+        margin: 14px 0;
+      }
+      .grid {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      }
+      .grid .card {
+        margin: 0;
+      }
+      .card h4 {
+        margin: 0 0 6px;
+        font-size: 14px;
+      }
+      .card p {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--cp-text-muted);
+      }
+
+      pre {
+        background: var(--cp-surface-soft);
+        border: 1px solid var(--cp-border);
+        border-radius: 10px;
+        padding: 13px 15px;
+        overflow-x: auto;
+        font-size: 13px;
+        line-height: 1.55;
+        position: relative;
+      }
+      pre code {
+        white-space: pre;
+      }
+      .copy {
+        position: absolute;
+        top: 7px;
+        right: 7px;
+        font-size: 11px;
+        padding: 3px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--cp-border);
+        background: var(--cp-surface);
+        color: var(--cp-text-muted);
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity 0.15s;
+      }
+      pre:hover .copy {
+        opacity: 1;
+      }
+      code.inl {
+        background: var(--cp-surface-soft);
+        border: 1px solid var(--cp-border);
+        border-radius: 5px;
+        padding: 1px 5px;
+        font-size: 0.88em;
+      }
+
+      .table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--cp-border);
+        border-radius: 12px;
+        margin: 14px 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13.5px;
+        background: var(--cp-surface);
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 9px 13px;
+        border-bottom: 1px solid var(--cp-border);
+        vertical-align: top;
+      }
+      th {
+        background: var(--cp-surface-soft);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--cp-text-soft);
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      .callout {
+        display: flex;
+        gap: 12px;
+        background: var(--cp-accent-soft);
+        border-left: 3px solid var(--cp-accent);
+        border-radius: 0 10px 10px 0;
+        padding: 12px 16px;
+        margin: 14px 0;
+      }
+      .callout p {
+        margin: 0;
+        font-size: 13.5px;
+      }
+      .callout.warn {
+        background: rgba(245, 158, 11, 0.12);
+        border-left-color: var(--cp-warning);
+      }
+      .callout.ok {
+        background: rgba(22, 163, 74, 0.12);
+        border-left-color: var(--cp-success);
+      }
+      .callout.bad {
+        background: rgba(220, 38, 38, 0.12);
+        border-left-color: var(--cp-danger);
+      }
+
+      /* checklist */
+      .chk {
+        list-style: none;
+        padding: 0;
+        margin: 12px 0;
+      }
+      .chk li {
+        display: flex;
+        gap: 11px;
+        align-items: flex-start;
+        background: var(--cp-surface);
+        border: 1px solid var(--cp-border);
+        border-radius: 10px;
+        padding: 11px 14px;
+        margin-bottom: 8px;
+      }
+      .chk input {
+        margin-top: 4px;
+        accent-color: var(--cp-accent);
+        width: 16px;
+        height: 16px;
+        flex: none;
+      }
+      .chk li.done {
+        opacity: 0.55;
+      }
+      .chk li.done .ct {
+        text-decoration: line-through;
+      }
+      .chk .ct {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .chk .cd {
+        display: block;
+        font-weight: 400;
+        color: var(--cp-text-muted);
+        font-size: 13px;
+      }
+      .progress {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 10px 0 4px;
+        font-size: 12.5px;
+        color: var(--cp-text-muted);
+      }
+      .bar {
+        flex: 1;
+        height: 6px;
+        border-radius: 99px;
+        background: var(--cp-surface-soft);
+        border: 1px solid var(--cp-border);
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: var(--cp-accent);
+        transition: width 0.25s;
+      }
+
+      /* tabs */
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 14px 0 0;
+      }
+      .tabs button {
+        border: 1px solid var(--cp-border);
+        background: var(--cp-surface);
+        color: var(--cp-text-muted);
+        padding: 6px 13px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 13px;
+        font-family: inherit;
+      }
+      .tabs button[aria-selected='true'] {
+        background: var(--cp-accent);
+        border-color: var(--cp-accent);
+        color: var(--cp-accent-fg);
+        font-weight: 600;
+      }
+      .panes > div {
+        display: none;
+      }
+      .panes > div.on {
+        display: block;
+      }
+
+      details {
+        border: 1px solid var(--cp-border);
+        border-radius: 10px;
+        background: var(--cp-surface);
+        padding: 0 14px;
+        margin: 8px 0;
+      }
+      details summary {
+        cursor: pointer;
+        padding: 11px 0;
+        font-weight: 600;
+        font-size: 14px;
+        list-style: none;
+      }
+      details summary::-webkit-details-marker {
+        display: none;
+      }
+      details summary::before {
+        content: '▸';
+        color: var(--cp-accent);
+        display: inline-block;
+        width: 16px;
+        transition: transform 0.15s;
+      }
+      details[open] summary::before {
+        transform: rotate(90deg);
+      }
+      details > *:last-child {
+        margin-bottom: 14px;
+      }
+
+      /* diagram */
+      .flow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        background: var(--cp-bg-elevated);
+        border: 1px solid var(--cp-border);
+        border-radius: 12px;
+        padding: 16px;
+        margin: 14px 0;
+      }
+      .dbox {
+        background: var(--cp-surface);
+        border: 1px solid var(--cp-border);
+        border-radius: 9px;
+        padding: 8px 12px;
+        font-size: 13px;
+        text-align: center;
+      }
+      .dbox b {
+        display: block;
+        font-size: 13px;
+      }
+      .dbox span {
+        color: var(--cp-text-soft);
+        font-size: 11.5px;
+      }
+      .dbox.accent {
+        background: var(--cp-accent-soft);
+        border-color: var(--cp-accent);
+      }
+      .arr {
+        color: var(--cp-accent);
+        font-weight: 700;
+      }
+
+      .steps {
+        counter-reset: s;
+        list-style: none;
+        padding: 0;
+      }
+      .steps > li {
+        counter-increment: s;
+        position: relative;
+        padding-left: 40px;
+        margin-bottom: 16px;
+      }
+      .steps > li::before {
+        content: counter(s);
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: var(--cp-accent);
+        color: var(--cp-accent-fg);
+        display: grid;
+        place-items: center;
+        font-size: 12.5px;
+        font-weight: 700;
+      }
+      .steps > li b {
+        display: block;
+      }
+
+      .badge {
+        display: inline-block;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--cp-accent-soft);
+        color: var(--cp-accent);
+        vertical-align: middle;
+      }
+      .badge.new {
+        background: rgba(22, 163, 74, 0.15);
+        color: var(--cp-success);
+      }
+
+      .theme-toggle {
+        display: none;
+      }
+      .menu-btn {
+        display: none;
+      }
+      @media (max-width: 880px) {
+        .shell {
+          grid-template-columns: 1fr;
+        }
+        aside {
+          position: fixed;
+          z-index: 30;
+          width: 268px;
+          transform: translateX(-100%);
+          transition: transform 0.2s;
+          box-shadow: var(--cp-shadow);
+        }
+        aside.open {
+          transform: none;
+        }
+        .menu-btn {
+          display: block;
+          position: fixed;
+          top: 14px;
+          left: 14px;
+          z-index: 40;
+          border: 1px solid var(--cp-border);
+          background: var(--cp-surface);
+          color: var(--cp-text);
+          border-radius: 8px;
+          padding: 6px 12px;
+          cursor: pointer;
+          font-size: 13px;
+        }
+        main {
+          padding-top: 60px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <button class="menu-btn" id="mb" type="button">☰ Contents</button>
+
+    <div class="shell">
+      <aside id="side">
+        <div class="brand">
+          <div class="dot">A</div>
+          <div>
+            <b>Agent Control Panel</b><small>User Guide · v0.1.0</small>
+          </div>
+        </div>
+        <input id="q" type="search" placeholder="Filter guide sections…" />
+        <nav id="nav">
+          <div class="grp">Start here</div>
+          <a href="#overview">What it is</a>
+          <a href="#install">1 · Install &amp; first launch</a>
+          <a href="#connections">2 · Connect a model</a>
+          <a href="#firstchat">3 · Your first chat</a>
+          <div class="grp">Build your team</div>
+          <a href="#agents">4 · Agents &amp; souls</a>
+          <a href="#team">5 · Team hierarchy</a>
+          <a href="#skills">6 · Skills</a>
+          <a href="#memory">7 · Memory</a>
+          <a href="#wiki">8 · LLM Wiki</a>
+          <div class="grp">Automate</div>
+          <a href="#mcp">9 · MCP servers &amp; tools</a>
+          <a href="#policy">10 · Tool approvals</a>
+          <a href="#schedules">11 · Schedules</a>
+          <a href="#pipelines">12 · Pipelines</a>
+          <a href="#tasks">13 · Tasks &amp; projects</a>
+          <div class="grp">Operate</div>
+          <a href="#ops">14 · Operations &amp; data</a>
+          <a href="#context">15 · Context budgets</a>
+          <a href="#settings">16 · Settings &amp; themes</a>
+          <div class="grp">Reference</div>
+          <a href="#whatsnew">What's new</a>
+          <a href="#files">Where data lives</a>
+          <a href="#trouble">Troubleshooting</a>
+          <a href="#glossary">Glossary</a>
+        </nav>
+      </aside>
+
+      <main>
+        <header class="hero">
+          <span class="eyebrow">Agent Control Panel</span>
+          <h1>The complete user guide</h1>
+          <p class="lede">
+            Set up the desktop app, connect your model providers, build a team of agents, wire in
+            tools, and put the whole thing on a schedule. Every section is self-contained — start at
+            step 1 or jump straight to the feature you need.
+          </p>
+          <div class="metas">
+            <span class="pill"><b>Version</b> 0.1.0</span>
+            <span class="pill"><b>Platform</b> macOS · Windows · Linux</span>
+            <span class="pill"><b>Needs</b> Node.js 18+</span>
+            <span class="pill"><b>Keys</b> OS-encrypted, never in git</span>
+          </div>
+        </header>
+
+        <!-- ============ OVERVIEW ============ -->
+        <section id="overview">
+          <h2><span class="num">00</span> What Agent Control Panel is</h2>
+          <p class="sub">
+            A desktop cockpit for running a team of AI agents against any model backend you own. One
+            window: chat, agents, tools, memory, schedules and audit trail.
+          </p>
+
+          <div class="flow">
+            <div class="dbox accent"><b>You</b><span>Chat / goal</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Orchestrator</b><span>plans &amp; delegates</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Team leads</b><span>route work</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Specialists</b><span>do the work</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Tools (MCP)</b><span>real systems</span></div>
+            <span class="arr">→</span>
+            <div class="dbox accent"><b>Result</b><span>+ memory + audit</span></div>
+          </div>
+
+          <div class="grid">
+            <div class="card">
+              <h4>🔌 Bring your own model</h4>
+              <p>
+                Ollama, OpenAI, Anthropic, GitHub Models, GitHub Copilot, LM Studio and any
+                OpenAI-compatible endpoint (OpenRouter, vLLM).
+              </p>
+            </div>
+            <div class="card">
+              <h4>🔐 Keys stay on your machine</h4>
+              <p>
+                API keys are encrypted with the OS keychain (macOS Keychain / Windows DPAPI / Linux
+                secret service). The UI only ever sees "has key: yes/no".
+              </p>
+            </div>
+            <div class="card">
+              <h4>👥 Real org chart</h4>
+              <p>
+                One orchestrator, team leads, specialists — up to 3 levels. Agents delegate to their
+                direct reports and hand results back up.
+              </p>
+            </div>
+            <div class="card">
+              <h4>🧰 MCP tools</h4>
+              <p>
+                Attach Model Context Protocol servers over stdio or HTTP. Built-in presets for
+                Microsoft MSX CRM, Work IQ and Microsoft 365.
+              </p>
+            </div>
+            <div class="card">
+              <h4>🧠 Persistent memory</h4>
+              <p>
+                Markdown memory files — baseline, daily logs, evergreen notes — shared by the team or
+                scoped per agent, with compression proposals.
+              </p>
+            </div>
+            <div class="card">
+              <h4>⏰ Runs on its own</h4>
+              <p>
+                CRON schedules with retries, timezone control and a read-only tool mode, plus
+                multi-stage pipelines with per-stage artifacts.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ INSTALL ============ -->
+        <section id="install">
+          <h2><span class="num">01</span> Install &amp; first launch</h2>
+          <p class="sub">
+            The app currently runs from source. Ten minutes, one terminal. Tick items off as you go —
+            your progress is saved in this page.
+          </p>
+
+          <h3>Before you start</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Requirement</th>
+                  <th>Why</th>
+                  <th>Required?</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>Node.js 18+</b> (22+ for MSX MCP)</td>
+                  <td>Builds and runs the Electron app</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <td><b>Git</b></td>
+                  <td>Clone the repository</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <td><b>macOS 12+</b></td>
+                  <td>Best keychain integration (other OSes work too)</td>
+                  <td>Recommended</td>
+                </tr>
+                <tr>
+                  <td><b>Azure CLI</b> + corporate VPN</td>
+                  <td>Only if you plan to use the Microsoft MSX CRM MCP preset</td>
+                  <td>Optional</td>
+                </tr>
+                <tr>
+                  <td>An <b>API key</b> or local <b>Ollama</b></td>
+                  <td>Something for the agents to think with</td>
+                  <td>Yes</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Setup checklist</h3>
+          <div class="progress">
+            <span id="pl">0 of 6 done</span><span class="bar"><i id="pb"></i></span>
+          </div>
+          <ul class="chk" id="setup">
+            <li>
+              <input type="checkbox" id="c1" /><label for="c1"
+                ><span class="ct">Clone the repository</span
+                ><span class="cd"
+                  >git clone https://github.com/wongCH/team-hunktronics.git &amp;&amp; cd
+                  team-hunktronics</span
+                ></label
+              >
+            </li>
+            <li>
+              <input type="checkbox" id="c2" /><label for="c2"
+                ><span class="ct">Install dependencies</span
+                ><span class="cd"
+                  >npm install — if node_modules/electron/dist is missing afterwards, run the
+                  Electron binary fix below.</span
+                ></label
+              >
+            </li>
+            <li>
+              <input type="checkbox" id="c3" /><label for="c3"
+                ><span class="ct">Verify the build</span
+                ><span class="cd">npm run typecheck &amp;&amp; npm test — both should pass clean.</span></label
+              >
+            </li>
+            <li>
+              <input type="checkbox" id="c4" /><label for="c4"
+                ><span class="ct">Launch in dev mode</span
+                ><span class="cd">npm run dev — the window opens with hot reload enabled.</span></label
+              >
+            </li>
+            <li>
+              <input type="checkbox" id="c5" /><label for="c5"
+                ><span class="ct">Add your first connection</span
+                ><span class="cd">Settings → Connections → Add. See section 2.</span></label
+              >
+            </li>
+            <li>
+              <input type="checkbox" id="c6" /><label for="c6"
+                ><span class="ct">Send a test message</span
+                ><span class="cd">Chat → New conversation → say hello. See section 3.</span></label
+              >
+            </li>
+          </ul>
+
+          <h3>Commands</h3>
+          <pre><code>git clone https://github.com/wongCH/team-hunktronics.git
+cd team-hunktronics
+npm install
+
+# Verify
+npm run typecheck
+npm test
+
+# Run with hot reload
+npm run dev</code></pre>
+
+          <details>
+            <summary>Every npm script, explained</summary>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Command</th>
+                    <th>What it does</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code class="inl">npm run dev</code></td><td>Start the app with hot reload — your day-to-day command.</td></tr>
+                  <tr><td><code class="inl">npm run build</code></td><td>Build production bundles for main, preload and renderer.</td></tr>
+                  <tr><td><code class="inl">npm run preview</code></td><td>Run the built bundles without packaging.</td></tr>
+                  <tr><td><code class="inl">npm run package</code></td><td>Build and produce a macOS <code class="inl">.dmg</code> via electron-builder.</td></tr>
+                  <tr><td><code class="inl">npm run typecheck</code></td><td>TypeScript check with no emit. Ground truth for type errors.</td></tr>
+                  <tr><td><code class="inl">npm test</code> / <code class="inl">test:watch</code> / <code class="inl">test:coverage</code></td><td>Vitest — single run, watch mode, coverage report.</td></tr>
+                  <tr><td><code class="inl">npm run test:chat</code></td><td>Headless chat smoke test against a configured connection.</td></tr>
+                  <tr><td><code class="inl">npm run format</code></td><td>Prettier over <code class="inl">src/**/*.{ts,tsx,css}</code>.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          <details>
+            <summary>Fix: Electron binary missing after install</summary>
+            <pre><code>cd node_modules/electron &amp;&amp; node install.js &amp;&amp; cd ../..</code></pre>
+            <p style="font-size: 13.5px; color: var(--cp-text-muted)">
+              Happens when the postinstall step is skipped by a proxy or offline install.
+            </p>
+          </details>
+
+          <details>
+            <summary>Fix: repo lives in iCloud Drive (~/Documents)</summary>
+            <p style="font-size: 13.5px">
+              iCloud re-adds extended attributes to files, which breaks <code class="inl">codesign</code> during
+              packaging ("resource fork" error). The fix is to keep <code class="inl">node_modules</code> outside
+              iCloud and symlink it in:
+            </p>
+            <pre><code>mkdir -p ~/.local/nm/team-hunktronics/node_modules
+rm -rf node_modules
+ln -s ~/.local/nm/team-hunktronics/node_modules node_modules
+npm install</code></pre>
+            <p style="font-size: 13.5px; color: var(--cp-text-muted)">
+              To revert: delete the symlink and run <code class="inl">npm install</code> normally.
+            </p>
+          </details>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              <b>Do not downgrade Electron below 43.</b> Electron 31.7.7 had its notarization revoked
+              by Apple and is blocked by XProtect on macOS. The project pins
+              <code class="inl">electron@^43.1.1</code>; avoid the <code class="inl">latest</code> dist-tag, which points
+              at alpha builds.
+            </p>
+          </div>
+
+          <h3>Packaging a desktop app</h3>
+          <pre><code>npm run package   # → macOS .dmg (appId: com.hunktronics.agentcontrolpanel)</code></pre>
+        </section>
+
+        <!-- ============ CONNECTIONS ============ -->
+        <section id="connections">
+          <h2><span class="num">02</span> Connect a model provider</h2>
+          <p class="sub">
+            A <b>connection</b> is one model backend plus its credentials. You can have as many as you
+            like and point different agents at different ones. Go to <b>Settings → Connections → Add
+            connection</b>.
+          </p>
+
+          <div class="tabs" data-tabs="prov">
+            <button aria-selected="true">Ollama (free, local)</button>
+            <button>OpenAI</button>
+            <button>Anthropic</button>
+            <button>GitHub Models</button>
+            <button>GitHub Copilot</button>
+            <button>LM Studio / OpenAI-compatible</button>
+          </div>
+          <div class="panes" data-panes="prov">
+            <div class="on">
+              <div class="card">
+                <h4>Ollama — no key needed</h4>
+                <p>
+                  The easiest way to try the app. Install Ollama, pull a model, then point a
+                  connection at it.
+                </p>
+              </div>
+              <pre><code>brew install ollama      # or download from ollama.com
+ollama serve
+ollama pull llama3.1</code></pre>
+              <ol class="steps">
+                <li><b>Provider</b> → Ollama (local)</li>
+                <li><b>Label</b> → e.g. "Local Llama"</li>
+                <li><b>Base URL</b> → <code class="inl">http://localhost:11434</code> (pre-filled)</li>
+                <li><b>Default model</b> → <code class="inl">llama3.1</code></li>
+                <li>Click <b>Test connection</b>, then <b>Save</b>.</li>
+              </ol>
+            </div>
+            <div>
+              <ol class="steps">
+                <li><b>Get a key</b> from platform.openai.com (starts with <code class="inl">sk-</code>).</li>
+                <li><b>Provider</b> → OpenAI. No base URL needed.</li>
+                <li><b>API key</b> → paste it. It is encrypted immediately and never shown again.</li>
+                <li><b>Default model</b> → e.g. <code class="inl">gpt-4o-mini</code>.</li>
+                <li><b>Context window</b> → optional override if you want tighter budgeting.</li>
+              </ol>
+            </div>
+            <div>
+              <ol class="steps">
+                <li><b>Get a key</b> from console.anthropic.com (starts with <code class="inl">sk-ant-</code>).</li>
+                <li><b>Provider</b> → Anthropic (Claude).</li>
+                <li><b>API key</b> → paste; <b>Default model</b> → e.g. a Claude Sonnet id.</li>
+                <li><b>Test connection</b> → the app lists available models on success.</li>
+              </ol>
+            </div>
+            <div>
+              <div class="card">
+                <h4>Two ways in</h4>
+                <p>
+                  Paste a personal access token (<code class="inl">github_pat_…</code>) with the
+                  <code class="inl">models:read</code> scope — or use <b>Device Login</b> and skip token
+                  handling entirely.
+                </p>
+              </div>
+              <ol class="steps">
+                <li><b>Provider</b> → GitHub Models.</li>
+                <li>Click <b>Device Login</b>. A code appears and your browser opens GitHub.</li>
+                <li>Paste the code on GitHub and approve.</li>
+                <li>The app polls until authorized, then stores the token in the encrypted vault.</li>
+              </ol>
+            </div>
+            <div>
+              <div class="callout warn">
+                <span>🧪</span>
+                <p>
+                  <b>Experimental.</b> Copilot uses the same device-login flow and needs an active
+                  GitHub Copilot subscription. Only the <b>Label</b> field is required — no key, no
+                  base URL.
+                </p>
+              </div>
+            </div>
+            <div>
+              <ol class="steps">
+                <li><b>LM Studio</b> → provider "LM Studio", base URL <code class="inl">http://127.0.0.1:1234/v1</code>, no key.</li>
+                <li>
+                  <b>OpenRouter / vLLM / anything OpenAI-shaped</b> → provider "OpenAI-compatible",
+                  base URL <code class="inl">https://openrouter.ai/api/v1</code> (default), key optional.
+                </li>
+                <li>Set <b>Default model</b> to the exact model id the endpoint expects.</li>
+              </ol>
+            </div>
+          </div>
+
+          <h3>Connection fields at a glance</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Provider</th>
+                  <th>API key</th>
+                  <th>Base URL</th>
+                  <th>Device login</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Ollama (local)</td><td>—</td><td>http://localhost:11434</td><td>—</td></tr>
+                <tr><td>OpenAI</td><td>Required <code class="inl">sk-…</code></td><td>Built in</td><td>—</td></tr>
+                <tr><td>Anthropic</td><td>Required <code class="inl">sk-ant-…</code></td><td>Built in</td><td>—</td></tr>
+                <tr><td>GitHub Models</td><td>PAT or device login</td><td>Built in</td><td>✅</td></tr>
+                <tr><td>GitHub Copilot <span class="badge">beta</span></td><td>—</td><td>Built in</td><td>✅</td></tr>
+                <tr><td>LM Studio</td><td>—</td><td>http://127.0.0.1:1234/v1</td><td>—</td></tr>
+                <tr><td>OpenAI-compatible</td><td>Optional</td><td>Required</td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout ok">
+            <span>🔐</span>
+            <p>
+              <b>How your key is stored.</b> The plaintext key never leaves the app's main process. It
+              is encrypted with the operating system's secure storage and written as base64 ciphertext
+              to <code class="inl">vault.json</code> in the app data folder. The UI only knows whether a key
+              exists (<code class="inl">hasKey</code>). Nothing is written to the repo.
+            </p>
+          </div>
+
+          <div class="callout">
+            <span>💡</span>
+            <p>
+              Set <b>Context window</b> on a connection when the provider's default is wrong for your
+              model — it directly drives how much conversation history gets packed into each request.
+              See <a href="#context">section 15</a>.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ FIRST CHAT ============ -->
+        <section id="firstchat">
+          <h2><span class="num">03</span> Your first chat</h2>
+          <p class="sub">Confirm everything works before you build a team.</p>
+
+          <ol class="steps">
+            <li>
+              <b>Open Chat</b> from the left nav rail.
+            </li>
+            <li>
+              <b>Click "New"</b> in the conversation sidebar. A fresh conversation appears.
+            </li>
+            <li>
+              <b>Pick a connection and model</b> in the top bar. If an agent is selected, its own
+              connection and model are used instead.
+            </li>
+            <li>
+              <b>Type and send.</b> The reply streams in token by token with Markdown rendering and
+              syntax-highlighted code blocks.
+            </li>
+            <li>
+              <b>Watch the right-hand Team Activity panel</b> — when an agent delegates, you'll see the
+              hand-off path light up live.
+            </li>
+          </ol>
+
+          <div class="grid">
+            <div class="card">
+              <h4>Conversation sidebar</h4>
+              <p>All threads, newest first. Rename, delete, or start a new one.</p>
+            </div>
+            <div class="card">
+              <h4>Top bar</h4>
+              <p>Agent picker, connection picker, model picker, New session, Clear chat.</p>
+            </div>
+            <div class="card">
+              <h4>Thread types</h4>
+              <p>
+                <b>Direct</b> = you ↔ an agent. <b>Delegated</b> = agent → agent, created automatically
+                during a run so you can read the sub-conversation.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ AGENTS ============ -->
+        <section id="agents">
+          <h2><span class="num">04</span> Agents &amp; souls</h2>
+          <p class="sub">
+            An agent is a named persona with its own model, identity, tools, skills and autonomy
+            level. Manage them on the <b>Agents</b> page.
+          </p>
+
+          <h3>Creating an agent</h3>
+          <ol class="steps">
+            <li><b>Agents → Create agent</b>, or open the <b>Agent Library</b> to start from a prebuilt persona.</li>
+            <li><b>Name, icon and title</b> — e.g. "Jennifer", 🧭, "Inbox Agent".</li>
+            <li><b>Role</b> — orchestrator, team lead, or specialist (see <a href="#team">section 5</a>).</li>
+            <li><b>Reports to</b> — the manager. Only the single orchestrator may have none.</li>
+            <li><b>Connection + model</b> — which brain this agent uses. Different agents can use different providers.</li>
+            <li><b>Soul</b> — the identity/system instructions (see below).</li>
+            <li><b>Tools, skills, autonomy</b> — what it may do and how much it may do unattended.</li>
+          </ol>
+
+          <h3>What a "soul" is</h3>
+          <div class="card">
+            <h4>SOUL.md — the agent's identity file</h4>
+            <p>
+              A markdown document holding the persona, expertise, operating principles and guardrails.
+              It is stored per agent at
+              <code class="inl">agents/&lt;agentId&gt;/SOUL.md</code> in the app data folder and is loaded
+              into the editor automatically. Starter souls ship in
+              <code class="inl">agent-library/souls/</code> — csam, email, incident, meeting, reporting,
+              research and schedule agents.
+            </p>
+          </div>
+          <div class="callout">
+            <span>✍️</span>
+            <p>
+              Write souls as instructions, not descriptions. "Always cite the source file and line"
+              beats "is detail-oriented". Keep it tight — the soul is fixed context that can never be
+              dropped from the prompt, so every line costs tokens on every single turn.
+            </p>
+          </div>
+
+          <h3>Autonomy levels</h3>
+          <div class="grid">
+            <div class="card">
+              <h4>Draft</h4>
+              <p>The agent prepares the action. You review and send it manually. Safest.</p>
+            </div>
+            <div class="card">
+              <h4>Assist</h4>
+              <p>The agent prepares, asks for approval, then acts once you say yes.</p>
+            </div>
+            <div class="card">
+              <h4>Autonomous</h4>
+              <p>The agent acts directly without asking. Pair with read-only tools until you trust it.</p>
+            </div>
+          </div>
+
+          <h3>Tools an agent can hold</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tool</th><th>What it unlocks</th></tr></thead>
+              <tbody>
+                <tr><td><code class="inl">mcp</code></td><td>Call tools from connected MCP servers</td></tr>
+                <tr><td><code class="inl">projects</code></td><td>Create projects and move cards on task boards</td></tr>
+                <tr><td><code class="inl">email</code></td><td>Compose and send email</td></tr>
+                <tr><td><code class="inl">calendar</code></td><td>Create and send calendar invites</td></tr>
+                <tr><td><code class="inl">web-search</code> / <code class="inl">web-fetch</code></td><td>Search the web / read a page</td></tr>
+                <tr><td><code class="inl">files</code></td><td>Read and write local files</td></tr>
+                <tr><td><code class="inl">http</code></td><td>Call external HTTP APIs</td></tr>
+                <tr><td><code class="inl">code</code></td><td>Execute code in a sandbox — <b>not available to specialists</b></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ============ TEAM ============ -->
+        <section id="team">
+          <h2><span class="num">05</span> Team hierarchy &amp; delegation</h2>
+          <p class="sub">
+            The team map on the Agents page is a real org chart, and the app enforces its rules.
+          </p>
+
+          <div class="flow">
+            <div class="dbox accent"><b>🧠 Orchestrator</b><span>exactly one · reports to nobody</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>🧭 Team lead</b><span>manages others · owns pipelines</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>🤖 Specialist</b><span>leaf node · does the work</span></div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Rule</th><th>Detail</th></tr></thead>
+              <tbody>
+                <tr><td>Single root</td><td>Exactly one orchestrator, and it is the only agent with no manager.</td></tr>
+                <tr><td>Max depth 3</td><td>Specialist → lead → lead → orchestrator is the deepest legal chain.</td></tr>
+                <tr><td>No cycles</td><td>An agent can never end up reporting to its own report.</td></tr>
+                <tr><td>Specialists don't manage</td><td>A specialist cannot have direct reports.</td></tr>
+                <tr><td>Pipeline ownership</td><td>Only orchestrators and team leads can own a pipeline.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>How delegation actually runs</h3>
+          <ol class="steps">
+            <li><b>You give a goal</b> to the orchestrator (or any agent) in chat.</li>
+            <li><b>It picks a direct report</b> based on their capabilities manifest and hands over a brief.</li>
+            <li><b>A delegated conversation opens</b> for that sub-run — readable in the sidebar.</li>
+            <li><b>The child finishes</b>, its output is summarised back to the parent.</li>
+            <li><b>The parent continues</b> with that result and eventually answers you. The Team Activity panel shows every hop.</li>
+          </ol>
+
+          <div class="callout">
+            <span>💡</span>
+            <p>
+              Keep each agent's <b>capabilities</b> field short and concrete — it is the routing
+              manifest the manager reads when choosing who to delegate to. "Reads Dataverse
+              opportunities and drafts milestone updates" routes far better than "very helpful".
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ SKILLS ============ -->
+        <section id="skills">
+          <h2><span class="num">06</span> Skills</h2>
+          <p class="sub">
+            Skills are reusable markdown instruction sets that an agent chains in order. They shape
+            <i>behaviour</i>; MCP tools provide <i>capability</i>. Two different things.
+          </p>
+
+          <div class="grid">
+            <div class="card"><h4>plan</h4><p>Break a goal into ordered, checkable steps.</p></div>
+            <div class="card"><h4>research</h4><p>Gather and synthesise information from available sources.</p></div>
+            <div class="card"><h4>summarize</h4><p>Condense long content down to what matters.</p></div>
+          </div>
+
+          <h3>Shipped skill documents</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Skill</th><th>What it does</th></tr></thead>
+              <tbody>
+                <tr><td><b>llm-wiki</b></td><td>Build and maintain a Karpathy-style wiki — orientation, ingest, query, lint.</td></tr>
+                <tr><td><b>msx-write</b></td><td>Compose Dataverse writes (milestones, opportunities, accounts) with the MCP elicitation protocol.</td></tr>
+                <tr><td><b>skill-author</b></td><td>Author new skills: layout, frontmatter, checklist, iteration patterns.</td></tr>
+                <tr><td><b>skill-shack-installer</b></td><td>Install community skills from the Skill Shack catalog.</td></tr>
+                <tr><td><b>impact-report</b></td><td>Generate evidence-based weekly/monthly impact reports.</td></tr>
+                <tr><td><b>visualized-response</b></td><td>Render answers as themed HTML with diagrams instead of walls of text.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p style="font-size: 13.5px; color: var(--cp-text-muted)">
+            Skill documents live in <code class="inl">docs/Skills/</code>. Attach them to an agent in the
+            agent editor's <b>Skills</b> field; order matters, because the agent runs them in sequence.
+          </p>
+        </section>
+
+        <!-- ============ MEMORY ============ -->
+        <section id="memory">
+          <h2><span class="num">07</span> Memory</h2>
+          <p class="sub">
+            Plain markdown files your agents read at the start of every run and append to as they
+            learn. Edit them yourself on the <b>Memory</b> page.
+          </p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Kind</th><th>File</th><th>Rules</th></tr></thead>
+              <tbody>
+                <tr><td><b>Baseline</b></td><td><code class="inl">MEMORY.md</code></td><td>Always loaded. Keep to ≤200 lines — this is active context, not an archive.</td></tr>
+                <tr><td><b>Daily</b></td><td><code class="inl">YYYY-MM-DD.md</code></td><td>Append-only log for the day. Archived after ~60 days.</td></tr>
+                <tr><td><b>Evergreen</b></td><td><code class="inl">evergreen-*.md</code></td><td>Topic notes that stay true over time.</td></tr>
+                <tr><td><b>Archive</b></td><td>compressed snapshots</td><td>Older material rolled up so it stays searchable without costing context.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Two scopes</h3>
+          <div class="grid">
+            <div class="card"><h4>Team memory</h4><p>Shared by every agent. Conventions, decisions, standing facts about your world.</p></div>
+            <div class="card"><h4>Agent memory</h4><p>Private to one agent. Its own working notes and lessons learned.</p></div>
+          </div>
+
+          <h3>Compression</h3>
+          <p style="font-size: 14px">
+            When daily logs pile up, the Memory page can generate a <b>compression proposal</b>: a
+            suggested roll-up of old entries into the baseline or an archive file. You review the diff
+            and accept or reject it — nothing is rewritten behind your back. The Operations page shows
+            a <b>memory health</b> score with specific findings (oversized baseline, stale dailies,
+            missing files).
+          </p>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              Memory is fixed context — it is never dropped to make room for chat history. A bloated
+              <code class="inl">MEMORY.md</code> silently eats the conversation window. Prune it.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ WIKI ============ -->
+        <section id="wiki">
+          <h2><span class="num">08</span> LLM Wiki</h2>
+          <p class="sub">
+            An optional persistent knowledge base in markdown. Instead of re-discovering facts on
+            every query like RAG does, the wiki compiles knowledge once, cross-links it, and keeps it
+            current.
+          </p>
+
+          <h3>Set it up</h3>
+          <ol class="steps">
+            <li>Go to <b>Settings → LLM Wiki</b> (the Agents page also prompts you if it isn't configured).</li>
+            <li>Choose a folder for the wiki. The app scaffolds and validates the structure.</li>
+            <li>Optionally set a separate <b>raw</b> root for immutable source material.</li>
+            <li>Status turns <b>ready</b> and the page count appears. Excerpts now flow into agent prompts.</li>
+          </ol>
+
+          <pre><code>$WIKI/
+├── SCHEMA.md        # conventions, structure, domain config
+├── index.md         # sectioned catalog, one line per page
+├── log.md           # append-only action log (rotated yearly)
+├── entities/        # people, orgs, products, models
+├── concepts/        # topics, theories, patterns
+├── comparisons/     # side-by-side analyses
+└── queries/         # filed query results worth keeping
+
+$RAW/                # immutable sources, separate root
+├── articles/  papers/  transcripts/  assets/</code></pre>
+
+          <h3>Page frontmatter</h3>
+          <pre><code>---
+title: Page Title
+created: YYYY-MM-DD
+updated: YYYY-MM-DD
+type: entity | concept | comparison | query | summary
+tags: [from taxonomy]
+sources: [raw/articles/source.md]
+confidence: high | medium | low     # optional
+contested: true                     # optional
+contradictions: [other-page-slug]   # optional
+---</code></pre>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+              <tbody>
+                <tr><td><b>ready</b></td><td>Configured, valid, indexed. Excerpts are being used.</td></tr>
+                <tr><td><b>found</b></td><td>A wiki exists at the path but hasn't been adopted yet.</td></tr>
+                <tr><td><b>unconfigured</b></td><td>No path set. Everything else still works.</td></tr>
+                <tr><td><b>missing</b></td><td>Path set but the folder is gone — remount or repoint it.</td></tr>
+                <tr><td><b>invalid</b></td><td>Folder exists but SCHEMA.md/index.md are malformed. Run the lint step from the llm-wiki skill.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ============ MCP ============ -->
+        <section id="mcp">
+          <h2><span class="num">09</span> MCP servers &amp; tools</h2>
+          <p class="sub">
+            Model Context Protocol servers give your agents real capability — reading your mailbox,
+            querying a CRM, hitting internal APIs. Manage them on the <b>MCP Servers</b> page.
+          </p>
+
+          <h3>Two transports</h3>
+          <div class="grid">
+            <div class="card">
+              <h4>stdio</h4>
+              <p>
+                The app launches an executable (usually <code class="inl">npx …</code>) and talks over
+                stdin/stdout. Needs <b>command</b>, <b>args</b> and optional <b>env</b>.
+              </p>
+            </div>
+            <div class="card">
+              <h4>http</h4>
+              <p>
+                The app calls a streamable-HTTP endpoint. Needs a <b>url</b>; <b>env</b> entries are
+                sent as headers.
+              </p>
+            </div>
+          </div>
+
+          <h3>Add a server</h3>
+          <ol class="steps">
+            <li><b>MCP Servers → Add</b>, or click a <b>preset</b> to prefill a verified recipe.</li>
+            <li>Give it a <b>label</b> and choose the transport.</li>
+            <li>Fill in command/args (stdio) or url (http), plus any env vars.</li>
+            <li>
+              Set the <b>tool allowlist</b>. <code class="inl">["*"]</code> exposes everything the server
+              offers; list names explicitly to keep the surface small.
+            </li>
+            <li>
+              <b>Test</b>. The app initializes the server, runs <code class="inl">tools/list</code>, and shows
+              the discovered tools. First run may take a while — <code class="inl">npx</code> downloads the
+              package and some servers require an interactive login.
+            </li>
+            <li>Enable it, then give the relevant agents the <code class="inl">mcp</code> tool.</li>
+          </ol>
+
+          <h3>Built-in presets</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Preset</th><th>Command</th><th>Gives you</th><th>Prerequisites</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><b>Microsoft MSX CRM</b></td>
+                  <td><code class="inl">npx -y github:mcaps-microsoft/msx-mcp#v0.20.0</code></td>
+                  <td>Sales pipeline, accounts, ACR, opportunities — read and write</td>
+                  <td>Node 22+, Azure CLI login, corporate VPN, Dataverse access</td>
+                </tr>
+                <tr>
+                  <td><b>Microsoft Work IQ</b></td>
+                  <td><code class="inl">npx -y @microsoft/workiq mcp</code></td>
+                  <td>Email, meetings, Teams, calendar</td>
+                  <td>Entra ID sign-in on first test; accept the EULA once</td>
+                </tr>
+                <tr>
+                  <td><b>Microsoft 365 Mail</b></td>
+                  <td><code class="inl">npx -y @softeria/ms-365-mcp-server</code></td>
+                  <td>Mailbox and contacts</td>
+                  <td>Community server; add <code class="inl">--org-mode</code> for work/school accounts</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <span>🔒</span>
+            <p>
+              An MCP server runs with your credentials on your machine. Only add servers you trust,
+              keep the allowlist narrow, and start agents at <b>draft</b> or <b>assist</b> autonomy
+              before letting anything write. Tool results are truncated to ~8 KB and credentials are
+              redacted from logs.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ POLICY ============ -->
+        <section id="policy">
+          <h2><span class="num">10</span> Tool approvals &amp; policy</h2>
+          <p class="sub">
+            Every tool call an agent makes is classified, recorded, and — when it can change something
+            — held for your approval. <b>Operations → Policy</b>.
+          </p>
+
+          <div class="flow">
+            <div class="dbox"><b>awaiting-approval</b><span>needs you</span></div>
+            <span class="arr">→</span>
+            <div class="dbox accent"><b>approved</b><span>you said yes</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>executing</b></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>succeeded</b> / <b>failed</b></div>
+          </div>
+          <p style="font-size: 13.5px; color: var(--cp-text-muted)">
+            Declining sends the call to <b>denied</b> and the agent is told, so it can pick another
+            route instead of stalling.
+          </p>
+
+          <h3>Side-effect classes</h3>
+          <div class="grid">
+            <div class="card"><h4>none</h4><p>Pure reads. Safe to auto-run.</p></div>
+            <div class="card"><h4>local-write</h4><p>Touches files or app data on this machine.</p></div>
+            <div class="card"><h4>external</h4><p>Changes something outside your machine — sends mail, writes to a CRM. Always worth a look.</p></div>
+          </div>
+
+          <p style="font-size: 14px">
+            Each recorded action keeps the agent, tool id, sanitized arguments, an arguments digest for
+            deduplication, the resulting status and a result summary — a full audit trail of what your
+            agents actually did.
+          </p>
+        </section>
+
+        <!-- ============ SCHEDULES ============ -->
+        <section id="schedules">
+          <h2><span class="num">11</span> Schedules</h2>
+          <p class="sub">
+            Run an agent against a fixed prompt on a CRON cadence. <b>Operations → Schedules</b>.
+          </p>
+
+          <ol class="steps">
+            <li><b>Name</b> it, e.g. "Morning inbox triage".</li>
+            <li><b>Agent</b> — who runs it (its own connection and model are used).</li>
+            <li><b>Prompt</b> — the standing instruction for every run.</li>
+            <li><b>CRON + timezone</b> — an IANA zone such as <code class="inl">Asia/Singapore</code>, so DST is handled for you.</li>
+            <li><b>Max attempts</b> — automatic retries on failure.</li>
+            <li><b>Tool mode</b> — set <b>read-only</b> to block every mutating tool for unattended runs.</li>
+            <li><b>Enable.</b> The scheduler ticks about every 30 seconds and fires when due.</li>
+          </ol>
+
+          <h3>CRON cheat sheet</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Expression</th><th>Fires</th></tr></thead>
+              <tbody>
+                <tr><td><code class="inl">0 9 * * MON-FRI</code></td><td>Every weekday at 09:00</td></tr>
+                <tr><td><code class="inl">0 0 * * *</code></td><td>Every day at midnight</td></tr>
+                <tr><td><code class="inl">0 */6 * * *</code></td><td>Every 6 hours</td></tr>
+                <tr><td><code class="inl">30 17 * * FRI</code></td><td>Fridays at 17:30</td></tr>
+                <tr><td><code class="inl">*/15 * * * *</code></td><td>Every 15 minutes</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <h4>Jennifer heartbeat <span class="badge new">new</span></h4>
+            <p>
+              A prebuilt recurring check-in schedule for the Work IQ assistant. It recognises Work IQ
+              MCP servers and classifies their tools as read-only by name pattern
+              (<code class="inl">get_*</code>, <code class="inl">list_*</code>, <code class="inl">fetch_*</code>), so a
+              heartbeat run can survey your mail and calendar without ever being able to send
+              anything.
+            </p>
+          </div>
+
+          <p style="font-size: 13.5px; color: var(--cp-text-muted)">
+            Each schedule reuses one conversation across all its runs, so the thread reads as a
+            continuous log. Last run status, last error, current attempt and next run time are all
+            shown on the row.
+          </p>
+        </section>
+
+        <!-- ============ PIPELINES ============ -->
+        <section id="pipelines">
+          <h2><span class="num">12</span> Pipelines</h2>
+          <p class="sub">
+            A pipeline is a fixed multi-stage workflow — up to 8 stages — where each stage has a named
+            owner and a defined output. Build them from the <b>Tasks</b> page.
+          </p>
+
+          <div class="flow">
+            <div class="dbox accent"><b>Goal</b></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Stage 1</b><span>Researcher · brief + output</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Stage 2</b><span>Analyst</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Stage 3</b><span>Writer</span></div>
+            <span class="arr">→</span>
+            <div class="dbox accent"><b>Artifacts</b></div>
+          </div>
+
+          <ol class="steps">
+            <li><b>Owner</b> — an orchestrator or team lead only.</li>
+            <li><b>Stages</b> — 1 to 8, each with a name, an <b>agent that reports directly to the owner</b>, instructions, and an expected output.</li>
+            <li><b>Run it with a goal.</b> Status moves through queued → running → review.</li>
+            <li><b>Each stage produces artifacts</b> — a <i>brief</i> (what it was asked) and an <i>output</i> (what it produced), versioned and kept.</li>
+            <li><b>Review gates the hand-off</b>, so you can stop a run before it compounds a bad result. Failures land in <b>failed</b> with the error preserved.</li>
+          </ol>
+
+          <div class="callout">
+            <span>💡</span>
+            <p>
+              Use a <b>pipeline</b> when the sequence is known and repeatable. Use plain
+              <b>delegation</b> when the orchestrator should decide who to involve at runtime.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ TASKS ============ -->
+        <section id="tasks">
+          <h2><span class="num">13</span> Tasks &amp; projects</h2>
+          <p class="sub">
+            A Kanban board where humans and agents share the same work queue. <b>Tasks</b> page.
+          </p>
+          <div class="grid">
+            <div class="card"><h4>Projects</h4><p>Group related work. Agents holding the <code class="inl">projects</code> tool can create them.</p></div>
+            <div class="card"><h4>Columns &amp; swimlanes</h4><p>Track status across lanes; drag cards between columns.</p></div>
+            <div class="card"><h4>Agent assignment</h4><p>Assign a card to an agent and it becomes work that agent can pick up.</p></div>
+            <div class="card"><h4>Pipeline builder</h4><p>Lives on the same page — turn a repeated board flow into an automated pipeline.</p></div>
+          </div>
+        </section>
+
+        <!-- ============ OPS ============ -->
+        <section id="ops">
+          <h2><span class="num">14</span> Operations &amp; Data Explorer</h2>
+          <p class="sub">Where you find out what actually happened.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tab</th><th>Use it to</th></tr></thead>
+              <tbody>
+                <tr><td><b>Runs</b></td><td>See every run and its status — queued, running, completed, failed, cancelled — with errors, output summaries and parent/child links for delegated runs.</td></tr>
+                <tr><td><b>Schedules</b></td><td>Create, edit, enable/disable and manually trigger scheduled runs.</td></tr>
+                <tr><td><b>Policy</b></td><td>Approve or deny pending tool calls and review the full action history.</td></tr>
+                <tr><td><b>Memory health</b></td><td>Score and findings for your memory files, with compression suggestions.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <h4>Data Explorer</h4>
+            <p>
+              Read-only browse and search across everything the app stores — conversations, runs,
+              agents, artifacts, tool actions. Ideal for debugging "why did it do that?" without
+              opening a database client.
+            </p>
+          </div>
+
+          <details>
+            <summary>Anatomy of a run record</summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+                <tbody>
+                  <tr><td><code class="inl">status</code></td><td>queued · running · completed · failed · cancelled</td></tr>
+                  <tr><td><code class="inl">parentRunId</code> / <code class="inl">rootRunId</code> / <code class="inl">depth</code></td><td>Position in the delegation tree</td></tr>
+                  <tr><td><code class="inl">idempotencyKey</code></td><td>Prevents the same work running twice</td></tr>
+                  <tr><td><code class="inl">outputSummary</code> / <code class="inl">artifactRefs</code></td><td>What it produced</td></tr>
+                  <tr><td><code class="inl">error</code></td><td>Failure reason, preserved verbatim</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <!-- ============ CONTEXT ============ -->
+        <section id="context">
+          <h2><span class="num">15</span> Context budgets <span class="badge new">new</span></h2>
+          <p class="sub">
+            Long conversations no longer blow up or silently lose the plot. Every request is assembled
+            under an explicit token budget.
+          </p>
+
+          <div class="flow">
+            <div class="dbox accent"><b>Context window</b><span>model limit</span></div>
+            <span class="arr">−</span>
+            <div class="dbox"><b>Completion reserve</b><span>default 4,096</span></div>
+            <span class="arr">=</span>
+            <div class="dbox accent"><b>Budget</b><span>what the prompt may use</span></div>
+          </div>
+
+          <h3>What gets packed, in order</h3>
+          <ol class="steps">
+            <li>
+              <b>Fixed context — never dropped.</b> Agent identity (soul), runtime instructions, LLM
+              Wiki excerpt, skills catalog, team + agent memory, and your current message.
+            </li>
+            <li>
+              <b>History, newest first.</b> Messages are added backwards until one doesn't fit, then
+              packing stops.
+            </li>
+            <li>
+              <b>Turn-boundary alignment.</b> The packed history never starts mid-exchange on an
+              assistant reply, so the model always sees complete turns.
+            </li>
+            <li>
+              <b>Snapshot for audit.</b> Each run stores what was included and what was dropped, so you
+              can see exactly what the model was shown.
+            </li>
+          </ol>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Knob</th><th>Where</th><th>Notes</th></tr></thead>
+              <tbody>
+                <tr><td><b>Context window</b></td><td>Connection form</td><td>Per-connection override; otherwise the provider default is used.</td></tr>
+                <tr><td><b>Completion reserve</b></td><td>Per connection</td><td>Defaults to 4,096 tokens, capped at <code class="inl">contextWindow − 1,024</code>.</td></tr>
+                <tr><td><b>Token estimate</b></td><td>—</td><td>Coarse: roughly 1 token per 4 characters. Deliberately conservative.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout">
+            <span>💡</span>
+            <p>
+              Losing older messages sooner than expected? Trim fixed context first — a shorter soul and
+              a leaner <code class="inl">MEMORY.md</code> buy back far more history than raising the window.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ SETTINGS ============ -->
+        <section id="settings">
+          <h2><span class="num">16</span> Settings &amp; themes</h2>
+          <p class="sub">Connections, appearance, LLM Wiki path and the skills library all live here.</p>
+          <p style="font-size: 14px">Six built-in themes:</p>
+          <div class="grid">
+            <div class="card"><h4>Graphite Amber</h4><p>Dark, warm accent.</p></div>
+            <div class="card"><h4>Indigo Nebula</h4><p>Dark, deep blue-violet.</p></div>
+            <div class="card"><h4>Neon Green Grid</h4><p>Dark, high-contrast terminal look.</p></div>
+            <div class="card"><h4>Graphite Blue</h4><p>Dark, cool neutral.</p></div>
+            <div class="card"><h4>Linear Indigo Light</h4><p>Light, crisp and minimal.</p></div>
+            <div class="card"><h4>Graphite Light</h4><p>Light, low-contrast neutral.</p></div>
+          </div>
+        </section>
+
+        <!-- ============ WHATS NEW ============ -->
+        <section id="whatsnew">
+          <h2><span class="num">★</span> What's new</h2>
+          <p class="sub">Recently landed capabilities and where to read about them.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Feature</th><th>What changed</th><th>Guide</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><b>Conversation context preservation</b> <span class="badge new">new</span></td>
+                  <td>Per-model context budgeting, completion reserve, newest-first history packing with turn alignment, and a per-run context snapshot.</td>
+                  <td><a href="#context">§15</a></td>
+                </tr>
+                <tr>
+                  <td><b>Memory system</b> <span class="badge new">new</span></td>
+                  <td>Baseline / daily / evergreen / archive kinds, team &amp; agent scopes, compression proposals and a health score.</td>
+                  <td><a href="#memory">§7</a></td>
+                </tr>
+                <tr>
+                  <td><b>MCP integration</b> <span class="badge new">new</span></td>
+                  <td>stdio + HTTP transports, tool discovery and allowlisting, approval workflow, credential redaction.</td>
+                  <td><a href="#mcp">§9</a>, <a href="#policy">§10</a></td>
+                </tr>
+                <tr>
+                  <td><b>MSX / Work IQ / M365 presets</b> <span class="badge new">new</span></td>
+                  <td>Point-and-click setup for verified Microsoft MCP server recipes.</td>
+                  <td><a href="#mcp">§9</a></td>
+                </tr>
+                <tr>
+                  <td><b>Schedules with read-only mode</b></td>
+                  <td>CRON + timezone + retries, plus a tool mode that blocks all mutations for unattended runs.</td>
+                  <td><a href="#schedules">§11</a></td>
+                </tr>
+                <tr>
+                  <td><b>Jennifer heartbeat</b> <span class="badge new">new</span></td>
+                  <td>Prebuilt recurring Work IQ check-in with automatic read-only tool classification.</td>
+                  <td><a href="#schedules">§11</a></td>
+                </tr>
+                <tr>
+                  <td><b>Pipelines &amp; artifacts</b></td>
+                  <td>Up to 8 stages with stage owners, review gating and versioned brief/output artifacts.</td>
+                  <td><a href="#pipelines">§12</a></td>
+                </tr>
+                <tr>
+                  <td><b>LLM Wiki</b></td>
+                  <td>Schema-driven markdown knowledge base wired into agent context.</td>
+                  <td><a href="#wiki">§8</a></td>
+                </tr>
+                <tr>
+                  <td><b>Six themes</b></td>
+                  <td>Three dark, two light, one terminal-flavoured.</td>
+                  <td><a href="#settings">§16</a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout">
+            <span>🧭</span>
+            <p>
+              <b>On the roadmap:</b> auto-update, cross-conversation memory sharing, cloud sync across
+              devices, provider-specific tool-call orchestration, and a richer skill authoring UI.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ FILES ============ -->
+        <section id="files">
+          <h2><span class="num">📁</span> Where your data lives</h2>
+          <p class="sub">
+            Everything is local. On macOS the app data folder is
+            <code class="inl">~/Library/Application Support/agent-control-panel/</code>.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+              <tbody>
+                <tr><td><code class="inl">vault.json</code></td><td>OS-encrypted API keys (base64 ciphertext)</td></tr>
+                <tr><td><code class="inl">mcp-servers.json</code></td><td>Your configured MCP servers</td></tr>
+                <tr><td><code class="inl">app.db</code></td><td>Conversations, runs, artifacts, tool actions</td></tr>
+                <tr><td><code class="inl">agents/&lt;agentId&gt;/SOUL.md</code></td><td>Each agent's identity file</td></tr>
+                <tr><td><code class="inl">memory/team/MEMORY.md</code></td><td>Team baseline memory (plus dailies and evergreen files)</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="font-size: 14px">In the repository itself:</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+              <tbody>
+                <tr><td><code class="inl">config/agents.json</code></td><td>Sample team structure to start from</td></tr>
+                <tr><td><code class="inl">agent-library/souls/</code></td><td>Prebuilt soul templates</td></tr>
+                <tr><td><code class="inl">docs/Skills/</code></td><td>Skill documents</td></tr>
+                <tr><td><code class="inl">electron-builder.yml</code></td><td>Packaging config</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout ok">
+            <span>💾</span>
+            <p>
+              <b>Backup:</b> copy the app data folder. <b>Reset:</b> quit the app and delete it — you'll
+              lose conversations, agents and memory, and will need to re-enter API keys.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ TROUBLE ============ -->
+        <section id="trouble">
+          <h2><span class="num">🛠</span> Troubleshooting</h2>
+          <p class="sub">The problems people actually hit, and what to do.</p>
+
+          <details>
+            <summary>The app won't start / Electron binary is missing</summary>
+            <pre><code>cd node_modules/electron &amp;&amp; node install.js &amp;&amp; cd ../..
+npm run dev</code></pre>
+          </details>
+
+          <details>
+            <summary>macOS blocks the app ("damaged" or won't launch)</summary>
+            <p style="font-size: 13.5px">
+              Almost always an old Electron. Electron 31.7.7 had its notarization revoked and is
+              blacklisted by XProtect — re-downloading or re-signing won't help because the cdhash is
+              identical. Ensure <code class="inl">package.json</code> pins <code class="inl">electron@^43.1.1</code>,
+              then reinstall.
+            </p>
+          </details>
+
+          <details>
+            <summary>Code signing fails with a "resource fork" error</summary>
+            <p style="font-size: 13.5px">
+              The repo is inside iCloud Drive. See the symlink fix in
+              <a href="#install">section 1</a>.
+            </p>
+          </details>
+
+          <details>
+            <summary>Test connection fails</summary>
+            <ul style="font-size: 13.5px; margin: 0; padding-left: 18px">
+              <li><b>Ollama / LM Studio:</b> is the server actually running? Check the base URL and port.</li>
+              <li><b>OpenAI / Anthropic:</b> key typo, expired key, or no billing credit.</li>
+              <li><b>GitHub Models:</b> the PAT needs the <code class="inl">models:read</code> scope — or just use Device Login.</li>
+              <li><b>Corporate network:</b> a proxy or VPN may be blocking the endpoint.</li>
+            </ul>
+          </details>
+
+          <details>
+            <summary>An MCP server times out on first test</summary>
+            <p style="font-size: 13.5px">
+              First launch of an <code class="inl">npx</code>-based server downloads the package, which can take
+              a couple of minutes. Some (Work IQ, MSX) also require an interactive sign-in or a
+              one-time EULA acceptance, and MSX additionally needs Node 22+, an Azure CLI login and the
+              corporate VPN. Run the command once yourself in a terminal to complete any prompts, then
+              retest in the app.
+            </p>
+          </details>
+
+          <details>
+            <summary>The agent "forgets" earlier messages</summary>
+            <p style="font-size: 13.5px">
+              You're hitting the context budget. Raise <b>Context window</b> on the connection if the
+              model supports more, shorten the agent's soul, prune
+              <code class="inl">MEMORY.md</code> to under 200 lines, or start a new conversation. See
+              <a href="#context">section 15</a>.
+            </p>
+          </details>
+
+          <details>
+            <summary>An agent won't do anything, it just drafts</summary>
+            <p style="font-size: 13.5px">
+              Check its <b>autonomy</b> level, that it holds the right <b>tools</b>, and that no tool
+              call is sitting in <b>awaiting-approval</b> on the Operations → Policy tab. Scheduled runs
+              set to <b>read-only</b> tool mode will also refuse every mutating call by design.
+            </p>
+          </details>
+
+          <details>
+            <summary>Can't save an agent — validation error</summary>
+            <p style="font-size: 13.5px">
+              The team graph rules are strict: exactly one orchestrator, no cycles, max depth 3,
+              specialists can't manage anyone, and only orchestrators/team leads can own pipelines.
+              Fix the <b>Reports to</b> field.
+            </p>
+          </details>
+
+          <details>
+            <summary>Editor shows type errors that npm doesn't</summary>
+            <p style="font-size: 13.5px">
+              If <code class="inl">node_modules</code> is symlinked outside the repo, editor diagnostics can
+              mis-resolve <code class="inl">@types/node</code>. Trust
+              <code class="inl">npm run typecheck</code> and <code class="inl">npm test</code> as ground truth.
+            </p>
+          </details>
+        </section>
+
+        <!-- ============ GLOSSARY ============ -->
+        <section id="glossary">
+          <h2><span class="num">📖</span> Glossary</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Term</th><th>Meaning</th></tr></thead>
+              <tbody>
+                <tr><td><b>Connection</b></td><td>One model backend plus its encrypted credentials.</td></tr>
+                <tr><td><b>Agent</b></td><td>A named persona with a role, model, soul, tools, skills and autonomy level.</td></tr>
+                <tr><td><b>Soul</b></td><td>The agent's identity file (<code class="inl">SOUL.md</code>) — persona, principles, guardrails.</td></tr>
+                <tr><td><b>Capabilities</b></td><td>Short routing manifest a manager reads when deciding who to delegate to.</td></tr>
+                <tr><td><b>Autonomy</b></td><td>draft (you send) · assist (asks first) · autonomous (acts directly).</td></tr>
+                <tr><td><b>Run</b></td><td>One execution of an agent, streamed and recorded, possibly with child runs.</td></tr>
+                <tr><td><b>Delegation</b></td><td>An agent handing work to a direct report and receiving the result back.</td></tr>
+                <tr><td><b>Pipeline</b></td><td>A fixed multi-stage workflow with per-stage owners and artifacts.</td></tr>
+                <tr><td><b>Artifact</b></td><td>A versioned brief or output captured from a pipeline stage.</td></tr>
+                <tr><td><b>Skill</b></td><td>A markdown instruction set an agent chains — behaviour, not capability.</td></tr>
+                <tr><td><b>MCP</b></td><td>Model Context Protocol — the standard for exposing external tools to agents.</td></tr>
+                <tr><td><b>Tool action</b></td><td>One recorded tool call with its side-effect class and approval status.</td></tr>
+                <tr><td><b>Memory</b></td><td>Markdown notes agents read every run: baseline, daily, evergreen, archive.</td></tr>
+                <tr><td><b>LLM Wiki</b></td><td>A structured, cross-linked markdown knowledge base fed into agent context.</td></tr>
+                <tr><td><b>Context budget</b></td><td>Context window minus the completion reserve — the room the prompt may fill.</td></tr>
+                <tr><td><b>Vault</b></td><td>OS-encrypted store for API keys, readable only by the app's main process.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout ok" style="margin-top: 26px">
+            <span>✅</span>
+            <p>
+              <b>You're set.</b> Install → connect a model → chat → build a team → attach tools →
+              schedule it. Come back to any numbered section when you add the next piece.
+            </p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const side = document.getElementById('side');
+      document.getElementById('mb').onclick = () => side.classList.toggle('open');
+      side.addEventListener('click', (e) => {
+        if (e.target.tagName === 'A') side.classList.remove('open');
+      });
+
+      // active section highlighting
+      const links = [...document.querySelectorAll('#nav a')];
+      const byId = new Map(links.map((a) => [a.getAttribute('href').slice(1), a]));
+      const obs = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((en) => {
+            if (en.isIntersecting) {
+              links.forEach((a) => a.classList.remove('active'));
+              byId.get(en.target.id)?.classList.add('active');
+            }
+          });
+        },
+        { rootMargin: '-10% 0px -80% 0px' }
+      );
+      document.querySelectorAll('section[id]').forEach((s) => obs.observe(s));
+
+      // nav filter
+      document.getElementById('q').addEventListener('input', (e) => {
+        const t = e.target.value.trim().toLowerCase();
+        links.forEach((a) => {
+          a.style.display = !t || a.textContent.toLowerCase().includes(t) ? '' : 'none';
+        });
+        document.querySelectorAll('#nav .grp').forEach((g) => {
+          let n = g.nextElementSibling,
+            any = false;
+          while (n && n.tagName === 'A') {
+            if (n.style.display !== 'none') any = true;
+            n = n.nextElementSibling;
+          }
+          g.style.display = any ? '' : 'none';
+        });
+      });
+
+      // tabs
+      document.querySelectorAll('[data-tabs]').forEach((bar) => {
+        const panes = document.querySelector(`[data-panes="${bar.dataset.tabs}"]`);
+        const btns = [...bar.querySelectorAll('button')];
+        btns.forEach((b, i) =>
+          b.addEventListener('click', () => {
+            btns.forEach((x, j) => x.setAttribute('aria-selected', String(i === j)));
+            [...panes.children].forEach((p, j) => p.classList.toggle('on', i === j));
+          })
+        );
+      });
+
+      // copy buttons
+      document.querySelectorAll('pre').forEach((pre) => {
+        const b = document.createElement('button');
+        b.className = 'copy';
+        b.type = 'button';
+        b.textContent = 'Copy';
+        b.onclick = () => {
+          navigator.clipboard.writeText(pre.querySelector('code').textContent);
+          b.textContent = 'Copied';
+          setTimeout(() => (b.textContent = 'Copy'), 1400);
+        };
+        pre.appendChild(b);
+      });
+
+      // persistent setup checklist
+      const boxes = [...document.querySelectorAll('#setup input')];
+      const label = document.getElementById('pl');
+      const bar = document.getElementById('pb');
+      const sync = () => {
+        const done = boxes.filter((b) => b.checked).length;
+        label.textContent = `${done} of ${boxes.length} done`;
+        bar.style.width = (done / boxes.length) * 100 + '%';
+        boxes.forEach((b) => b.closest('li').classList.toggle('done', b.checked));
+      };
+      boxes.forEach((b) => {
+        b.checked = localStorage.getItem('acp-setup-' + b.id) === '1';
+        b.addEventListener('change', () => {
+          localStorage.setItem('acp-setup-' + b.id, b.checked ? '1' : '0');
+          sync();
+        });
+      });
+      sync();
+    </script>
+  </body>
+</html>
