@@ -14,6 +14,7 @@ app.setName('Agent Control Panel');
 let mainWindow: BrowserWindow | null = null;
 let scheduleService: ScheduleService | null = null;
 let activeMcpHub: McpHub | null = null;
+let activeStore: Store | null = null;
 let memoryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
 
 function createWindow(): void {
@@ -60,6 +61,7 @@ function createWindow(): void {
 app.whenReady().then(() => {
   const userDataDir = app.getPath('userData');
   const store = new Store(userDataDir);
+  activeStore = store;
   const vault = new Vault(userDataDir);
   const memory = new MemoryService(userDataDir);
   const llmWiki = new LlmWikiService();
@@ -139,4 +141,7 @@ app.on('before-quit', () => {
   activeMcpHub = null;
   if (memoryMaintenanceTimer) clearInterval(memoryMaintenanceTimer);
   memoryMaintenanceTimer = null;
+  // Checkpoints the SQLite write-ahead log so the next start opens a clean database.
+  activeStore?.close();
+  activeStore = null;
 });

@@ -863,7 +863,7 @@
       <footer class="page">
         <span>Owner: Product Management · team-hunktronics</span>
         <span id="savedNote">Changes auto-save to this browser.</span>
-        <span>Last updated: 2026-07-25</span>
+        <span>Last updated: 2026-08-02</span>
       </footer>
     </div>
 
@@ -887,7 +887,7 @@
         { id: 'v0.1', name: 'v0.1 — MVP Core Platform', note: 'Shipped · 2026-05' },
         { id: 'v0.2', name: 'v0.2 — Context Foundation', note: 'Active · target 2026-08' },
         { id: 'v0.3', name: 'v0.3 — Memory & MCP', note: 'Planned · target 2026-09' },
-        { id: 'v0.4', name: 'v0.4 — Distribution & Automation', note: 'Planned · target 2026-Q4' },
+        { id: 'v0.4', name: 'v0.4 — Distribution, Voice & Automation', note: 'Planned · target 2026-Q4' },
         { id: 'Unscheduled', name: 'Unscheduled backlog', note: 'Not yet committed' }
       ];
 
@@ -905,7 +905,9 @@
         { id: 'E11', name: 'Quality & CI' },
         { id: 'E12', name: 'Data & Persistence' },
         { id: 'E13', name: 'Context & Memory' },
-        { id: 'E14', name: 'MCP Integration' }
+        { id: 'E14', name: 'MCP Integration' },
+        { id: 'E15', name: 'Voice Interaction' },
+        { id: 'E16', name: 'Autonomous Operations' }
       ];
 
       // ---------- Backlog (user stories) ----------
@@ -1559,6 +1561,125 @@
             'PARTIAL — The result returns to the model; the transcript shows only the synthesized answer'
           ],
           traces: ['US-901', 'Context plan: MCP and tools']
+        },
+        {
+          id: 'US-1501',
+          epic: 'E15',
+          title: 'Speak to an agent instead of typing',
+          story:
+            'As a user, I want to hold a key and speak my message, so that I can talk to an agent hands-busy without typing.',
+          priority: 'Must',
+          points: 8,
+          status: 'Backlog',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'Push-to-talk control in the composer shows listening, transcribing and error states',
+            'Speech is transcribed on-device; no audio leaves the machine without explicit opt-in',
+            'The transcript lands in the composer for review and edit before it is sent',
+            'Microphone permission is requested through a main-process permission handler and a denial is recoverable',
+            'Falls back to typing with a clear reason when recognition is unavailable on the platform'
+          ],
+          traces: ['Spec §9 renderer and UX', 'Spec §11 privacy', 'NFR-PRV-01', 'US-1502']
+        },
+        {
+          id: 'US-1502',
+          epic: 'E15',
+          title: 'Hear the agent reply spoken aloud',
+          story:
+            'As a user, I want the assistant reply read back to me, so that I can follow a conversation without watching the screen.',
+          priority: 'Must',
+          points: 5,
+          status: 'Backlog',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'Speech starts while the answer is still streaming and stops instantly on cancel',
+            'Per-message replay, plus a global toggle persisted in settings',
+            'Voice, rate and language are selectable, with a per-agent voice override',
+            'Code blocks and Markdown syntax are not read out verbatim',
+            'Synthesis is local to the machine and never sends reply text to a third-party service'
+          ],
+          traces: ['Spec §9 renderer and UX', 'Spec §11 privacy', 'US-1501']
+        },
+        {
+          id: 'US-1503',
+          epic: 'E15',
+          title: 'Hands-free conversation mode',
+          story:
+            'As a user, I want a continuous voice mode, so that I can hold a back-and-forth conversation without touching the keyboard.',
+          priority: 'Should',
+          points: 5,
+          status: 'Backlog',
+          release: 'Unscheduled',
+          isNew: true,
+          ac: [
+            'Silence detection ends a turn and sends it automatically',
+            'The microphone is muted while the agent is speaking so replies are not re-transcribed',
+            'A single visible control exits the mode and always stops capture',
+            'Approval-gated tool calls still interrupt for explicit confirmation'
+          ],
+          traces: ['US-1501', 'US-1502', 'US-1403']
+        },
+        {
+          id: 'US-1601',
+          epic: 'E16',
+          title: 'Configure recurring schedules without writing cron',
+          story:
+            'As an operator, I want to pick a recurrence like every 30 minutes from presets, so that I can automate work without learning cron syntax.',
+          priority: 'Should',
+          points: 3,
+          status: 'Backlog',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'Interval presets covering 15/30/60 minutes, hourly, daily and weekly',
+            'A custom cron expression remains available and is validated before save',
+            'The next three run times are previewed in the selected time zone before saving',
+            'Existing cron-based schedules keep working unchanged'
+          ],
+          traces: ['Spec §10 work automation', 'US-1602']
+        },
+        {
+          id: 'US-1602',
+          epic: 'E16',
+          title: 'Orchestrator heartbeat across all downstream agents',
+          story:
+            'As an operator, I want a recurring orchestrator heartbeat that checks delegated work across every downstream agent, so that stalled or unassigned work surfaces without me polling each agent.',
+          priority: 'Must',
+          points: 8,
+          status: 'Backlog',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'A schedule can target the whole team from the orchestrator rather than one agent id',
+            'The status sweep is deterministic: the main process walks the active team graph and reads durable task and run state, with no model call per agent',
+            'The orchestrator model is invoked only when the sweep finds stalled, failed or unassigned work, so a healthy cycle costs no tokens',
+            'The sweep is bounded: it respects delegation depth, concurrency and admission limits and never fans out unbounded on large teams',
+            'One digest per sweep records stalled, failed and idle agents; an unchanged result does not create noise',
+            'An overrunning sweep is skipped rather than overlapped, and a failure retries within the existing attempt budget',
+            'Heartbeat runs are attributable in traces and are excluded from ordinary conversation history'
+          ],
+          traces: ['Spec §4 team and routing', 'Spec §10 work automation', 'US-1601', 'US-1603']
+        },
+        {
+          id: 'US-1603',
+          epic: 'E16',
+          title: 'Keep schedules running while the app is closed',
+          story:
+            'As an operator, I want schedules to fire when the app is not open, so that a 30-minute heartbeat does not silently stop overnight.',
+          priority: 'Could',
+          points: 13,
+          status: 'Backlog',
+          release: 'Unscheduled',
+          isNew: true,
+          ac: [
+            'Missed occurrences are detected and reconciled on next launch instead of being lost',
+            'An opt-in background agent keeps schedules firing while the window is closed',
+            'Local-first and credential boundaries are unchanged',
+            'The user can see and disable background execution'
+          ],
+          traces: ['Spec §13 boundaries', 'US-1602']
         }
       ];
 
@@ -1632,13 +1753,29 @@
           }
         },
         {
+          name: 'Voice and autonomous operations',
+          note: 'New capability areas; start after the v0.3 tool work',
+          tag: 'v0.4',
+          ids: ['US-1601', 'US-1602', 'US-1501', 'US-1502'],
+          gates: {
+            'US-1601': 'Preview the next runs before saving; keep existing cron schedules working',
+            'US-1602':
+              'Depends on US-1601 · Deterministic sweep; escalate to the orchestrator model only on stalled or unassigned work',
+            'US-1501':
+              'Resolve on-device vs cloud transcription before build; no audio may leave the machine by default',
+            'US-1502': 'Depends on US-1501 · Stop speech on cancel and skip code blocks'
+          }
+        },
+        {
           name: 'Deferred platform reach',
           note: 'Not committed to a release',
           tag: 'Later',
-          ids: ['US-1003', 'US-1004'],
+          ids: ['US-1003', 'US-1004', 'US-1503', 'US-1603'],
           gates: {
             'US-1003': 'Package and smoke-test Windows 11 with DPAPI secrets',
-            'US-1004': 'Package and smoke-test AppImage and deb with Secret Service'
+            'US-1004': 'Package and smoke-test AppImage and deb with Secret Service',
+            'US-1503': 'Depends on US-1502 · Mute capture while the agent speaks',
+            'US-1603': 'Depends on US-1602 · Reconcile missed occurrences before adding a daemon'
           }
         }
       ];

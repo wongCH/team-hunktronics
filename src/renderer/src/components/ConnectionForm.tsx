@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ConnectionConfig, TestResult } from '@shared/types';
-import { PROVIDER_META } from '@shared/types';
+import { MIN_CONTEXT_WINDOW, PROVIDER_META } from '@shared/types';
 import type { DeviceCodePayload } from '@shared/ipc';
 import { useAppStore } from '@/store/useAppStore';
 import { api } from '@/lib/api';
@@ -20,6 +20,9 @@ export function ConnectionForm({
   const [label, setLabel] = useState(initial.label);
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl ?? '');
   const [defaultModel, setDefaultModel] = useState(initial.defaultModel ?? '');
+  const [contextWindow, setContextWindow] = useState(
+    initial.contextWindow ? String(initial.contextWindow) : ''
+  );
   const [keyInput, setKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,6 +46,7 @@ export function ConnectionForm({
     label: label.trim() || meta.name,
     baseUrl: baseUrl.trim() || undefined,
     defaultModel: defaultModel.trim() || undefined,
+    contextWindow: Number(contextWindow.trim()) > 0 ? Number(contextWindow.trim()) : undefined,
     updatedAt: Date.now()
   });
 
@@ -146,6 +150,23 @@ export function ConnectionForm({
             <option key={m} value={m} />
           ))}
         </datalist>
+      </div>
+
+      <div>
+        <label className="label">Context window override (optional)</label>
+        <input
+          className="field"
+          type="number"
+          min={MIN_CONTEXT_WINDOW}
+          step={1024}
+          value={contextWindow}
+          onChange={(e) => setContextWindow(e.target.value)}
+          placeholder="Auto — resolved from the model"
+        />
+        <p className="text-[11px] text-content-faint mt-1">
+          Prompt budget in tokens. Leave blank to use a conservative default for the selected model;
+          set it when you serve a model with a larger window than its name implies.
+        </p>
       </div>
 
       {showCredentials && (

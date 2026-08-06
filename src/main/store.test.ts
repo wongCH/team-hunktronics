@@ -11,6 +11,8 @@ import type {
   ApiTrace,
   ConnectionConfig,
   Conversation,
+  RunContextSnapshot,
+  RunView,
   SkillDefinition
 } from '@shared/types';
 
@@ -40,6 +42,65 @@ function convo(id: string, title = 'Chat ' + id): Conversation {
     createdAt: 1,
     updatedAt: 1
   };
+}
+
+function run(id: string, conversationId: string): RunView {
+  return {
+    id,
+    streamId: `stream-${id}`,
+    idempotencyKey: `key-${id}`,
+    conversationId,
+    agentId: null,
+    parentRunId: null,
+    connectionId: 'conn-1',
+    model: 'gpt-4o',
+    status: 'running',
+    error: null,
+    createdAt: 5,
+    updatedAt: 5
+  };
+}
+
+function snapshot(runId: string): RunContextSnapshot {
+  return {
+    runId,
+    stage: 'initial',
+    contextWindow: 32_768,
+    completionReserve: 4_096,
+    budget: 28_672,
+    estimatedTokens: 42,
+    droppedMessages: 3,
+    createdAt: 7,
+    items: [
+      { id: 'identity', kind: 'identity', tokens: 20 },
+      { id: 'history:4', kind: 'history', tokens: 15 },
+      { id: 'input', kind: 'input', tokens: 7 }
+    ]
+  };
+}
+
+/** Reads the raw message rows so tests can assert id stability and ordering directly. */
+function messageRows(
+  root: string,
+  conversationId: string
+): Array<{ id: string; seq: number; role: string; content: string; created_at: number }> {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(join(root, 'app.db'));
+  try {
+    return db
+      .prepare(
+        'SELECT id, seq, role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY seq'
+      )
+      .all(conversationId) as Array<{
+      id: string;
+      seq: number;
+      role: string;
+      content: string;
+      created_at: number;
+    }>;
+  } finally {
+    db.close();
+  }
 }
 
 function agent(overrides: Partial<AgentConfig>): AgentConfig {
@@ -153,6 +214,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  store.close();
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -219,6 +281,192 @@ describe('Store — conversations (US-401 / US-402)', () => {
     await store.saveConversation(convo('b'));
     const list = await store.deleteConversation('a');
     expect(list.map((c) => c.id)).toEqual(['b']);
+  });
+});
+
+/** Backlog coverage: US-1201 (SQLite + safe JSON migration), US-1202 (normalized records). */
+describe('Store — SQLite persistence (US-1201 / US-1202)', () => {
+  const legacy: Conversation[] = [
+    {
+      id: 'legacy-1',
+      title: 'First',
+      connectionId: 'conn-1',
+      model: 'gpt-4o',
+      messages: [
+        { role: 'user', content: 'hello' },
+        { role: 'assistant', content: 'hi there' }
+      ],
+      createdAt: 10,
+      updatedAt: 20
+    },
+    {
+      id: 'legacy-2',
+      title: 'Second',
+      agentId: 'agent-1',
+      threadType: 'delegated',
+      connectionId: null,
+      model: null,
+      messages: [],
+      createdAt: 30,
+      updatedAt: 40
+    }
+  ];
+
+  it('imports conversations.json exactly once and keeps a pre-migration backup', async () => {
+    const file = join(dir, 'conversations.json');
+    await fs.writeFile(file, JSON.stringify(legacy), 'utf8');
+
+    const imported = await store.listConversations();
+    expect(imported.map((item) => item.id)).toEqual(['legacy-1', 'legacy-2']);
+    expect(imported[0]).toMatchObject({
+      title: 'First',
+      connectionId: 'conn-1',
+      model: 'gpt-4o',
+      createdAt: 10,
+      updatedAt: 20
+    });
+    expect(imported[0].messages).toEqual(legacy[0].messages);
+    expect(imported[1]).toMatchObject({ agentId: 'agent-1', threadType: 'delegated' });
+    await expect(fs.readFile(`${file}.pre-sqlite.bak`, 'utf8')).resolves.toBe(
+      JSON.stringify(legacy)
+    );
+
+    // A second process must not re-import, even though the source file is still present.
+    await store.deleteConversation('legacy-1');
+    const reopened = new Store(dir);
+    expect((await reopened.listConversations()).map((item) => item.id)).toEqual(['legacy-2']);
+    reopened.close();
+  });
+
+  it('recovers the import from the backup when the primary JSON is corrupt', async () => {
+    const file = join(dir, 'conversations.json');
+    await fs.writeFile(file, '{ not json', 'utf8');
+    await fs.writeFile(`${file}.bak`, JSON.stringify(legacy), 'utf8');
+
+    expect((await store.listConversations()).map((item) => item.id)).toEqual([
+      'legacy-1',
+      'legacy-2'
+    ]);
+  });
+
+  it('fails loudly when neither the primary JSON nor its backup can be read', async () => {
+    await fs.writeFile(join(dir, 'conversations.json'), '{ not json', 'utf8');
+    await expect(store.listConversations()).rejects.toThrow(/corrupt/i);
+    // The failure is retryable rather than permanently cached.
+    await fs.writeFile(join(dir, 'conversations.json'), '[]', 'utf8');
+    await expect(store.listConversations()).resolves.toEqual([]);
+  });
+
+  it('keeps message ids stable when a streaming draft is finalized', async () => {
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [
+        { role: 'user', content: 'question' },
+        { role: 'assistant', content: '' }
+      ]
+    });
+    const before = messageRows(dir, 'c1');
+
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [
+        { role: 'user', content: 'question' },
+        { role: 'assistant', content: 'final answer' }
+      ]
+    });
+    const after = messageRows(dir, 'c1');
+
+    expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
+    expect(after.map((row) => row.seq)).toEqual([0, 1]);
+    expect(after[1].content).toBe('final answer');
+    expect(after[0]).toMatchObject({ content: 'question', created_at: before[0].created_at });
+  });
+
+  it('orders messages by sequence and truncates removed trailing turns', async () => {
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: 'b' },
+        { role: 'user', content: 'c' }
+      ]
+    });
+    await store.saveConversation({ ...convo('c1'), messages: [{ role: 'user', content: 'a' }] });
+
+    expect(messageRows(dir, 'c1').map((row) => [row.seq, row.content])).toEqual([[0, 'a']]);
+    expect((await store.getConversation('c1'))?.messages).toEqual([{ role: 'user', content: 'a' }]);
+  });
+
+  it('cascades messages, runs, and context snapshots when a conversation is deleted', async () => {
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+    store.recordRun(run('r1', 'c1'));
+    store.recordContextSnapshot(snapshot('r1'));
+    expect(store.getContextSnapshot('r1')).toBeDefined();
+
+    await store.deleteConversation('c1');
+
+    expect(messageRows(dir, 'c1')).toEqual([]);
+    expect(store.listRuns()).toEqual([]);
+    expect(store.getContextSnapshot('r1')).toBeUndefined();
+  });
+
+  it('records a run lifecycle row and updates it in place', async () => {
+    await store.saveConversation(convo('c1'));
+    store.recordRun(run('r1', 'c1'));
+    store.recordRun({
+      ...run('r1', 'c1'),
+      status: 'completed',
+      error: null,
+      outputSummary: 'done',
+      updatedAt: 99
+    });
+
+    const runs = store.listRuns();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      id: 'r1',
+      conversationId: 'c1',
+      status: 'completed',
+      outputSummary: 'done',
+      updatedAt: 99
+    });
+  });
+
+  it('ignores run and snapshot records for rows that no longer exist', async () => {
+    store.recordRun(run('orphan', 'missing-conversation'));
+    expect(store.listRuns()).toEqual([]);
+
+    store.recordContextSnapshot(snapshot('orphan'));
+    expect(store.getContextSnapshot('orphan')).toBeUndefined();
+  });
+
+  it('persists the assembled context items and token counts for a run', async () => {
+    await store.saveConversation(convo('c1'));
+    store.recordRun(run('r1', 'c1'));
+    store.recordContextSnapshot(snapshot('r1'));
+
+    expect(store.getContextSnapshot('r1')).toEqual(snapshot('r1'));
+
+    // Re-assembly for the same run replaces the previous item set rather than appending.
+    store.recordContextSnapshot({
+      ...snapshot('r1'),
+      stage: 'tool-round',
+      items: [{ id: 'input', kind: 'input', tokens: 7 }]
+    });
+    const updated = store.getContextSnapshot('r1');
+    expect(updated?.stage).toBe('tool-round');
+    expect(updated?.items).toEqual([{ id: 'input', kind: 'input', tokens: 7 }]);
+  });
+
+  it('reports conversations as SQLite-backed in the local data explorer', async () => {
+    await store.saveConversation(convo('c1'));
+    const conversations = await store.queryLocalData({ collection: 'conversations' });
+    expect(conversations.source).toBe('sqlite');
+    const connections = await store.queryLocalData({ collection: 'connections' });
+    expect(connections.source).toBe('json');
   });
 });
 

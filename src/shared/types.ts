@@ -17,6 +17,11 @@ export interface ConnectionConfig {
   baseUrl?: string;
   /** Preferred default model id for this connection. */
   defaultModel?: string;
+  /**
+   * Optional context-window override in tokens (US-1302). When unset the budget is
+   * resolved from the model id, falling back to a conservative per-provider default.
+   */
+  contextWindow?: number;
   /** Whether a secret/API key is stored for this connection (never the key itself). */
   hasKey: boolean;
   createdAt: number;
@@ -143,6 +148,33 @@ export type RunEvent =
       direction: 'outbound' | 'inbound';
       agentPath: string[];
     };
+
+/** Which assembly pass a context snapshot describes. */
+export type RunContextStage = 'initial' | 'synthesis' | 'tool-round';
+
+/** Bounds for a context-window override, shared by the main-process validator and the UI. */
+export const MIN_CONTEXT_WINDOW = 2_048;
+export const MAX_CONTEXT_WINDOW = 2_000_000;
+
+export type ContextItemKind =
+  'identity' | 'runtime' | 'wiki' | 'skills' | 'memory' | 'history' | 'input';
+
+/**
+ * A durable record of what the trusted assembler sent for a run (US-1202 / US-1301).
+ * It stores only item identifiers and token counts — never prompt text, memory content,
+ * or credentials — so a run stays auditable without duplicating conversation data.
+ */
+export interface RunContextSnapshot {
+  runId: string;
+  stage: RunContextStage;
+  contextWindow: number;
+  completionReserve: number;
+  budget: number;
+  estimatedTokens: number;
+  droppedMessages: number;
+  createdAt: number;
+  items: Array<{ id: string; kind: ContextItemKind; tokens: number }>;
+}
 
 export type MemoryScope = 'team' | 'agent';
 export type MemoryKind = 'baseline' | 'evergreen' | 'daily' | 'archive';
@@ -453,7 +485,7 @@ export interface LocalDataResult {
   matched: number;
   returned: number;
   truncated: boolean;
-  source: 'json';
+  source: 'json' | 'sqlite';
 }
 
 /** Static, per-provider metadata that drives the connection editor UI. */

@@ -26,6 +26,7 @@ import type {
   TestResult
 } from '@shared/types';
 import { AGENT_ICONS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
+import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '@shared/types';
 import { IPC } from '@shared/ipc';
 import type { DeviceFlowResult } from '@shared/ipc';
 import type { Store } from './store';
@@ -286,10 +287,18 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       return {
         connectionId: settings.activeConnectionId,
         model: settings.activeModel,
-        llmWikiContext: await llmWiki.loadContext(settings.llmWikiPath, query)
+        // Optional enrichment: a slow or unreadable wiki must never fail runs:start.
+        llmWikiContext: await llmWiki
+          .loadContext(settings.llmWikiPath, query)
+          .catch((error: Error) => {
+            console.warn(`LLM wiki context unavailable: ${error.message}`);
+            return '';
+          })
       };
     },
     getMemory: (agentId, query) => memory.getRunContext(agentId, query ?? ''),
+    recordRun: (run) => store.recordRun(run),
+    recordContextSnapshot: (snapshot) => store.recordContextSnapshot(snapshot),
     listMcpTools: () => mcpHub.listTools(),
     callMcpTool: (call) => authorizeAndCallMcpTool(call),
     getSkills: async (skillIds) => {
@@ -443,10 +452,18 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       label: label.slice(0, 120),
       baseUrl: c.baseUrl ? c.baseUrl.toString().trim() : undefined,
       defaultModel: c.defaultModel ? c.defaultModel.toString().trim() : undefined,
+      contextWindow: contextWindowOverride(c.contextWindow),
       hasKey: false,
       createdAt: c.createdAt ?? now,
       updatedAt: now
     };
+  }
+
+  /** Accepts a bounded context-window override; anything unusable clears it (US-1302). */
+  function contextWindowOverride(value: unknown): number | undefined {
+    const parsed = typeof value === 'string' ? Number(value.trim()) : value;
+    if (typeof parsed !== 'number' || !Number.isFinite(parsed) || parsed <= 0) return undefined;
+    return Math.min(MAX_CONTEXT_WINDOW, Math.max(MIN_CONTEXT_WINDOW, Math.trunc(parsed)));
   }
 
   function validateAgent(input: unknown): AgentConfig {

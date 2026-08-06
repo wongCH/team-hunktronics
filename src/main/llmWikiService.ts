@@ -14,6 +14,13 @@ const DEFAULT_VAULT = join(
 const SCHEMA_FILES = ['SCHEMA.md', 'AGENTS.md', 'CLAUDE.md'];
 const MAX_CONTEXT_CHARS = 8_000;
 const MAX_RELEVANT_PAGES = 3;
+/**
+ * Wiki context is optional enrichment, and the vault commonly lives on cloud-backed storage
+ * (OneDrive, iCloud Drive) where a read can block for seconds per file or fail outright with
+ * ETIMEDOUT when the provider cannot materialize a dataless file. Assembly is capped so a
+ * degraded vault costs a bounded delay instead of failing the run that requested it.
+ */
+const WIKI_CONTEXT_DEADLINE_MS = 5_000;
 const QUERY_STOP_WORDS = new Set([
   'about',
   'and',
@@ -33,6 +40,23 @@ const QUERY_STOP_WORDS = new Set([
 
 function bounded(content: string, maxBytes: number, maxLines: number): string {
   return content.slice(0, maxBytes).split(/\r?\n/).slice(0, maxLines).join('\n').trim();
+}
+
+/**
+ * Rejects once `ms` elapses. The underlying work is left to settle on its own: `fs` reads that
+ * are already blocked inside a file-provider cannot be cancelled, so the goal is to stop the
+ * caller waiting on them, not to abort them.
+ *
+ * Exported for tests.
+ */
+export function withDeadline<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    work.finally(() => clearTimeout(timer)),
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    })
+  ]);
 }
 
 function queryTerms(query: string): string[] {
@@ -142,8 +166,26 @@ export class LlmWikiService {
     return this.inspect(root);
   }
 
+  /**
+   * Best-effort wiki context. Never throws and never blocks a run indefinitely: a missing,
+   * unreadable, or slow cloud-backed vault degrades to no wiki context rather than failing the
+   * caller. `runs:start` awaits this on its critical path.
+   */
   async loadContext(path: string | null, query = ''): Promise<string> {
     if (!path) return '';
+    try {
+      return await withDeadline(
+        this.buildContext(path, query),
+        WIKI_CONTEXT_DEADLINE_MS,
+        'LLM wiki context'
+      );
+    } catch (error) {
+      console.warn(`LLM wiki context skipped: ${(error as Error).message}`);
+      return '';
+    }
+  }
+
+  private async buildContext(path: string, query: string): Promise<string> {
     const status = await this.inspect(path);
     if (status.state !== 'ready' || !status.path) return '';
     const root = status.path;

@@ -258,6 +258,24 @@ describe('connections (US-101)', () => {
     expect(vault.secrets.has('c1')).toBe(false);
     expect(store.connections).toHaveLength(0);
   });
+
+  it('clamps a context window override and drops unusable values (US-1302)', async () => {
+    const upsert = async (contextWindow: unknown): Promise<ConnectionConfig> => {
+      const list = (await invoke(IPC.connectionsUpsert, {
+        ...connection(),
+        contextWindow
+      })) as ConnectionConfig[];
+      return list[0];
+    };
+
+    expect((await upsert(65_536)).contextWindow).toBe(65_536);
+    expect((await upsert('32768')).contextWindow).toBe(32_768);
+    expect((await upsert(10)).contextWindow).toBe(2_048);
+    expect((await upsert(9e9)).contextWindow).toBe(2_000_000);
+    for (const invalid of [undefined, null, 0, -5, 'abc', {}]) {
+      expect((await upsert(invalid)).contextWindow).toBeUndefined();
+    }
+  });
 });
 
 describe('local data explorer', () => {

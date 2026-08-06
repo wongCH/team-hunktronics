@@ -591,7 +591,7 @@
 
       <main>
         <header class="hero">
-          <div class="eyebrow">Implementation contract / 2026-07-25</div>
+          <div class="eyebrow">Implementation contract / 2026-08-02</div>
           <h1>Agent Control Panel</h1>
           <p class="subtitle">
             A local-first Electron command center for direct multi-provider chat, hierarchical AI
@@ -600,7 +600,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.4.2</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.5.0</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -689,6 +689,16 @@
                     <code>agents:get</code> targeted-hydration channel in the IPC contract.
                   </td>
                 </tr>
+                <tr>
+                  <td class="mono">0.5.0</td>
+                  <td>2026-08-02</td>
+                  <td>
+                    Moved conversations and messages to a migrated SQLite database with a
+                    one-time JSON import, added durable run records and context snapshots, and
+                    replaced the fixed prompt budget with model-aware windows, per-connection
+                    overrides, and contiguous turn-complete history selection.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -696,7 +706,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>222</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>272</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -833,7 +843,10 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                 </tr>
                 <tr>
                   <td class="mono">store.ts</td>
-                  <td>Non-secret JSON persistence, backups, local-data queries.</td>
+                  <td>
+                    SQLite conversations, messages, run records and context snapshots; non-secret
+                    JSON persistence, backups, local-data queries.
+                  </td>
                   <td>Durable</td>
                 </tr>
                 <tr>
@@ -923,12 +936,18 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
           </ol>
           <div class="grid-3">
             <div class="card">
-              <h4>Default context window</h4>
-              <p><code>32,768</code> estimated tokens.</p>
+              <h4>Context window</h4>
+              <p>
+                Resolved per run: connection override, then the model table, then a conservative
+                per-provider floor (<code>8,192</code> for locally served models).
+              </p>
             </div>
             <div class="card">
               <h4>Completion reserve</h4>
-              <p><code>4,096</code> estimated tokens.</p>
+              <p>
+                One eighth of the window, clamped to <code>1,024</code>–<code>4,096</code>
+                estimated tokens, reserved before packing.
+              </p>
             </div>
             <div class="card">
               <h4>Estimator</h4>
@@ -937,8 +956,11 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
           </div>
           <p>
             Required identity, runtime instructions, wiki, skills, memory, and current input fail
-            closed if they exceed the budget. Older history is dropped newest-first only after
-            required context fits.
+            closed if they exceed the budget. History is then packed newest-first and stops at the
+            first message that does not fit, so the retained window is a contiguous suffix of the
+            conversation rather than an arbitrary subset. A truncated window is aligned to a turn
+            boundary and never opens on an assistant reply whose question was dropped. Every
+            assembly pass records a context snapshot of item ids and token counts against its run.
           </p>
 
           <h3>3.2 State and idempotency</h3>
@@ -1469,9 +1491,20 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                   <td>Atomic queued update.</td>
                 </tr>
                 <tr>
+                  <td class="mono">app.db</td>
+                  <td>
+                    SQLite: conversations, ordered messages, run lifecycle records, and run
+                    context snapshots.
+                  </td>
+                  <td>WAL journal; numbered migrations and writes run in transactions.</td>
+                </tr>
+                <tr>
                   <td class="mono">conversations.json</td>
-                  <td>Direct/delegated threads and messages.</td>
-                  <td>Atomic queued update.</td>
+                  <td>
+                    Legacy pre-SQLite threads. Imported once into <code>app.db</code>, then
+                    retained untouched alongside <code>conversations.json.pre-sqlite.bak</code>.
+                  </td>
+                  <td>Read once at first start; no longer written.</td>
                 </tr>
                 <tr>
                   <td class="mono">agents.json</td>
@@ -2233,7 +2266,7 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
 
           <h3>12.2 Automated verification snapshot</h3>
           <p>
-            On 2026-07-25, the repository passed <b>20 test files / 222 tests</b>, TypeScript
+            On 2026-08-02, the repository passed <b>25 test files / 272 tests</b>, TypeScript
             checking, and the production Electron build.
           </p>
           <div class="chips">
@@ -2241,6 +2274,8 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
             <span class="chip">GitHub device flow</span>
             <span class="chip">Vault</span>
             <span class="chip">Store recovery/concurrency</span>
+            <span class="chip">SQLite migrations and JSON import</span>
+            <span class="chip">Model context budgets</span>
             <span class="chip">Context assembly</span>
             <span class="chip">Run lifecycle/delegation</span>
             <span class="chip">Team graph</span>
@@ -2360,8 +2395,12 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                 </tr>
                 <tr>
                   <td>Trusted runs and routing</td>
-                  <td class="mono">src/main/runService.ts, contextAssembler.ts</td>
-                  <td class="mono">runService.test.ts, contextAssembler.test.ts</td>
+                  <td class="mono">
+                    src/main/runService.ts, contextAssembler.ts, modelBudgets.ts
+                  </td>
+                  <td class="mono">
+                    runService.test.ts, contextAssembler.test.ts, modelBudgets.test.ts
+                  </td>
                 </tr>
                 <tr>
                   <td>Agent creation and team graph</td>
@@ -2372,8 +2411,8 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                 </tr>
                 <tr>
                   <td>Persistence</td>
-                  <td class="mono">src/main/store.ts, vault.ts</td>
-                  <td class="mono">store.test.ts, vault.test.ts</td>
+                  <td class="mono">src/main/store.ts, db.ts, vault.ts</td>
+                  <td class="mono">store.test.ts, db.test.ts, vault.test.ts</td>
                 </tr>
                 <tr>
                   <td>Managed memory</td>
@@ -2430,8 +2469,8 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.4.2, updated
-          2026-07-25. Repository behavior was verified against the current source and automated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.5.0, updated
+          2026-08-02. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>
       </main>

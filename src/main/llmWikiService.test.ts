@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { LlmWikiService } from './llmWikiService';
+import { LlmWikiService, withDeadline } from './llmWikiService';
 
 let dir: string;
 
@@ -77,7 +77,7 @@ describe('LlmWikiService', () => {
     expect(context.length).toBeLessThanOrEqual(8_000);
   });
 
-  it('rejects files that escape through an intermediate symlink', async () => {
+  it('refuses a path that escapes through an intermediate symlink without failing the run', async () => {
     const vault = join(dir, 'vault');
     await makeVault(vault);
     const outside = join(dir, 'outside');
@@ -86,8 +86,40 @@ describe('LlmWikiService', () => {
     await fs.rm(join(vault, 'reviews'), { recursive: true });
     await fs.symlink(outside, join(vault, 'reviews'));
 
-    await expect(new LlmWikiService([]).loadContext(vault)).rejects.toThrow(
-      /outside the referenced vault/i
+    // Confinement still holds — the escaping content is never read — but wiki context is
+    // optional enrichment, so the caller degrades to no context instead of a failed run.
+    const context = await new LlmWikiService([]).loadContext(vault);
+    expect(context).toBe('');
+    expect(context).not.toContain('Secret outside file');
+  });
+
+  it('degrades to no context instead of throwing when the vault cannot be read', async () => {
+    const notADirectory = join(dir, 'vault-file');
+    await fs.writeFile(notADirectory, 'not a vault');
+    await expect(new LlmWikiService([]).loadContext(notADirectory)).resolves.toBe('');
+
+    await expect(new LlmWikiService([]).loadContext(join(dir, 'missing'))).resolves.toBe('');
+    await expect(new LlmWikiService([]).loadContext(null)).resolves.toBe('');
+  });
+});
+
+/** Guards the deadline that stops a slow cloud-backed vault blocking runs:start. */
+describe('withDeadline', () => {
+  it('passes through work that finishes in time', async () => {
+    await expect(withDeadline(Promise.resolve('done'), 1_000, 'work')).resolves.toBe('done');
+  });
+
+  it('rejects with a labelled error once the deadline elapses', async () => {
+    const stuck = new Promise<string>(() => {
+      /* never settles, like a blocked file-provider read */
+    });
+    await expect(withDeadline(stuck, 10, 'LLM wiki context')).rejects.toThrow(
+      /LLM wiki context timed out after 10ms/
     );
+  });
+
+  it('propagates the original failure rather than masking it as a timeout', async () => {
+    const failing = Promise.reject(new Error('ETIMEDOUT: connection timed out, read'));
+    await expect(withDeadline(failing, 1_000, 'work')).rejects.toThrow(/ETIMEDOUT/);
   });
 });

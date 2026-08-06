@@ -28,9 +28,17 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
 - Plaintext keys stay in the Electron main process and are never sent over IPC to
   the renderer; the renderer can only set, clear, or check for the presence of a
   secret.
-- Local runtime files (`vault.json`, `connections.json`, `conversations.json`,
+- Local runtime files (`vault.json`, `app.db`, `connections.json`,
   `settings.json`) live in the app's `userData` directory, not the project folder,
   and are also git-ignored defensively.
+
+## Storage
+
+Conversations, messages, run records, and context snapshots live in a SQLite
+database (`app.db`) owned exclusively by the main process, with numbered
+transactional migrations. An existing `conversations.json` is imported once on
+first start and kept alongside as `conversations.json.pre-sqlite.bak`. Remaining
+collections are still atomic JSON files. Secrets never leave the encrypted vault.
 
 > The GitHub Copilot provider is experimental and unofficial; using it may violate
 > GitHub's Terms of Service. Use at your own discretion.

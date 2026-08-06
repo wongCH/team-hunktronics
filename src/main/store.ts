@@ -1,5 +1,7 @@
 import { promises as fs } from 'fs';
+import { randomUUID } from 'crypto';
 import { basename, dirname, join, relative, resolve, sep } from 'path';
+import type { DatabaseSync } from 'node:sqlite';
 import type {
   Approval,
   AgentPipeline,
@@ -13,6 +15,8 @@ import type {
   McpServer,
   PipelineExecution,
   RunArtifact,
+  RunContextSnapshot,
+  RunView,
   SkillDefinition,
   ToolAction,
   LocalDataCollection,
@@ -21,11 +25,14 @@ import type {
 } from '@shared/types';
 import { DEFAULT_APP_THEME, DEFAULT_GITHUB_CLIENT_ID, isAppTheme } from '@shared/types';
 import { normalizeTeam, validateTeam } from './teamGraph';
+import { openDatabase, transaction } from './db';
 
 type PersistedAgent = Omit<AgentConfig, 'soul'> & { soul?: string };
 
 const SAFE_AGENT_ID = /^[a-zA-Z0-9_-]{1,200}$/;
 const MAX_CAPABILITY_CHARS = 500;
+/** Marks the one-time pre-SQLite conversations.json import as applied. */
+const CONVERSATIONS_IMPORT_KEY = 'import:conversations.json';
 
 function soulPathFor(agentId: string): string {
   return `agents/${agentId}/SOUL.md`;
@@ -163,6 +170,8 @@ export class Store {
   private readonly skillsFile: string;
   private readonly tracesFile: string;
   private readonly settingsFile: string;
+  private readonly db: DatabaseSync;
+  private conversationImport: Promise<void> | null = null;
   private agentMutationQueue: Promise<void> = Promise.resolve();
   private agentMigration: Promise<void> | null = null;
   private agentsCache: AgentConfig[] | null = null;
@@ -183,6 +192,12 @@ export class Store {
     this.skillsFile = join(dir, 'skills.json');
     this.tracesFile = join(dir, 'traces.json');
     this.settingsFile = join(dir, 'settings.json');
+    this.db = openDatabase(this.root);
+  }
+
+  /** Releases the SQLite handle. Used by tests and on application shutdown. */
+  close(): void {
+    this.db.close();
   }
 
   listConnections(): Promise<ConnectionConfig[]> {
@@ -228,28 +243,333 @@ export class Store {
     );
   }
 
-  listConversations(): Promise<Conversation[]> {
-    return readJson<Conversation[]>(this.conversationsFile, []);
+  // ---- Conversations, messages, and runs (SQLite; US-1201 / US-1202) ----
+
+  /**
+   * Imports a pre-SQLite `conversations.json` exactly once. The source file is copied to
+   * `conversations.json.pre-sqlite.bak` before the rows are written, and a `meta` marker
+   * makes the import idempotent so a later app start never re-imports or duplicates.
+   */
+  private importLegacyConversations(): Promise<void> {
+    if (!this.conversationImport) {
+      this.conversationImport = this.runConversationImport().catch((error: unknown) => {
+        this.conversationImport = null;
+        throw error;
+      });
+    }
+    return this.conversationImport;
   }
 
-  async getConversation(id: string): Promise<Conversation | undefined> {
-    return (await this.listConversations()).find((conversation) => conversation.id === id);
-  }
+  private async runConversationImport(): Promise<void> {
+    const done = this.db
+      .prepare('SELECT value FROM meta WHERE key = ?')
+      .get(CONVERSATIONS_IMPORT_KEY);
+    if (done) return;
 
-  async saveConversation(conv: Conversation): Promise<Conversation[]> {
-    return updateJson<Conversation[]>(this.conversationsFile, [], (current) => {
-      const list = [...current];
-      const idx = list.findIndex((c) => c.id === conv.id);
-      if (idx >= 0) list[idx] = conv;
-      else list.unshift(conv);
-      return list;
+    let raw: string | null = null;
+    try {
+      raw = await fs.readFile(this.conversationsFile, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+
+    let legacy: Conversation[] = [];
+    if (raw !== null) {
+      try {
+        legacy = JSON.parse(raw) as Conversation[];
+      } catch {
+        // Malformed primary: recover from the write-time backup, as readJson() does.
+        const backup = await fs.readFile(`${this.conversationsFile}.bak`, 'utf8').catch(() => {
+          throw new Error(
+            'Stored data is corrupt and no valid backup is available: conversations.json'
+          );
+        });
+        legacy = JSON.parse(backup) as Conversation[];
+      }
+      if (!Array.isArray(legacy)) legacy = [];
+      await atomicWriteText(`${this.conversationsFile}.pre-sqlite.bak`, raw);
+    }
+
+    transaction(this.db, () => {
+      legacy.forEach((conversation, index) => {
+        if (!conversation || typeof conversation.id !== 'string' || !conversation.id) return;
+        this.writeConversation(conversation, index);
+      });
+      this.db
+        .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+        .run(
+          CONVERSATIONS_IMPORT_KEY,
+          JSON.stringify({ at: Date.now(), conversations: legacy.length })
+        );
     });
   }
 
-  async deleteConversation(id: string): Promise<Conversation[]> {
-    return updateJson<Conversation[]>(this.conversationsFile, [], (current) =>
-      current.filter((conversation) => conversation.id !== id)
+  /** Upserts a conversation and reconciles its messages, keeping existing message ids. */
+  private writeConversation(conversation: Conversation, sortOrder?: number): void {
+    const existing = this.db
+      .prepare('SELECT sort_order FROM conversations WHERE id = ?')
+      .get(conversation.id) as { sort_order: number } | undefined;
+    const order = sortOrder ?? existing?.sort_order ?? this.nextSortOrder();
+    const createdAt = Number(conversation.createdAt) || Date.now();
+    const updatedAt = Number(conversation.updatedAt) || createdAt;
+
+    this.db
+      .prepare(
+        `INSERT INTO conversations
+           (id, title, thread_type, agent_id, connection_id, model, created_at, updated_at, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           title = excluded.title,
+           thread_type = excluded.thread_type,
+           agent_id = excluded.agent_id,
+           connection_id = excluded.connection_id,
+           model = excluded.model,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        conversation.id,
+        conversation.title ?? '',
+        conversation.threadType ?? null,
+        conversation.agentId ?? null,
+        conversation.connectionId ?? null,
+        conversation.model ?? null,
+        createdAt,
+        updatedAt,
+        order
+      );
+
+    const messages = Array.isArray(conversation.messages) ? conversation.messages : [];
+    const stored = this.db
+      .prepare('SELECT id, seq FROM messages WHERE conversation_id = ? ORDER BY seq')
+      .all(conversation.id) as Array<{ id: string; seq: number }>;
+    const bySeq = new Map(stored.map((row) => [row.seq, row.id]));
+    const upsert = this.db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, role, content, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (conversation_id, seq) DO UPDATE SET
+         role = excluded.role,
+         content = excluded.content`
     );
+    const now = Date.now();
+    messages.forEach((message, seq) => {
+      upsert.run(
+        bySeq.get(seq) ?? randomUUID(),
+        conversation.id,
+        seq,
+        message.role,
+        message.content ?? '',
+        now
+      );
+    });
+    if (stored.length > messages.length) {
+      this.db
+        .prepare('DELETE FROM messages WHERE conversation_id = ? AND seq >= ?')
+        .run(conversation.id, messages.length);
+    }
+  }
+
+  private nextSortOrder(): number {
+    const [row] = this.db.prepare('SELECT MIN(sort_order) AS lowest FROM conversations').all() as [
+      { lowest: number | null }
+    ];
+    return (row?.lowest ?? 0) - 1;
+  }
+
+  private readConversations(id?: string): Conversation[] {
+    const rows = (
+      id
+        ? this.db.prepare('SELECT * FROM conversations WHERE id = ?').all(id)
+        : this.db.prepare('SELECT * FROM conversations ORDER BY sort_order').all()
+    ) as Array<Record<string, string | number | null>>;
+    if (!rows.length) return [];
+
+    const messages = (
+      id
+        ? this.db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY seq').all(id)
+        : this.db.prepare('SELECT * FROM messages ORDER BY conversation_id, seq').all()
+    ) as Array<Record<string, string | number>>;
+    const byConversation = new Map<string, Conversation['messages']>();
+    for (const message of messages) {
+      const key = String(message.conversation_id);
+      const list = byConversation.get(key) ?? [];
+      list.push({
+        role: message.role as Conversation['messages'][number]['role'],
+        content: String(message.content)
+      });
+      byConversation.set(key, list);
+    }
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      title: String(row.title ?? ''),
+      threadType: (row.thread_type as Conversation['threadType']) ?? undefined,
+      agentId: (row.agent_id as string | null) ?? null,
+      connectionId: (row.connection_id as string | null) ?? null,
+      model: (row.model as string | null) ?? null,
+      messages: byConversation.get(String(row.id)) ?? [],
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at)
+    }));
+  }
+
+  async listConversations(): Promise<Conversation[]> {
+    await this.importLegacyConversations();
+    return this.readConversations();
+  }
+
+  async getConversation(id: string): Promise<Conversation | undefined> {
+    await this.importLegacyConversations();
+    return this.readConversations(id)[0];
+  }
+
+  async saveConversation(conv: Conversation): Promise<Conversation[]> {
+    await this.importLegacyConversations();
+    transaction(this.db, () => this.writeConversation(conv));
+    return this.readConversations();
+  }
+
+  async deleteConversation(id: string): Promise<Conversation[]> {
+    await this.importLegacyConversations();
+    // Messages, run records, and context snapshots cascade from the conversation row.
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+    });
+    return this.readConversations();
+  }
+
+  /**
+   * Records the durable lifecycle row for one model turn (US-1202). Runs whose conversation
+   * has already been deleted are skipped rather than resurrected.
+   */
+  recordRun(run: RunView): void {
+    this.db
+      .prepare(
+        `INSERT INTO runs
+           (id, conversation_id, agent_id, parent_run_id, root_run_id, depth, connection_id,
+            model, status, error, output_summary, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)
+         ON CONFLICT (id) DO UPDATE SET
+           status = excluded.status,
+           error = excluded.error,
+           output_summary = excluded.output_summary,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        run.id,
+        run.conversationId,
+        run.agentId ?? null,
+        run.parentRunId ?? null,
+        run.rootRunId ?? run.id,
+        run.depth ?? 0,
+        run.connectionId,
+        run.model,
+        run.status,
+        run.error,
+        run.outputSummary ?? null,
+        run.createdAt,
+        run.updatedAt,
+        run.conversationId
+      );
+  }
+
+  /**
+   * Records what the trusted assembler actually sent for a run (US-1301). Only item ids and
+   * token counts are stored — never prompt text, memory content, or credentials.
+   */
+  recordContextSnapshot(snapshot: RunContextSnapshot): void {
+    transaction(this.db, () => {
+      const inserted = this.db
+        .prepare(
+          `INSERT INTO run_context_snapshots
+             (run_id, stage, context_window, completion_reserve, budget, estimated_tokens,
+              dropped_messages, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?)
+           ON CONFLICT (run_id) DO UPDATE SET
+             stage = excluded.stage,
+             context_window = excluded.context_window,
+             completion_reserve = excluded.completion_reserve,
+             budget = excluded.budget,
+             estimated_tokens = excluded.estimated_tokens,
+             dropped_messages = excluded.dropped_messages,
+             created_at = excluded.created_at`
+        )
+        .run(
+          snapshot.runId,
+          snapshot.stage,
+          snapshot.contextWindow,
+          snapshot.completionReserve,
+          snapshot.budget,
+          snapshot.estimatedTokens,
+          snapshot.droppedMessages,
+          snapshot.createdAt,
+          snapshot.runId
+        );
+      if (!inserted.changes) return;
+
+      this.db.prepare('DELETE FROM run_context_items WHERE run_id = ?').run(snapshot.runId);
+      const item = this.db.prepare(
+        'INSERT INTO run_context_items (run_id, position, item_id, kind, tokens) VALUES (?, ?, ?, ?, ?)'
+      );
+      snapshot.items.forEach((entry, position) => {
+        item.run(snapshot.runId, position, entry.id, entry.kind, entry.tokens);
+      });
+    });
+  }
+
+  /** Reads back a persisted context snapshot, used by diagnostics and tests. */
+  getContextSnapshot(runId: string): RunContextSnapshot | undefined {
+    const [row] = this.db
+      .prepare('SELECT * FROM run_context_snapshots WHERE run_id = ?')
+      .all(runId) as Array<Record<string, string | number>>;
+    if (!row) return undefined;
+    const items = this.db
+      .prepare(
+        'SELECT item_id, kind, tokens FROM run_context_items WHERE run_id = ? ORDER BY position'
+      )
+      .all(runId) as Array<Record<string, string | number>>;
+    return {
+      runId,
+      stage: String(row.stage) as RunContextSnapshot['stage'],
+      contextWindow: Number(row.context_window),
+      completionReserve: Number(row.completion_reserve),
+      budget: Number(row.budget),
+      estimatedTokens: Number(row.estimated_tokens),
+      droppedMessages: Number(row.dropped_messages),
+      createdAt: Number(row.created_at),
+      items: items.map((entry) => ({
+        id: String(entry.item_id),
+        kind: String(entry.kind) as RunContextSnapshot['items'][number]['kind'],
+        tokens: Number(entry.tokens)
+      }))
+    };
+  }
+
+  /** Lists durable run records, newest first. */
+  listRuns(limit = 100): RunView[] {
+    const rows = this.db
+      .prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT ?')
+      .all(Math.max(1, Math.min(Math.trunc(limit), 1_000))) as Array<
+      Record<string, string | number | null>
+    >;
+    return rows.map((row) => ({
+      id: String(row.id),
+      streamId: '',
+      idempotencyKey: '',
+      conversationId: String(row.conversation_id ?? ''),
+      agentId: (row.agent_id as string | null) ?? null,
+      parentRunId: (row.parent_run_id as string | null) ?? null,
+      rootRunId: (row.root_run_id as string | null) ?? undefined,
+      depth: Number(row.depth ?? 0),
+      connectionId: String(row.connection_id ?? ''),
+      model: String(row.model ?? ''),
+      status: row.status as RunView['status'],
+      error: (row.error as string | null) ?? null,
+      outputSummary: (row.output_summary as string | null) ?? undefined,
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at)
+    }));
   }
 
   listApiTraces(): Promise<ApiTrace[]> {
@@ -646,7 +966,7 @@ export class Store {
       matched: matchedRows.length,
       returned: resultRows.length,
       truncated: resultRows.length < matchedRows.length,
-      source: 'json'
+      source: query.collection === 'conversations' ? 'sqlite' : 'json'
     };
   }
 }

@@ -7,12 +7,15 @@ import type {
   McpToolCallResult,
   McpToolDescriptor,
   MemoryRunContext,
+  RunContextSnapshot,
+  RunContextStage,
   RunEvent,
   RunStatus,
   RunView,
   StartRunCommand
 } from '@shared/types';
-import { assembleContext } from './contextAssembler';
+import { assembleContext, type ContextAssemblyResult } from './contextAssembler';
+import { resolveContextBudget } from './modelBudgets';
 
 const DELEGATION_OPEN = '<delegation-request>';
 const DELEGATION_CLOSE = '</delegation-request>';
@@ -118,6 +121,10 @@ export interface RunServiceDeps {
   }>;
   /** Authorize and execute one MCP tool call on behalf of an agent. */
   callMcpTool?: (call: McpToolInvocation) => Promise<McpToolCallResult>;
+  /** Durable run lifecycle record. Recording failures must never abort a run. */
+  recordRun?: (run: RunView) => void;
+  /** Durable record of the assembled context for a run (ids and token counts only). */
+  recordContextSnapshot?: (snapshot: RunContextSnapshot) => void;
   execute: (execution: RunExecution) => Promise<void>;
   onEvent: (event: RunEvent) => void;
   admissionLimits?: Partial<RunAdmissionLimits>;
@@ -263,6 +270,9 @@ interface RunContext {
   retrievedMemory: string;
   history: ChatMessage[];
   userContent: string;
+  /** Resolved from the connection override, then the model table, then the provider floor. */
+  contextWindow: number;
+  completionReserve: number;
 }
 
 function parseDelegationRequest(content: string): DelegationRequest[] | null {
@@ -722,6 +732,7 @@ export class RunService {
     this.byIdempotencyKey.set(command.idempotencyKey, run);
     this.active.set(run.id, { controller, view: run, children: new Set() });
     if (run.parentRunId) this.active.get(run.parentRunId)?.children.add(run.id);
+    this.persistRun(run);
     this.emit({ type: 'state', run });
     if (run.parentRunId && agent) {
       this.emit({
@@ -754,6 +765,11 @@ export class RunService {
             }))
           : { tools: [] as McpToolDescriptor[], errors: [] };
       const toolInstructions = mcpInstructions(mcp.tools, mcp.errors);
+      const budget = resolveContextBudget({
+        providerType: connection.providerType,
+        model,
+        override: connection.contextWindow
+      });
       const runContext: RunContext = {
         identity: agent?.soul,
         runtimeInstructions: agent
@@ -767,9 +783,12 @@ export class RunService {
         agentMemory: memory.agentMemory,
         retrievedMemory: memory.retrievedMemory ?? '',
         history: conversation.messages,
-        userContent
+        userContent,
+        contextWindow: budget.contextWindow,
+        completionReserve: budget.completionReserve
       };
-      const outbound = assembleContext(runContext).messages;
+      const assembled = assembleContext(runContext);
+      const outbound = assembled.messages;
       const nextConversation: Conversation = {
         ...conversation,
         title:
@@ -787,6 +806,7 @@ export class RunService {
         updatedAt: createdAt
       };
       await this.deps.saveConversation(nextConversation);
+      this.persistContext(run.id, 'initial', assembled);
 
       const completion = this.execute(
         run,
@@ -929,7 +949,7 @@ The internal runtime completed the requested child runs. Synthesize the final an
           task: result.task.slice(0, MAX_SYNTHESIS_TASK_CHARS)
         }))
       )}`;
-        const synthesisMessages = assembleContext({
+        const synthesis = assembleContext({
           ...runContext,
           history: [
             ...runContext.history,
@@ -937,7 +957,9 @@ The internal runtime completed the requested child runs. Synthesize the final an
             { role: 'assistant', content: firstResponse }
           ],
           userContent: synthesisPrompt
-        }).messages;
+        });
+        this.persistContext(run.id, 'synthesis', synthesis);
+        const synthesisMessages = synthesis.messages;
         let synthesisResponse = '';
         await this.executeProvider(
           {
@@ -1077,7 +1099,7 @@ ${JSON.stringify(results)}`;
         { role: 'assistant', content: response },
         { role: 'user', content: followUp }
       );
-      const messages = assembleContext({
+      const assembled = assembleContext({
         ...runContext,
         history: [
           ...runContext.history,
@@ -1085,7 +1107,9 @@ ${JSON.stringify(results)}`;
           ...transcript.slice(0, -1)
         ],
         userContent: followUp
-      }).messages;
+      });
+      this.persistContext(run.id, 'tool-round', assembled);
+      const messages = assembled.messages;
 
       response = '';
       await this.executeProvider(
@@ -1231,8 +1255,44 @@ ${request.task}`;
     this.byIdempotencyKey.set(next.idempotencyKey, next);
     const active = this.active.get(run.id);
     if (active) active.view = next;
+    this.persistRun(next);
     this.emit({ type: 'state', run: next });
     return next;
+  }
+
+  /**
+   * Durable run record. Persistence is synchronous (SQLite) so it completes before the
+   * state event is published, but a storage failure must never take a live run down.
+   */
+  private persistRun(run: RunView): void {
+    try {
+      this.deps.recordRun?.(run);
+    } catch (error) {
+      console.error('Failed to record run', run.id, (error as Error).message);
+    }
+  }
+
+  /** Durable record of the assembled context: item ids and token counts only. */
+  private persistContext(
+    runId: string,
+    stage: RunContextStage,
+    assembled: ContextAssemblyResult
+  ): void {
+    try {
+      this.deps.recordContextSnapshot?.({
+        runId,
+        stage,
+        contextWindow: assembled.contextWindow,
+        completionReserve: assembled.completionReserve,
+        budget: assembled.budget,
+        estimatedTokens: assembled.estimatedTokens,
+        droppedMessages: assembled.droppedMessages,
+        createdAt: this.now(),
+        items: assembled.items
+      });
+    } catch (error) {
+      console.error('Failed to record context snapshot', runId, (error as Error).message);
+    }
   }
 
   private emit(event: RunEvent): void {

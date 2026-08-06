@@ -4,7 +4,9 @@ import type {
   ChatMessage,
   ConnectionConfig,
   Conversation,
-  RunEvent
+  RunContextSnapshot,
+  RunEvent,
+  RunView
 } from '@shared/types';
 import { RunService, parseMcpCallRequest, type RunExecution } from './runService';
 
@@ -1740,5 +1742,154 @@ describe('RunService', () => {
       expect(instructions.content).toContain('No MCP tools are reachable');
       expect(instructions.content).toContain('Authentication required');
     });
+  });
+});
+
+/** Backlog coverage: US-1202 (durable run records), US-1301 (snapshots), US-1302 (budgets). */
+describe('RunService — durable run records and context budgets', () => {
+  function longConversation(turns: number): Conversation {
+    return {
+      ...conversation(),
+      messages: Array.from({ length: turns }, (_, index) => ({
+        role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+        content: `${index}: ${'x'.repeat(2_000)}`
+      }))
+    };
+  }
+
+  it('records a run row for every lifecycle transition', async () => {
+    const recorded: RunView[] = [];
+    const events: RunEvent[] = [];
+    const runner = new RunService({
+      getConversation: async () => conversation(),
+      saveConversation: async () => undefined,
+      getAgent: async () => undefined,
+      listAgents: async () => [],
+      getConnection: async () => connection(),
+      getDefaultTarget: async () => ({ connectionId: null, model: null }),
+      getMemory: async () => ({ teamMemory: '', agentMemory: '' }),
+      getSkills: async () => [],
+      recordRun: (run) => recorded.push(structuredClone(run)),
+      execute: async (value) => value.onChunk('Answer'),
+      onEvent: (event) => events.push(event)
+    });
+
+    await runner.start({
+      conversationId: 'conversation-1',
+      userContent: 'Question',
+      idempotencyKey: 'record-1'
+    });
+    await vi.waitFor(() => expect(events.at(-1)?.run.status).toBe('completed'));
+
+    expect(recorded.map((run) => run.status)).toEqual(['queued', 'running', 'completed']);
+    expect(new Set(recorded.map((run) => run.id)).size).toBe(1);
+    // Persistence happens before the matching state event is published.
+    expect(recorded).toHaveLength(events.filter((event) => event.type === 'state').length);
+  });
+
+  it('keeps a run alive when the durable recorder throws', async () => {
+    const events: RunEvent[] = [];
+    const runner = new RunService({
+      getConversation: async () => conversation(),
+      saveConversation: async () => undefined,
+      getAgent: async () => undefined,
+      listAgents: async () => [],
+      getConnection: async () => connection(),
+      getDefaultTarget: async () => ({ connectionId: null, model: null }),
+      getMemory: async () => ({ teamMemory: '', agentMemory: '' }),
+      getSkills: async () => [],
+      recordRun: () => {
+        throw new Error('disk full');
+      },
+      recordContextSnapshot: () => {
+        throw new Error('disk full');
+      },
+      execute: async (value) => value.onChunk('Answer'),
+      onEvent: (event) => events.push(event)
+    });
+
+    await runner.start({
+      conversationId: 'conversation-1',
+      userContent: 'Question',
+      idempotencyKey: 'record-2'
+    });
+    await vi.waitFor(() => expect(events.at(-1)?.run.status).toBe('completed'));
+    expect(events.at(-1)?.run.error).toBeNull();
+  });
+
+  it('resolves the budget from the model and records the assembled context', async () => {
+    const snapshots: RunContextSnapshot[] = [];
+    const events: RunEvent[] = [];
+    let execution: RunExecution | undefined;
+    const runner = new RunService({
+      getConversation: async () => longConversation(20),
+      saveConversation: async () => undefined,
+      getAgent: async () => undefined,
+      listAgents: async () => [],
+      getConnection: async () => ({ ...connection(), providerType: 'ollama' }),
+      getDefaultTarget: async () => ({ connectionId: 'connection-1', model: 'llama3' }),
+      getMemory: async () => ({ teamMemory: '', agentMemory: '' }),
+      getSkills: async () => [],
+      recordContextSnapshot: (snapshot) => snapshots.push(structuredClone(snapshot)),
+      execute: async (value) => {
+        execution = value;
+        value.onChunk('Answer');
+      },
+      onEvent: (event) => events.push(event)
+    });
+
+    await runner.start({
+      conversationId: 'conversation-1',
+      userContent: 'Question',
+      idempotencyKey: 'budget-1'
+    });
+    await vi.waitFor(() => expect(events.at(-1)?.run.status).toBe('completed'));
+
+    // llama3 resolves to an 8,192-token window, not the previous fixed 32,768 default.
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]).toMatchObject({
+      stage: 'initial',
+      contextWindow: 8_192,
+      completionReserve: 1_024,
+      budget: 7_168
+    });
+    expect(snapshots[0].runId).toBe(events[0].run.id);
+    expect(snapshots[0].droppedMessages).toBeGreaterThan(0);
+    expect(snapshots[0].estimatedTokens).toBeLessThanOrEqual(snapshots[0].budget);
+    expect(snapshots[0].items.at(-1)).toMatchObject({ id: 'input', kind: 'input' });
+    // The snapshot describes exactly what was sent.
+    expect(snapshots[0].items).toHaveLength(execution!.messages.length);
+  });
+
+  it('honours a per-connection context window override', async () => {
+    const snapshots: RunContextSnapshot[] = [];
+    const events: RunEvent[] = [];
+    const runner = new RunService({
+      getConversation: async () => longConversation(20),
+      saveConversation: async () => undefined,
+      getAgent: async () => undefined,
+      listAgents: async () => [],
+      getConnection: async () => ({
+        ...connection(),
+        providerType: 'ollama',
+        contextWindow: 65_536
+      }),
+      getDefaultTarget: async () => ({ connectionId: 'connection-1', model: 'llama3' }),
+      getMemory: async () => ({ teamMemory: '', agentMemory: '' }),
+      getSkills: async () => [],
+      recordContextSnapshot: (snapshot) => snapshots.push(structuredClone(snapshot)),
+      execute: async (value) => value.onChunk('Answer'),
+      onEvent: (event) => events.push(event)
+    });
+
+    await runner.start({
+      conversationId: 'conversation-1',
+      userContent: 'Question',
+      idempotencyKey: 'budget-2'
+    });
+    await vi.waitFor(() => expect(events.at(-1)?.run.status).toBe('completed'));
+
+    expect(snapshots[0]).toMatchObject({ contextWindow: 65_536, completionReserve: 4_096 });
+    expect(snapshots[0].droppedMessages).toBe(0);
   });
 });

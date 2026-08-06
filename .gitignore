@@ -1,11 +1,15 @@
 # Dependencies
-node_modules/
+# No trailing slash: node_modules is sometimes relocated to another volume and
+# symlinked back in, and `node_modules/` would not match a symlink.
+node_modules
 
 # Build output
 /out/
 /dist/
 /release/
 *.tsbuildinfo
+# electron-vite writes a timestamped config next to the real one while building.
+electron.vite.config.*.mjs
 
 # Generated per-turn response page (may quote mail, meetings or chats)
 /docs/response.html
@@ -35,6 +39,10 @@ vault.json
 **/mcp-servers.json
 **/connections.json
 **/conversations.json
+**/conversations.json.pre-sqlite.bak
+**/app.db
+**/app.db-wal
+**/app.db-shm
 **/tasks.json
 **/schedules.json
 **/pipelines.json
@@ -62,3 +70,6 @@ npm-debug.log*
 Thumbs.db
 *.swp
 .idea/
+/.vscode/
+/.github/
+/.copilot-tracking/
