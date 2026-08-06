@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import type { AgentConfig, AgentSchedule } from '@shared/types';
+import {
+  createJenniferHeartbeatSchedule,
+  createWorkIqMcpServer,
+  isWorkIqMcpServer,
+  JENNIFER_HEARTBEAT_ID
+} from '@shared/jenniferHeartbeat';
 import { api } from '@/lib/api';
+import { useAppStore } from '@/store/useAppStore';
 import { Modal } from './Modal';
-import { PlusIcon, RefreshIcon, TrashIcon } from './icons';
+import { ActivityIcon, PlusIcon, RefreshIcon, TrashIcon } from './icons';
 
 function emptySchedule(agents: AgentConfig[]): AgentSchedule {
   const now = Date.now();
@@ -14,6 +21,7 @@ function emptySchedule(agents: AgentConfig[]): AgentSchedule {
     prompt: '',
     cron: '0 9 * * *',
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    toolMode: 'read-only',
     enabled: true,
     maxAttempts: 1,
     nextRunAt: now,
@@ -28,10 +36,13 @@ function emptySchedule(agents: AgentConfig[]): AgentSchedule {
 }
 
 export function SchedulePanel() {
+  const setPage = useAppStore((state) => state.setPage);
   const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [editing, setEditing] = useState<AgentSchedule | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [heartbeatBusy, setHeartbeatBusy] = useState(false);
+  const [heartbeatNotice, setHeartbeatNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
@@ -93,6 +104,68 @@ export function SchedulePanel() {
     setEditing(null);
   };
 
+  const setupJenniferHeartbeat = async () => {
+    setHeartbeatBusy(true);
+    setHeartbeatNotice(null);
+    setError(null);
+    try {
+      const [nextAgents, nextSchedules, connections, mcpServers] = await Promise.all([
+        api.agents.list(),
+        api.schedules.list(),
+        api.connections.list(),
+        api.mcpServers.list()
+      ]);
+      const jenniferShell = nextAgents.find(
+        (agent) => !agent.archived && agent.name.trim().toLowerCase() === 'jennifer'
+      );
+      if (!jenniferShell) throw new Error('Create an active agent named Jennifer first.');
+      const jennifer = await api.agents.get(jenniferShell.id);
+      if (!jennifer) throw new Error('Jennifer could not be loaded.');
+      if (!jennifer.connectionId || !jennifer.model) {
+        throw new Error('Configure Jennifer with a connection and model first.');
+      }
+      if (!connections.some((connection) => connection.id === jennifer.connectionId)) {
+        throw new Error("Jennifer's configured connection no longer exists.");
+      }
+      const reports = nextAgents.filter(
+        (agent) => !agent.archived && agent.reportsTo === jennifer.id
+      );
+      if (reports.length === 0) {
+        throw new Error('Assign at least one active direct report to Jennifer first.');
+      }
+
+      const existingWorkIq = mcpServers.find(isWorkIqMcpServer);
+      await api.mcpServers.save(
+        existingWorkIq
+          ? { ...existingWorkIq, enabled: true, updatedAt: Date.now() }
+          : createWorkIqMcpServer()
+      );
+      const tools = [...new Set([...jennifer.tools, 'mcp', 'projects'])];
+      if (tools.length !== jennifer.tools.length) {
+        await api.agents.save({ ...jennifer, tools });
+      }
+
+      const existing = nextSchedules.find((schedule) => schedule.id === JENNIFER_HEARTBEAT_ID);
+      await api.schedules.save(
+        createJenniferHeartbeatSchedule({
+          agentId: jennifer.id,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          existing
+        })
+      );
+      await load();
+      setHeartbeatNotice(
+        `Enabled for ${jennifer.skills.length} assigned skill${jennifer.skills.length === 1 ? '' : 's'} and ${reports.length} direct report${reports.length === 1 ? '' : 's'}. Test Work IQ once in MCP Servers to complete sign-in.`
+      );
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setHeartbeatBusy(false);
+    }
+  };
+
+  const heartbeat = schedules.find((schedule) => schedule.id === JENNIFER_HEARTBEAT_ID);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="px-6 py-3 border-b border-border flex items-center gap-3">
@@ -110,6 +183,15 @@ export function SchedulePanel() {
           <RefreshIcon className="w-4 h-4" />
         </button>
         <button
+          className="btn-outline"
+          title="Configure Jennifer's 30-minute heartbeat"
+          onClick={() => void setupJenniferHeartbeat()}
+          disabled={heartbeatBusy}
+        >
+          <ActivityIcon className={clsx('w-4 h-4', heartbeatBusy && 'animate-pulse')} />
+          {heartbeatBusy ? 'Setting up…' : heartbeat ? 'Update heartbeat' : 'Jennifer heartbeat'}
+        </button>
+        <button
           className="btn-primary"
           onClick={() => setEditing(emptySchedule(agents))}
           disabled={agents.length === 0}
@@ -118,9 +200,34 @@ export function SchedulePanel() {
         </button>
       </div>
 
+      <div className="px-6 py-2.5 border-b border-border flex items-center gap-3 text-xs">
+        <span
+          className={clsx(
+            'w-2 h-2 rounded-full shrink-0',
+            heartbeat?.enabled ? 'bg-emerald-400' : 'bg-content-faint'
+          )}
+        />
+        <span className="font-medium">Jennifer heartbeat</span>
+        <span className="chip !py-0.5">30 min</span>
+        <span className="chip !py-0.5">All assigned skills</span>
+        <span className="chip !py-0.5">Read-only MCP</span>
+        <span className="chip !py-0.5">Team handoff</span>
+        <span className="ml-auto text-content-faint">
+          {heartbeat?.enabled ? 'Enabled' : heartbeat ? 'Paused' : 'Not configured'}
+        </span>
+      </div>
+
       {error && (
         <div className="mx-6 mt-3 text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
           {error}
+        </div>
+      )}
+      {heartbeatNotice && (
+        <div className="mx-6 mt-3 flex items-center gap-3 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2">
+          <span className="flex-1">{heartbeatNotice}</span>
+          <button className="btn-outline !py-1" onClick={() => setPage('mcp')}>
+            Open MCP Servers
+          </button>
         </div>
       )}
 
@@ -171,6 +278,11 @@ export function SchedulePanel() {
                         <div className="text-[10px] text-content-faint mt-0.5">
                           {schedule.timeZone}
                         </div>
+                        {schedule.toolMode === 'read-only' && (
+                          <div className="text-[10px] text-content-faint mt-0.5">
+                            read-only tools
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-content-muted whitespace-nowrap">
                         {schedule.enabled
@@ -343,6 +455,17 @@ function ScheduleModal({
             onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
           />
           Enabled while the application is open
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="accent-neon"
+            checked={draft.toolMode === 'read-only'}
+            onChange={(event) =>
+              setDraft({ ...draft, toolMode: event.target.checked ? 'read-only' : undefined })
+            }
+          />
+          Restrict this schedule to tools explicitly marked read-only
         </label>
       </div>
     </Modal>

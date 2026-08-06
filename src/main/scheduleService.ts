@@ -13,7 +13,7 @@ export interface ScheduleServiceDeps {
     agentId: string;
     userContent: string;
     idempotencyKey: string;
-    toolMode: 'read-only';
+    toolMode?: 'read-only';
   }) => Promise<RunView>;
   onCompleted?: (schedule: AgentSchedule, event: RunEvent) => Promise<void>;
   maxConcurrent?: number;
@@ -171,7 +171,7 @@ export class ScheduleService {
         conversationId,
         agentId: agent.id,
         userContent: schedule.prompt,
-        toolMode: 'read-only',
+        ...(schedule.toolMode ? { toolMode: schedule.toolMode } : {}),
         idempotencyKey: `schedule-${schedule.id}-${manual ? `manual-${at}` : occurrence}${
           schedule.maxAttempts > 1 ? `-attempt-${attempt}` : ''
         }`

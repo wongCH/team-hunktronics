@@ -127,6 +127,7 @@ export function registerScheduleIpc(store: Store, scheduler: ScheduleService): v
       prompt,
       cron,
       timeZone,
+      toolMode: value.toolMode === 'read-only' ? value.toolMode : undefined,
       enabled: value.enabled !== false,
       maxAttempts: Math.max(1, Math.min(Math.trunc(value.maxAttempts ?? 1), 3)),
       nextRunAt,

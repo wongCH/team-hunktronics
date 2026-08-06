@@ -29,6 +29,7 @@ function schedule(nextRunAt: number): AgentSchedule {
     prompt: 'Research one topic.',
     cron: '0 9 * * *',
     timeZone: 'UTC',
+    toolMode: 'read-only',
     enabled: true,
     maxAttempts: 1,
     nextRunAt,

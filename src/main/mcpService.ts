@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import type { McpServer, McpTestResult, McpToolDescriptor, McpToolCallResult } from '@shared/types';
+import { isOfficialWorkIqServer, isWorkIqReadOnlyTool } from '@shared/jenniferHeartbeat';
 
 const CLIENT_INFO = { name: 'agent-control-panel', version: '0.1.0' };
 
@@ -104,6 +105,15 @@ function normalizeTools(result: Record<string, unknown> | undefined): RawTool[] 
   return Array.isArray(tools)
     ? (tools as RawTool[]).filter((tool) => typeof tool?.name === 'string')
     : [];
+}
+
+export function mcpToolReadOnly(
+  server: McpServer,
+  toolName: string,
+  advertised?: boolean
+): boolean {
+  if (advertised !== undefined) return advertised;
+  return isOfficialWorkIqServer(server) && isWorkIqReadOnlyTool(toolName);
 }
 
 interface Transport {
@@ -476,7 +486,7 @@ export class McpSession {
         title: tool.title,
         description: tool.description?.slice(0, 600),
         inputSchema: tool.inputSchema,
-        readOnlyHint: tool.annotations?.readOnlyHint === true
+        readOnlyHint: mcpToolReadOnly(this.server, tool.name!, tool.annotations?.readOnlyHint)
       }));
   }
 

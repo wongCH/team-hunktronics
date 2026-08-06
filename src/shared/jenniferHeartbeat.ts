@@ -1,8 +1,26 @@
-import type { AgentSchedule } from './types';
+import type { AgentSchedule, McpServer } from './types';
 
 export const JENNIFER_HEARTBEAT_ID = 'jennifer-30-minute-heartbeat';
 export const JENNIFER_HEARTBEAT_NAME = 'Jennifer 30-minute heartbeat';
 export const JENNIFER_HEARTBEAT_CRON = '*/30 * * * *';
+export const WORK_IQ_MCP_ID = 'microsoft-work-iq';
+export const WORK_IQ_READ_ONLY_TOOLS = [
+  'ask',
+  'fetch',
+  'fetch_blob',
+  'get-schema',
+  'get_schema',
+  'search-paths',
+  'search_paths',
+  'call-function',
+  'call_function',
+  'ask_work_iq',
+  'fetch_work_iq',
+  'fetch_blob_work_iq',
+  'get_schema_work_iq',
+  'search_paths_work_iq',
+  'call_function_work_iq'
+] as const;
 
 export const JENNIFER_HEARTBEAT_PROMPT = `Run the 30-minute operations heartbeat.
 
@@ -33,8 +51,9 @@ export function createJenniferHeartbeatSchedule(input: {
     prompt: JENNIFER_HEARTBEAT_PROMPT,
     cron: JENNIFER_HEARTBEAT_CRON,
     timeZone: input.timeZone || 'UTC',
+    toolMode: 'read-only',
     enabled: true,
-    maxAttempts: existing?.maxAttempts ?? 2,
+    maxAttempts: 2,
     nextRunAt: now,
     lastRunAt: existing?.lastRunAt ?? null,
     lastRunStatus: existing?.lastRunStatus ?? 'idle',
@@ -43,6 +62,40 @@ export function createJenniferHeartbeatSchedule(input: {
     currentRunId: existing?.currentRunId ?? null,
     currentAttempt: existing?.currentAttempt ?? 0,
     createdAt: existing?.createdAt ?? now,
+    updatedAt: now
+  };
+}
+
+export function isWorkIqMcpServer(server: McpServer): boolean {
+  const signature = [server.label, server.url, server.command, ...(server.args ?? [])]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return signature.includes('work iq') || signature.includes('@microsoft/workiq');
+}
+
+export function isOfficialWorkIqServer(server: McpServer): boolean {
+  return (
+    server.transport === 'stdio' &&
+    /(^|\/)npx(?:\.cmd)?$/i.test(server.command?.trim() ?? '') &&
+    (server.args ?? []).some((argument) => /^@microsoft\/workiq(?:@|$)/i.test(argument))
+  );
+}
+
+export function isWorkIqReadOnlyTool(toolName: string): boolean {
+  return (WORK_IQ_READ_ONLY_TOOLS as readonly string[]).includes(toolName);
+}
+
+export function createWorkIqMcpServer(now = Date.now()): McpServer {
+  return {
+    id: WORK_IQ_MCP_ID,
+    label: 'Microsoft Work IQ',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@microsoft/workiq', 'mcp'],
+    tools: [...WORK_IQ_READ_ONLY_TOOLS],
+    enabled: true,
+    createdAt: now,
     updatedAt: now
   };
 }

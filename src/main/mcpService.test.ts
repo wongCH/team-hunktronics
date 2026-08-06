@@ -4,6 +4,7 @@ import {
   McpHub,
   flattenToolContent,
   isToolAllowed,
+  mcpToolReadOnly,
   parseResourceMetadata,
   parseRpcBody,
   redact,
@@ -109,6 +110,26 @@ describe('isToolAllowed', () => {
     const server = httpServer({ tools: ['microsoft_docs_search'] });
     expect(isToolAllowed(server, 'microsoft_docs_search')).toBe(true);
     expect(isToolAllowed(server, 'microsoft_docs_fetch')).toBe(false);
+  });
+});
+
+describe('mcpToolReadOnly', () => {
+  const workIq = httpServer({
+    transport: 'stdio',
+    url: undefined,
+    command: 'npx',
+    args: ['-y', '@microsoft/workiq', 'mcp']
+  });
+
+  it('trusts explicit annotations and otherwise recognizes only official Work IQ reads', () => {
+    expect(mcpToolReadOnly(httpServer(), 'custom-read', true)).toBe(true);
+    expect(mcpToolReadOnly(workIq, 'fetch')).toBe(true);
+    expect(mcpToolReadOnly(workIq, 'ask_work_iq')).toBe(true);
+    expect(mcpToolReadOnly(workIq, 'create_entity_work_iq')).toBe(false);
+    expect(mcpToolReadOnly(workIq, 'fetch', false)).toBe(false);
+    expect(
+      mcpToolReadOnly({ ...workIq, command: 'custom-workiq', label: 'Microsoft Work IQ' }, 'fetch')
+    ).toBe(false);
   });
 });
 

@@ -295,6 +295,8 @@ export interface AgentSchedule {
   prompt: string;
   cron: string;
   timeZone: string;
+  /** When set, only tools explicitly declared read-only are exposed to this schedule. */
+  toolMode?: 'read-only';
   enabled: boolean;
   maxAttempts: number;
   nextRunAt: number;

@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSchedule } from './types';
 import {
   createJenniferHeartbeatSchedule,
+  createWorkIqMcpServer,
+  isOfficialWorkIqServer,
+  isWorkIqMcpServer,
+  isWorkIqReadOnlyTool,
   JENNIFER_HEARTBEAT_CRON,
   JENNIFER_HEARTBEAT_ID,
   JENNIFER_HEARTBEAT_PROMPT
@@ -62,5 +66,34 @@ describe('createJenniferHeartbeatSchedule', () => {
       createdAt: 50,
       updatedAt: 200
     });
+  });
+});
+
+describe('Microsoft Work IQ heartbeat MCP preset', () => {
+  it('creates the official stdio command and recognizes existing configurations', () => {
+    const server = createWorkIqMcpServer(100);
+    expect(server).toMatchObject({
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@microsoft/workiq', 'mcp'],
+      enabled: true,
+      createdAt: 100
+    });
+    expect(isWorkIqMcpServer(server)).toBe(true);
+    expect(isOfficialWorkIqServer(server)).toBe(true);
+    expect(isWorkIqReadOnlyTool('ask')).toBe(true);
+    expect(isWorkIqReadOnlyTool('fetch_work_iq')).toBe(true);
+    expect(isWorkIqReadOnlyTool('create_entity_work_iq')).toBe(false);
+    expect(server.tools).not.toContain('*');
+    expect(server.tools).not.toContain('delete_entity_work_iq');
+    expect(
+      isWorkIqMcpServer({
+        ...server,
+        label: 'Corporate M365',
+        command: 'workiq',
+        args: []
+      })
+    ).toBe(false);
+    expect(isOfficialWorkIqServer({ ...server, command: 'custom-workiq' })).toBe(false);
   });
 });
