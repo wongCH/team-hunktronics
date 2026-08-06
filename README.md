@@ -47,16 +47,64 @@ collections are still atomic JSON files. Secrets never leave the encrypted vault
 
 - Node.js 18+
 - npm
+- Git
 
-## Getting started
+## Setup
+
+### 1. Clone and install
 
 ```bash
-# install dependencies
+git clone https://github.com/wongCH/team-hunktronics.git
+cd team-hunktronics
 npm install
+```
 
-# run in development
+If `node_modules/electron/dist/` is missing after install, Electron's postinstall
+step was skipped. Download the binary manually:
+
+```bash
+cd node_modules/electron && node install.js && cd ../..
+```
+
+### 2. Verify
+
+```bash
+npm run typecheck
+npm test
+```
+
+### 3. Run
+
+```bash
 npm run dev
 ```
+
+Add your provider API keys from the app's Connections screen. Keys are encrypted
+by the OS keychain and never written to this repository.
+
+### 4. GitHub authentication (for pushing)
+
+GitHub no longer accepts passwords for Git operations. Authenticate with a
+[fine-grained personal access token](https://github.com/settings/personal-access-tokens)
+scoped to this repository with **Contents: Read and write**, and let the macOS
+keychain store it:
+
+```bash
+git config --local 'credential.https://github.com.helper' ""
+git config --local --add 'credential.https://github.com.helper' osxkeychain
+git push
+```
+
+Paste the token at the password prompt — never into a command, a file, or a chat
+window. If a stored credential is rejected, clear it and retry:
+
+```bash
+printf 'protocol=https\nhost=github.com\nusername=YOUR-USERNAME\n\n' | git credential reject
+```
+
+> **macOS + iCloud Drive:** if the repo lives under `~/Documents`, iCloud adds
+> extended attributes that break `codesign`. Keep `node_modules` outside iCloud
+> (symlinked back in) when packaging.
 
 ## Scripts
 
@@ -66,6 +114,7 @@ npm run dev
 | `npm run build`     | Build main, preload, and renderer bundles         |
 | `npm run preview`   | Preview the production build                       |
 | `npm run typecheck` | Type-check the project with `tsc`                  |
+| `npm test`          | Run the test suite with Vitest                     |
 | `npm run format`    | Format source files with Prettier                  |
 | `npm run package`   | Build and package a macOS app with electron-builder |
 
