@@ -7,12 +7,43 @@ export interface ProviderContext {
   extra?: Record<string, string>;
 }
 
+/**
+ * One tool advertised to a model through a provider's own function-calling API (US-901).
+ * `name` is already provider-safe (`^[a-zA-Z0-9_-]{1,64}$`); the owning MCP server is
+ * resolved from the run's bindings, never from anything the model emits.
+ */
+export interface NativeToolSpec {
+  name: string;
+  description?: string;
+  /** JSON Schema for the arguments object, as advertised by the tool. */
+  parameters?: unknown;
+}
+
+/**
+ * One structured tool call emitted by a model. The arguments stay as RAW TEXT: they are
+ * untrusted input and are only parsed, schema-checked, and approved further down the chain.
+ */
+export interface NativeToolCall {
+  id: string;
+  name: string;
+  argumentsText: string;
+}
+
 export interface StreamCallbacks {
   onChunk: (delta: string) => void;
+  /** Invoked once per completed native tool call, after the stream ends. */
+  onToolCall?: (call: NativeToolCall) => void;
+}
+
+export interface StreamOptions {
+  /** Advertised only by providers whose `supportsNativeTools` is true; otherwise ignored. */
+  tools?: NativeToolSpec[];
 }
 
 export interface Provider {
   readonly type: ProviderType;
+  /** True when `streamChat` can advertise `options.tools` through the provider's own API. */
+  readonly supportsNativeTools?: boolean;
   listModels(ctx: ProviderContext): Promise<ModelInfo[]>;
   streamChat(
     ctx: ProviderContext,
@@ -20,7 +51,8 @@ export interface Provider {
     messages: ChatMessage[],
     params: ChatParams | undefined,
     signal: AbortSignal,
-    cb: StreamCallbacks
+    cb: StreamCallbacks,
+    options?: StreamOptions
   ): Promise<void>;
 }
 

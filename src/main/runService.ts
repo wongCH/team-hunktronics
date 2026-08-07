@@ -21,6 +21,12 @@ import { resolveContextBudget } from './modelBudgets';
 import { presetParams, presetPrompt } from './promptPresets';
 import { validateToolArguments } from './toolSchema';
 import { sanitizeToolResult } from './toolResult';
+import {
+  buildNativeToolCatalog,
+  resolveNativeToolCalls,
+  type NativeToolBinding
+} from './providers/toolCalls';
+import type { NativeToolCall, NativeToolSpec } from './providers/types';
 
 const DELEGATION_OPEN = '<delegation-request>';
 const DELEGATION_CLOSE = '</delegation-request>';
@@ -116,6 +122,13 @@ export interface RunExecution {
   params?: ChatParams;
   signal: AbortSignal;
   onChunk: (delta: string) => void;
+  /**
+   * Tools to advertise through the provider's own function-calling API (US-901). A provider
+   * that has no native support ignores this and the run falls back to the text envelope.
+   */
+  tools?: NativeToolSpec[];
+  /** Receives each structured tool call the provider parsed out of the response. */
+  onToolCall?: (call: NativeToolCall) => void;
 }
 
 export interface RunServiceDeps {
@@ -558,7 +571,9 @@ export function mcpInstructions(
     ? `\nUnavailable servers this run (do not attempt them): ${JSON.stringify(errors)}`
     : '';
   const usage = tools.length
-    ? `To call tools, emit this envelope. Any text outside it is ignored, so emit the envelope on its own:
+    ? `These tools are also advertised through this provider's own function-calling API when it supports one. Prefer calling them that way; the envelope below is the fallback for providers that do not. Either way the runtime applies the same argument validation and the same approval gate.
+
+To call tools without native function calling, emit this envelope. Any text outside it is ignored, so emit the envelope on its own:
 ${MCP_OPEN}{"calls":[{"serverId":"server-id","tool":"tool-name","arguments":{}}]}${MCP_CLOSE}
 
 Rules:
@@ -609,6 +624,13 @@ interface McpCallRequest {
   serverId: string;
   tool: string;
   arguments: Record<string, unknown>;
+  /** Provider call id, echoed back so the model can correlate results with its own calls. */
+  callId?: string;
+  /**
+   * Set when a model-emitted native call could not be resolved (unknown name, malformed
+   * arguments, duplicate id). Such a call is reported back as data and never executed.
+   */
+  unresolved?: string;
 }
 
 /**
@@ -697,6 +719,41 @@ export function parseMcpCallRequest(content: string): McpCallParse {
     calls.push({ serverId, tool, arguments: args });
   }
   return { kind: 'calls', calls, prose };
+}
+
+/**
+ * Fold structured provider tool calls (US-901) into the exact shape the text envelope
+ * produces, so both transports converge on one execution path.
+ *
+ * A model-emitted name is only a lookup key into `bindings`, which was built from this
+ * run's own catalog. It cannot name a server the agent was not granted, and every failure
+ * becomes an `unresolved` request that is reported as data instead of executed.
+ */
+export function nativeCallRound(
+  calls: readonly NativeToolCall[],
+  bindings: ReadonlyMap<string, NativeToolBinding>,
+  prose: string
+): McpCallParse {
+  if (!calls.length) return { kind: 'none' };
+  const resolved = resolveNativeToolCalls(calls, bindings, MAX_MCP_CALLS_PER_ROUND);
+  if (!resolved.length) return { kind: 'none' };
+  const requests: McpCallRequest[] = resolved.map((call) =>
+    call.ok
+      ? {
+          serverId: call.serverId,
+          tool: call.tool,
+          arguments: call.arguments,
+          callId: call.callId
+        }
+      : {
+          serverId: '',
+          tool: call.name || '(unnamed)',
+          arguments: {},
+          callId: call.callId,
+          unresolved: call.error
+        }
+  );
+  return { kind: 'calls', calls: requests, prose: prose.trim() };
 }
 
 function replaceAssistantDraft(conversation: Conversation, content: string): Conversation {
@@ -985,6 +1042,15 @@ export class RunService {
             lineage.agentPath
           )
         : null;
+      // Native function calling is offered under exactly the conditions that allow a tool
+      // round at all, so a run can never advertise a tool it is not authorized to execute.
+      const toolsEnabled = Boolean(
+        agent && hasToolAccess(agent) && !automaticRequests && this.deps.callMcpTool
+      );
+      const native = toolsEnabled
+        ? buildNativeToolCatalog(mcpTools)
+        : { specs: [], bindings: new Map<string, NativeToolBinding>() };
+      const nativeCalls: NativeToolCall[] = [];
       if (!automaticRequests) {
         await this.executeProvider(
           {
@@ -994,6 +1060,8 @@ export class RunService {
             messages,
             params: runContext.params,
             signal: controller.signal,
+            tools: native.specs.length ? native.specs : undefined,
+            onToolCall: (call) => nativeCalls.push(call),
             onChunk: (delta) => {
               firstResponse += delta;
               if (!agent) {
@@ -1008,7 +1076,7 @@ export class RunService {
 
       // Enter the loop whenever the agent may call tools, even if none are reachable, so an
       // envelope is answered with a correction round instead of leaking raw markup to the user.
-      if (agent && hasToolAccess(agent) && !automaticRequests && this.deps.callMcpTool) {
+      if (agent && toolsEnabled) {
         firstResponse = await this.runMcpRounds({
           run,
           agent,
@@ -1017,6 +1085,9 @@ export class RunService {
           controller,
           runContext,
           mcpTools,
+          nativeSpecs: native.specs,
+          nativeBindings: native.bindings,
+          nativeCalls,
           response: firstResponse
         });
       }
@@ -1112,6 +1183,11 @@ The internal runtime completed the requested child runs. Synthesize the final an
    * Run bounded MCP tool rounds. Each round executes the requested calls through the
    * caller-supplied authorization hook and feeds the results back as run data until the
    * model answers without an envelope or the round budget is exhausted.
+   *
+   * Structured provider tool calls (US-901) and the text envelope converge here: whichever
+   * transport produced the round, the calls pass through the SAME schema validation, the
+   * SAME `callMcpTool` authorization hook, and the SAME result sanitization. Native calls
+   * take priority when both are present, because a model that used the real API meant it.
    */
   private async runMcpRounds(input: {
     run: RunView;
@@ -1121,9 +1197,13 @@ The internal runtime completed the requested child runs. Synthesize the final an
     controller: AbortController;
     runContext: RunContext;
     mcpTools: McpToolDescriptor[];
+    nativeSpecs: NativeToolSpec[];
+    nativeBindings: ReadonlyMap<string, NativeToolBinding>;
+    nativeCalls: NativeToolCall[];
     response: string;
   }): Promise<string> {
     const { run, agent, connection, teamId, controller, runContext, mcpTools } = input;
+    const { nativeSpecs, nativeBindings } = input;
     const callMcpTool = this.deps.callMcpTool;
     if (!callMcpTool) return input.response;
 
@@ -1135,9 +1215,11 @@ The internal runtime completed the requested child runs. Synthesize the final an
     }
     const transcript: ChatMessage[] = [];
     let response = input.response;
+    let pendingNative = input.nativeCalls;
 
     for (let round = 0; round < MAX_MCP_ROUNDS; round += 1) {
-      const parsed = parseMcpCallRequest(response);
+      const nativeRound = nativeCallRound(pendingNative, nativeBindings, response);
+      const parsed = nativeRound.kind === 'none' ? parseMcpCallRequest(response) : nativeRound;
       if (parsed.kind === 'none') return response;
       if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
 
@@ -1156,6 +1238,27 @@ ${MCP_OPEN}{"calls":[{"serverId":"server-id","tool":"tool-name","arguments":{}}]
       } else {
         const results = [];
         for (const call of parsed.calls) {
+          // A native call the runtime could not resolve never reaches the gate.
+          if (call.unresolved) {
+            results.push({
+              callId: call.callId,
+              serverId: call.serverId,
+              tool: call.tool,
+              ok: false,
+              content: call.unresolved
+            });
+            this.emit({
+              type: 'tool',
+              run,
+              call: {
+                serverId: call.serverId,
+                tool: call.tool,
+                status: 'denied',
+                summary: call.unresolved
+              }
+            });
+            continue;
+          }
           const owners = byToolName.get(call.tool) ?? [];
           // Accept a wrong or omitted serverId when the tool name is unambiguous.
           const serverId = catalog.has(`${call.serverId}::${call.tool}`)
@@ -1166,6 +1269,7 @@ ${MCP_OPEN}{"calls":[{"serverId":"server-id","tool":"tool-name","arguments":{}}]
           const descriptor = catalog.get(`${serverId}::${call.tool}`);
           if (!descriptor) {
             results.push({
+              callId: call.callId,
               serverId: call.serverId,
               tool: call.tool,
               ok: false,
@@ -1180,7 +1284,7 @@ ${MCP_OPEN}{"calls":[{"serverId":"server-id","tool":"tool-name","arguments":{}}]
           const validation = validateToolArguments(descriptor.inputSchema, call.arguments);
           if (!validation.ok) {
             const content = `Arguments rejected: ${validation.errors.join('; ')}. Nothing was executed.`;
-            results.push({ serverId, tool: call.tool, ok: false, content });
+            results.push({ callId: call.callId, serverId, tool: call.tool, ok: false, content });
             this.emit({
               type: 'tool',
               run,
@@ -1212,7 +1316,13 @@ ${MCP_OPEN}{"calls":[{"serverId":"server-id","tool":"tool-name","arguments":{}}]
           // Second sanitization pass: `callMcpTool` is an injected dependency, so the run loop
           // never assumes its output was bounded, redacted, or stripped of protocol markers.
           const { content } = sanitizeToolResult(outcome.content, MAX_MCP_RESULT_CHARS);
-          results.push({ serverId, tool: call.tool, ok: outcome.ok, content });
+          results.push({
+            callId: call.callId,
+            serverId,
+            tool: call.tool,
+            ok: outcome.ok,
+            content
+          });
           this.emit({
             type: 'tool',
             run,
@@ -1252,6 +1362,7 @@ ${JSON.stringify(results)}`;
       const messages = assembled.messages;
 
       response = '';
+      pendingNative = [];
       await this.executeProvider(
         {
           run,
@@ -1260,6 +1371,8 @@ ${JSON.stringify(results)}`;
           messages,
           params: runContext.params,
           signal: controller.signal,
+          tools: nativeSpecs.length ? nativeSpecs : undefined,
+          onToolCall: (call) => pendingNative.push(call),
           onChunk: (delta) => {
             response += delta;
           }
@@ -1269,6 +1382,12 @@ ${JSON.stringify(results)}`;
     }
 
     // Budget exhausted. Keep whatever prose the model produced rather than failing the run.
+    if (pendingNative.length) {
+      return (
+        response.trim() ||
+        `_The tool budget of ${MAX_MCP_ROUNDS} rounds was exhausted before a final answer was produced._`
+      );
+    }
     const final = parseMcpCallRequest(response);
     if (final.kind === 'calls') {
       return (

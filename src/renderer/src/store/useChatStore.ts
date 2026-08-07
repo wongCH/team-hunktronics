@@ -1,8 +1,32 @@
 import { create } from 'zustand';
-import type { ChatMessage, Conversation } from '@shared/types';
+import type { ChatMessage, Conversation, ToolCallEvent } from '@shared/types';
 import { api } from '@/lib/api';
 import { useAppStore } from './useAppStore';
 import { useAgentStore } from './useAgentStore';
+
+/** Upper bound on the tool rows kept for one run, so a loop cannot grow the store. */
+const MAX_TOOL_ACTIVITY = 32;
+
+/**
+ * Merge a tool event into the live list. The main process emits one row per lifecycle
+ * step (`awaiting-approval` then `succeeded`/`failed`), all sharing an `actionId`, so the
+ * row is replaced in place rather than appended. Everything here is redacted display data
+ * produced by the main process and is only ever rendered as text.
+ */
+export function mergeToolActivity(
+  current: readonly ToolCallEvent[],
+  incoming: ToolCallEvent
+): ToolCallEvent[] {
+  const key = (call: ToolCallEvent): string =>
+    call.actionId ? `action:${call.actionId}` : `pair:${call.serverId}::${call.tool}`;
+  const index = current.findIndex((call) => key(call) === key(incoming));
+  if (index >= 0) {
+    const next = [...current];
+    next[index] = { ...current[index], ...incoming };
+    return next;
+  }
+  return [...current, incoming].slice(-MAX_TOOL_ACTIVITY);
+}
 
 function makeConversation(): Conversation {
   const now = Date.now();
@@ -27,6 +51,8 @@ interface ChatState {
   runId: string | null;
   pendingRunKey: string | null;
   streamConversationId: string | null;
+  /** Tool calls made during the current run, keyed by conversation id (US-901). */
+  toolActivity: Record<string, ToolCallEvent[]>;
   error: string | null;
   initialized: boolean;
 
@@ -77,6 +103,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   runId: null,
   pendingRunKey: null,
   streamConversationId: null,
+  toolActivity: {},
   error: null,
   initialized: false,
 
@@ -108,6 +135,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
             }
             return { ...c, messages, updatedAt: Date.now() };
           })
+        });
+        return;
+      }
+
+      if (event.type === 'tool') {
+        const conversationId = event.run.conversationId;
+        set({
+          runId: event.run.id,
+          streamId: event.run.streamId,
+          toolActivity: {
+            ...state.toolActivity,
+            [conversationId]: mergeToolActivity(
+              state.toolActivity[conversationId] ?? [],
+              event.call
+            )
+          }
         });
         return;
       }
@@ -290,6 +333,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const current = get().conversations.find((c) => c.id === activeId)!;
     set((s) => ({
       error: null,
+      toolActivity: { ...s.toolActivity, [activeId!]: [] },
       conversations: patchConversation(s.conversations, activeId!, (c) => ({
         ...c,
         title: c.messages.length === 0 && !c.agentId ? content.slice(0, 48) : c.title,

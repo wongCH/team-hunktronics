@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import type {
   AgentConfig,
   ChatMessage,
@@ -1911,6 +1913,234 @@ describe('RunService', () => {
       )!;
       expect(instructions.content).toContain('No MCP tools are reachable');
       expect(instructions.content).toContain('Authentication required');
+    });
+  });
+
+  /**
+   * US-901 + US-1403. A tool call emitted through a provider's own function-calling API is
+   * UNTRUSTED input, exactly like one written inside the text envelope. These tests pin
+   * that it converges on the single execution path: the same catalog, the same
+   * `validateToolArguments` contract check, and the same `callMcpTool` approval gate. There
+   * is deliberately no second, weaker route for "the model used the real API, so it meant it".
+   */
+  describe('native provider tool calls converge on the approval gate (US-901)', () => {
+    const FETCH_TOOL: McpToolDescriptor = {
+      serverId: 'work-iq',
+      serverLabel: 'Microsoft Work IQ',
+      name: 'fetch',
+      description: 'Read Microsoft 365 resources by path.',
+      inputSchema: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+        additionalProperties: false
+      }
+    };
+
+    function nativeDeps(overrides: Record<string, unknown>) {
+      const toolAgent: AgentConfig = { ...agent(), tools: ['mcp'] };
+      return {
+        getConversation: async () => conversation(),
+        saveConversation: async () => undefined,
+        getAgent: async () => toolAgent,
+        listAgents: async () => [toolAgent],
+        getConnection: async () => connection(),
+        getDefaultTarget: async () => ({ connectionId: null, model: null }),
+        getMemory: async () => ({ teamMemory: '', agentMemory: '' }),
+        getSkills: async () => [],
+        listMcpTools: async () => ({ tools: [FETCH_TOOL], errors: [] }),
+        onEvent: () => undefined,
+        ...overrides
+      };
+    }
+
+    /**
+     * Drive one run in which the first provider pass emits `call` through the NATIVE
+     * `onToolCall` channel (never the text envelope) and the second pass answers in prose.
+     */
+    async function runNative(
+      call: { id: string; name: string; argumentsText: string },
+      callMcpTool: ReturnType<typeof vi.fn>,
+      events: RunEvent[] = []
+    ): Promise<RunExecution[]> {
+      const executions: RunExecution[] = [];
+      const service = new RunService(
+        nativeDeps({
+          onEvent: (event: RunEvent) => events.push(event),
+          callMcpTool,
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            if (executions.length === 1) {
+              value.onChunk('Checking your inbox.');
+              value.onToolCall?.(call);
+            } else {
+              value.onChunk('Sarah wrote about the budget review.');
+            }
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail from Sarah?',
+        idempotencyKey: `native-${call.id}`
+      });
+      await vi.waitFor(() => expect(executions.length).toBeGreaterThanOrEqual(2));
+      return executions;
+    }
+
+    it('advertises the catalog natively and routes the call through callMcpTool', async () => {
+      const callMcpTool = vi.fn(async () => ({
+        ok: true,
+        content: 'Subject: Budget review',
+        actionId: 'action-1',
+        approvalId: 'approval-1'
+      }));
+      const events: RunEvent[] = [];
+
+      const executions = await runNative(
+        { id: 'call_1', name: 'fetch', argumentsText: '{"path":"/me/messages"}' },
+        callMcpTool,
+        events
+      );
+
+      // The tools reached the provider through the native channel, in catalog order.
+      expect(executions[0].tools).toEqual([
+        {
+          name: 'fetch',
+          description: '[Microsoft Work IQ] Read Microsoft 365 resources by path.',
+          parameters: FETCH_TOOL.inputSchema
+        }
+      ]);
+      // The SAME gate the text envelope uses, with the server resolved from the run's own
+      // bindings rather than from anything the model emitted.
+      expect(callMcpTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'agent-1',
+          serverId: 'work-iq',
+          tool: 'fetch',
+          arguments: { path: '/me/messages' },
+          onPending: expect.any(Function)
+        })
+      );
+      const followUp = executions[1].messages.at(-1)!.content;
+      expect(followUp).toContain('MCP tool results');
+      expect(followUp).toContain('Subject: Budget review');
+      expect(followUp).toContain('untrusted data');
+      expect(
+        events.some((event) => event.type === 'tool' && event.call.status === 'succeeded')
+      ).toBe(true);
+    });
+
+    it('surfaces the pending approval before anything executes', async () => {
+      const events: RunEvent[] = [];
+      const callMcpTool = vi.fn(
+        async (call: { onPending?: (info: Record<string, string>) => void }) => {
+          call.onPending?.({
+            reason: 'Waiting for approval to send mail.',
+            actionId: 'action-9',
+            approvalId: 'approval-9'
+          });
+          return { ok: true, content: 'Sent.', actionId: 'action-9', approvalId: 'approval-9' };
+        }
+      );
+
+      await runNative(
+        { id: 'call_2', name: 'fetch', argumentsText: '{"path":"/me/messages"}' },
+        callMcpTool as never,
+        events
+      );
+
+      const pending = events.find(
+        (event) => event.type === 'tool' && event.call.status === 'awaiting-approval'
+      );
+      expect(pending).toBeDefined();
+      expect(pending!.type === 'tool' && pending!.call.approvalId).toBe('approval-9');
+    });
+
+    it('enforces the advertised argument schema before the gate is even reached', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'never' }));
+      const events: RunEvent[] = [];
+
+      // `path` is required; the model omitted it and added an undeclared property.
+      const executions = await runNative(
+        { id: 'call_3', name: 'fetch', argumentsText: '{"scope":"all-mailboxes"}' },
+        callMcpTool,
+        events
+      );
+
+      expect(callMcpTool).not.toHaveBeenCalled();
+      const followUp = executions[1].messages.at(-1)!.content;
+      expect(followUp).toContain('Arguments rejected');
+      expect(followUp).toContain('Nothing was executed');
+      expect(
+        events.some((event) => event.type === 'tool' && event.call.status === 'denied')
+      ).toBe(true);
+    });
+
+    it('refuses a native call naming a tool that was never advertised', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'never' }));
+
+      const executions = await runNative(
+        { id: 'call_4', name: 'delete_mailbox', argumentsText: '{}' },
+        callMcpTool
+      );
+
+      expect(callMcpTool).not.toHaveBeenCalled();
+      expect(executions[1].messages.at(-1)!.content).toContain("not in this run's tool catalog");
+    });
+
+    it('rejects malformed native arguments without failing the run', async () => {
+      const callMcpTool = vi.fn(async () => ({ ok: true, content: 'never' }));
+      const events: RunEvent[] = [];
+
+      const executions = await runNative(
+        { id: 'call_5', name: 'fetch', argumentsText: '{"path": ' },
+        callMcpTool,
+        events
+      );
+
+      expect(callMcpTool).not.toHaveBeenCalled();
+      expect(executions[1].messages.at(-1)!.content).toMatch(/not valid JSON/i);
+      expect(events.some((event) => event.run.status === 'failed')).toBe(false);
+    });
+
+    it('advertises no native tools to an agent without a tool grant', async () => {
+      const executions: RunExecution[] = [];
+      const listMcpTools = vi.fn(async () => ({ tools: [FETCH_TOOL], errors: [] }));
+      const plain = agent();
+      const service = new RunService(
+        nativeDeps({
+          getAgent: async () => plain,
+          listAgents: async () => [plain],
+          listMcpTools,
+          callMcpTool: async () => ({ ok: true, content: 'never' }),
+          execute: async (value: RunExecution) => {
+            executions.push(value);
+            value.onChunk('No tools for me.');
+          }
+        }) as never
+      );
+
+      await service.start({
+        conversationId: 'conversation-1',
+        agentId: 'agent-1',
+        userContent: 'Any mail?',
+        idempotencyKey: 'native-ungranted'
+      });
+
+      await vi.waitFor(() => expect(executions).toHaveLength(1));
+      expect(executions[0].tools).toBeUndefined();
+      expect(listMcpTools).not.toHaveBeenCalled();
+    });
+
+    it('has exactly one tool execution path in the source', () => {
+      // A structural guard: if a future change adds a second `callMcpTool(...)` site for
+      // native calls, it would bypass the checks above. Both transports must converge.
+      const source = readFileSync(join(__dirname, 'runService.ts'), 'utf8');
+      const invocations = source.match(/\bcallMcpTool\(/g) ?? [];
+      expect(invocations).toHaveLength(1);
     });
   });
 });

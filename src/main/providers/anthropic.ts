@@ -1,7 +1,8 @@
 import type { ChatMessage, ChatParams, ModelInfo } from '@shared/types';
-import type { Provider, ProviderContext, StreamCallbacks } from './types';
+import type { Provider, ProviderContext, StreamCallbacks, StreamOptions } from './types';
 import { trimUrl } from './types';
 import { httpError, streamSSE } from './stream';
+import { AnthropicToolCallAccumulator, toAnthropicTools } from './toolCalls';
 
 const ANTHROPIC_VERSION = '2023-06-01';
 const DEFAULT_BASE = 'https://api.anthropic.com';
@@ -9,6 +10,7 @@ const DEFAULT_MAX_TOKENS = 4096;
 
 export class AnthropicProvider implements Provider {
   readonly type = 'anthropic' as const;
+  readonly supportsNativeTools = true;
 
   private headers(ctx: ProviderContext): Record<string, string> {
     return {
@@ -34,7 +36,8 @@ export class AnthropicProvider implements Provider {
     messages: ChatMessage[],
     params: ChatParams | undefined,
     signal: AbortSignal,
-    cb: StreamCallbacks
+    cb: StreamCallbacks,
+    options?: StreamOptions
   ): Promise<void> {
     const base = trimUrl(ctx.baseUrl, DEFAULT_BASE);
 
@@ -55,6 +58,7 @@ export class AnthropicProvider implements Provider {
     };
     if (system) body.system = system;
     if (params?.temperature !== undefined) body.temperature = params.temperature;
+    if (options?.tools?.length) body.tools = toAnthropicTools(options.tools);
 
     const res = await fetch(`${base}/v1/messages`, {
       method: 'POST',
@@ -64,6 +68,7 @@ export class AnthropicProvider implements Provider {
     });
     if (!res.ok) throw await httpError('Chat request failed', res);
 
+    const toolCalls = new AnthropicToolCallAccumulator();
     for await (const data of streamSSE(res.body)) {
       let parsed: {
         type?: string;
@@ -76,7 +81,13 @@ export class AnthropicProvider implements Provider {
       }
       if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta') {
         if (parsed.delta.text) cb.onChunk(parsed.delta.text);
+        continue;
       }
+      // `tool_use` blocks arrive as content_block_start + input_json_delta fragments.
+      toolCalls.push(parsed);
+    }
+    if (cb.onToolCall) {
+      for (const call of toolCalls.drain()) cb.onToolCall(call);
     }
   }
 }

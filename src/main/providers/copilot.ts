@@ -1,5 +1,5 @@
 import type { ChatMessage, ChatParams, ModelInfo } from '@shared/types';
-import type { Provider, ProviderContext, StreamCallbacks } from './types';
+import type { Provider, ProviderContext, StreamCallbacks, StreamOptions } from './types';
 import { httpError } from './stream';
 import { openaiChatStream, openaiListModels, type OpenAICompatOptions } from './openai-compatible';
 
@@ -22,6 +22,7 @@ interface CachedToken {
  */
 export class CopilotProvider implements Provider {
   readonly type = 'copilot' as const;
+  readonly supportsNativeTools = true;
   private cache = new Map<string, CachedToken>();
 
   private async getCopilotToken(githubToken: string): Promise<string> {
@@ -76,8 +77,9 @@ export class CopilotProvider implements Provider {
     messages: ChatMessage[],
     params: ChatParams | undefined,
     signal: AbortSignal,
-    cb: StreamCallbacks
+    cb: StreamCallbacks,
+    options?: StreamOptions
   ): Promise<void> {
-    return openaiChatStream(await this.opts(ctx), model, messages, params, signal, cb);
+    return openaiChatStream(await this.opts(ctx), model, messages, params, signal, cb, options);
   }
 }

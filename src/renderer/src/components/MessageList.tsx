@@ -3,12 +3,61 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import clsx from 'clsx';
-import type { ChatMessage } from '@shared/types';
+import type { ChatMessage, ToolCallEvent, ToolCallStatus } from '@shared/types';
 import { useChatStore } from '@/store/useChatStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useAgentStore } from '@/store/useAgentStore';
 import { getAgentIcon } from './AgentIconPicker';
 import { BotIcon, UserIcon } from './icons';
+
+const TOOL_STATUS_LABEL: Record<ToolCallStatus, string> = {
+  'awaiting-approval': 'Waiting for your approval',
+  succeeded: 'Completed',
+  failed: 'Failed',
+  denied: 'Not executed'
+};
+
+const TOOL_STATUS_STYLE: Record<ToolCallStatus, string> = {
+  'awaiting-approval': 'text-amber-200 border-amber-500/30 bg-amber-500/10',
+  succeeded: 'text-emerald-200 border-emerald-500/30 bg-emerald-500/10',
+  failed: 'text-red-300 border-red-500/30 bg-red-500/10',
+  denied: 'text-content-muted border-border bg-white/[0.03]'
+};
+
+/**
+ * Tool calls made during the run, shown inline so a run is never a silent black box.
+ * Every field is redacted, bounded text produced by the main process and is rendered as
+ * plain text, never as Markdown, so tool output can never style or impersonate the UI.
+ *
+ * Exported for the rendering-safety test: tool names, arguments and results are attacker
+ * influenced, so their escaping is pinned rather than assumed.
+ */
+export function ToolCallList({ calls, compact }: { calls: ToolCallEvent[]; compact: boolean }) {
+  if (!calls.length) return null;
+  return (
+    <div className={clsx('space-y-1.5', compact ? 'pl-9' : 'pl-11')} data-testid="tool-calls">
+      {calls.map((call, index) => (
+        <div
+          key={call.actionId ?? `${call.serverId}::${call.tool}::${index}`}
+          className={clsx(
+            'rounded-lg border px-3 py-2 text-xs',
+            TOOL_STATUS_STYLE[call.status]
+          )}
+        >
+          <div className="flex items-center gap-2">
+            <span className="font-mono font-medium break-all">{call.tool}</span>
+            <span className="opacity-70">{TOOL_STATUS_LABEL[call.status]}</span>
+          </div>
+          {call.summary && (
+            <p className="mt-1 whitespace-pre-wrap break-words opacity-80 line-clamp-6">
+              {call.summary}
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function Bubble({
   message,
@@ -118,6 +167,9 @@ function Welcome({ compact }: { compact: boolean }) {
 
 export function MessageList({ compact = false }: { compact?: boolean }) {
   const { conversations, activeId, isStreaming, streamConversationId } = useChatStore();
+  const toolCalls = useChatStore((state) =>
+    activeId ? (state.toolActivity[activeId] ?? []) : []
+  );
   const conv = conversations.find((c) => c.id === activeId);
   const agent = useAgentStore((state) =>
     state.agents.find((candidate) => candidate.id === conv?.agentId && !candidate.archived)
@@ -143,13 +195,17 @@ export function MessageList({ compact = false }: { compact?: boolean }) {
           const streaming =
             isStreaming && streamConversationId === conv.id && isLast && m.role === 'assistant';
           return (
-            <Bubble
-              key={i}
-              message={m}
-              streaming={streaming}
-              agentIcon={agent ? getAgentIcon(agent.icon, agent.role) : undefined}
-              compact={compact}
-            />
+            <div key={i} className={clsx(compact ? 'space-y-2' : 'space-y-3')}>
+              {isLast && m.role === 'assistant' && (
+                <ToolCallList calls={toolCalls} compact={compact} />
+              )}
+              <Bubble
+                message={m}
+                streaming={streaming}
+                agentIcon={agent ? getAgentIcon(agent.icon, agent.role) : undefined}
+                compact={compact}
+              />
+            </div>
           );
         })}
         <div ref={bottomRef} />

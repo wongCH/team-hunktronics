@@ -445,7 +445,17 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
         })
         .filter((skill): skill is { name: string; instructions: string } => Boolean(skill));
     },
-    execute: async ({ run, connection, model, messages, params, signal, onChunk }) => {
+    execute: async ({
+      run,
+      connection,
+      model,
+      messages,
+      params,
+      signal,
+      onChunk,
+      tools,
+      onToolCall
+    }) => {
       if (connection.providerType === 'copilot') {
         const settings = await store.getSettings();
         if (!settings.experimentalCopilot) {
@@ -456,6 +466,9 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       }
 
       const provider = getProvider(connection.providerType);
+      // A provider with no native function calling gets no tools and the run falls back to
+      // the text-envelope transport, which is always described in the run instructions.
+      const nativeTools = provider.supportsNativeTools ? tools : undefined;
       const agent = run.agentId ? await store.getAgent(run.agentId) : undefined;
       const startedAt = Date.now();
       let trace: ApiTrace = {
@@ -468,6 +481,8 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
           messageCount: messages.length,
           characterCount: messages.reduce((total, message) => total + message.content.length, 0),
           hasSystemContext: messages.some((message) => message.role === 'system'),
+          // A count and a flag only: tool names and schemas are never written to the trace.
+          toolCount: nativeTools?.length ?? 0,
           params,
           startedAt
         },
@@ -493,23 +508,34 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       send(IPC.traceUpdate, { trace });
 
       try {
-        await provider.streamChat(await buildContext(connection), model, messages, params, signal, {
-          onChunk: (delta) => {
-            trace = {
-              ...trace,
-              response: {
-                ...trace.response,
-                preview: (trace.response.preview + delta).slice(0, 2_000),
-                characterCount: trace.response.characterCount + delta.length,
-                truncated: trace.response.characterCount + delta.length > 2_000,
-                chunks: trace.response.chunks + 1
-              },
-              updatedAt: Date.now()
-            };
-            onChunk(delta);
-            send(IPC.traceUpdate, { trace });
-          }
-        });
+        await provider.streamChat(
+          await buildContext(connection),
+          model,
+          messages,
+          params,
+          signal,
+          {
+            onChunk: (delta) => {
+              trace = {
+                ...trace,
+                response: {
+                  ...trace.response,
+                  preview: (trace.response.preview + delta).slice(0, 2_000),
+                  characterCount: trace.response.characterCount + delta.length,
+                  truncated: trace.response.characterCount + delta.length > 2_000,
+                  chunks: trace.response.chunks + 1
+                },
+                updatedAt: Date.now()
+              };
+              onChunk(delta);
+              send(IPC.traceUpdate, { trace });
+            },
+            // Structured tool calls are handed straight back to the run loop; their
+            // arguments are never previewed into the trace.
+            onToolCall: onToolCall ? (call) => onToolCall(call) : undefined
+          },
+          nativeTools?.length ? { tools: nativeTools } : undefined
+        );
         const doneAt = Date.now();
         trace = {
           ...trace,

@@ -663,6 +663,8 @@ export interface ApiTrace {
     messageCount: number;
     characterCount: number;
     hasSystemContext: boolean;
+    /** How many tools were advertised natively (US-901). A count only — never their names. */
+    toolCount?: number;
     params?: ChatParams;
     startedAt: number;
   };

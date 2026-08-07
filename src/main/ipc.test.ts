@@ -32,8 +32,11 @@ import type { LlmWikiService } from './llmWikiService';
  */
 const { handlers, captured } = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
-  /** The real `authorizeAndCallMcpTool` closure, captured from the RunService wiring. */
-  captured: { callMcpTool: null as ((call: Record<string, unknown>) => Promise<unknown>) | null }
+  /** The real closures captured from the RunService wiring. */
+  captured: {
+    callMcpTool: null as ((call: Record<string, unknown>) => Promise<unknown>) | null,
+    execute: null as ((execution: Record<string, unknown>) => Promise<void>) | null
+  }
 }));
 
 vi.mock('electron', () => ({
@@ -55,7 +58,12 @@ vi.mock('./runService', async (importOriginal) => {
     RunService: class extends actual.RunService {
       constructor(deps: ConstructorParameters<typeof actual.RunService>[0]) {
         super(deps);
-        captured.callMcpTool = (deps as { callMcpTool?: never }).callMcpTool ?? null;
+        const probe = deps as unknown as {
+          callMcpTool?: (call: Record<string, unknown>) => Promise<unknown>;
+          execute?: (execution: Record<string, unknown>) => Promise<void>;
+        };
+        captured.callMcpTool = probe.callMcpTool ?? null;
+        captured.execute = probe.execute ?? null;
       }
     }
   };

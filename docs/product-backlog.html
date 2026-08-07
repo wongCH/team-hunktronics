@@ -1343,12 +1343,12 @@
             'As an advanced user, I want tool and function-calling support, so that the agent can invoke external tools during a chat.',
           priority: 'Must',
           points: 13,
-          status: 'In Progress',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'PARTIAL — MCP tool schemas are injected as run context; no provider-native function-calling API is used',
-            'OPEN — Tool calls and results are not rendered in the transcript; only the synthesized answer appears',
+            'DONE — Tools are advertised through each provider-native function-calling API, with a text-envelope fallback where a provider has none',
+            'DONE — Tool calls and results are rendered in the transcript as escaped, inert text',
             'DONE — ToolPolicyBroker approval gates any call the server does not declare read-only'
           ],
           traces: ['Future work §12', 'US-1403']

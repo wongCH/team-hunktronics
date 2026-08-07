@@ -1,5 +1,5 @@
 import type { ChatMessage, ChatParams, ModelInfo } from '@shared/types';
-import type { Provider, ProviderContext, StreamCallbacks } from './types';
+import type { Provider, ProviderContext, StreamCallbacks, StreamOptions } from './types';
 import { trimUrl } from './types';
 import { httpError } from './stream';
 import { openaiChatStream, type OpenAICompatOptions } from './openai-compatible';
@@ -19,6 +19,7 @@ interface CatalogModel {
  */
 export class GitHubModelsProvider implements Provider {
   readonly type = 'github-models' as const;
+  readonly supportsNativeTools = true;
 
   private opts(ctx: ProviderContext): OpenAICompatOptions {
     const headers: Record<string, string> = {};
@@ -47,8 +48,9 @@ export class GitHubModelsProvider implements Provider {
     messages: ChatMessage[],
     params: ChatParams | undefined,
     signal: AbortSignal,
-    cb: StreamCallbacks
+    cb: StreamCallbacks,
+    options?: StreamOptions
   ): Promise<void> {
-    return openaiChatStream(this.opts(ctx), model, messages, params, signal, cb);
+    return openaiChatStream(this.opts(ctx), model, messages, params, signal, cb, options);
   }
 }

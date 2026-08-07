@@ -1,7 +1,8 @@
 import type { ChatMessage, ChatParams, ModelInfo, ProviderType } from '@shared/types';
-import type { Provider, ProviderContext, StreamCallbacks } from './types';
+import type { Provider, ProviderContext, StreamCallbacks, StreamOptions } from './types';
 import { trimUrl } from './types';
 import { httpError, streamSSE } from './stream';
+import { OpenAIToolCallAccumulator, toOpenAITools } from './toolCalls';
 
 export interface OpenAICompatOptions {
   baseUrl: string;
@@ -9,6 +10,24 @@ export interface OpenAICompatOptions {
 }
 
 const responsesOnlyModels = new Set<string>();
+/**
+ * Endpoints that answered a tool-enabled request with a rejection. Many self-hosted
+ * OpenAI-compatible servers implement `/chat/completions` without function calling, so the
+ * capability is remembered per base URL + model and the request is retried without tools.
+ */
+const noNativeToolModels = new Set<string>();
+
+/** Recognize "this server does not do tools" as distinct from a genuine request error. */
+export function isToolsUnsupportedError(status: number, message: string): boolean {
+  if (status !== 400 && status !== 404 && status !== 422 && status !== 501) return false;
+  return /\b(tool|tools|tool_choice|function|functions|function_call)\b/i.test(message);
+}
+
+/** Exposed for tests: forget every cached capability downgrade. */
+export function resetOpenAICapabilityCache(): void {
+  responsesOnlyModels.clear();
+  noNativeToolModels.clear();
+}
 
 function isLocalQwenThinkingModel(opts: OpenAICompatOptions, model: string): boolean {
   try {
@@ -84,30 +103,39 @@ export async function openaiChatStream(
   messages: ChatMessage[],
   params: ChatParams | undefined,
   signal: AbortSignal,
-  cb: StreamCallbacks
+  cb: StreamCallbacks,
+  options?: StreamOptions
 ): Promise<void> {
   const capabilityKey = `${opts.baseUrl}\u0000${model}`;
   if (responsesOnlyModels.has(capabilityKey)) {
     return openaiResponsesStream(opts, model, messages, params, signal, cb);
   }
 
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    stream: true
+  const send = async (withTools: boolean): Promise<Response> => {
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+      stream: true
+    };
+    if (params?.temperature !== undefined) body.temperature = params.temperature;
+    if (params?.maxTokens !== undefined) body.max_tokens = params.maxTokens;
+    if (isLocalQwenThinkingModel(opts, model)) {
+      body.chat_template_kwargs = { enable_thinking: false };
+    }
+    if (withTools) {
+      body.tools = toOpenAITools(options!.tools!);
+      body.tool_choice = 'auto';
+    }
+    return fetch(`${opts.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...opts.headers },
+      body: JSON.stringify(body),
+      signal
+    });
   };
-  if (params?.temperature !== undefined) body.temperature = params.temperature;
-  if (params?.maxTokens !== undefined) body.max_tokens = params.maxTokens;
-  if (isLocalQwenThinkingModel(opts, model)) {
-    body.chat_template_kwargs = { enable_thinking: false };
-  }
 
-  const res = await fetch(`${opts.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...opts.headers },
-    body: JSON.stringify(body),
-    signal
-  });
+  let withTools = Boolean(options?.tools?.length) && !noNativeToolModels.has(capabilityKey);
+  let res = await send(withTools);
   if (!res.ok) {
     const error = await httpError('Chat request failed', res);
     if (
@@ -117,21 +145,43 @@ export async function openaiChatStream(
       responsesOnlyModels.add(capabilityKey);
       return openaiResponsesStream(opts, model, messages, params, signal, cb);
     }
-    throw error;
+    // The server has no function calling. Downgrade to a plain completion so the run falls
+    // back to the text-envelope transport instead of failing outright.
+    if (withTools && isToolsUnsupportedError(res.status, error.message)) {
+      noNativeToolModels.add(capabilityKey);
+      withTools = false;
+      res = await send(false);
+      if (!res.ok) throw await httpError('Chat request failed', res);
+    } else {
+      throw error;
+    }
   }
 
+  const toolCalls = new OpenAIToolCallAccumulator();
   for await (const data of streamSSE(res.body)) {
     if (data === '[DONE]') break;
     let parsed: {
-      choices?: Array<{ delta?: { content?: string }; text?: string }>;
+      choices?: Array<{
+        delta?: { content?: string; tool_calls?: unknown };
+        message?: { content?: string; tool_calls?: unknown };
+        text?: string;
+      }>;
     };
     try {
       parsed = JSON.parse(data);
     } catch {
       continue;
     }
-    const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
+    const choice = parsed.choices?.[0];
+    const delta = choice?.delta?.content ?? choice?.message?.content ?? choice?.text ?? '';
     if (delta) cb.onChunk(delta);
+    if (withTools) {
+      if (choice?.delta?.tool_calls !== undefined) toolCalls.push(choice.delta.tool_calls);
+      else if (choice?.message?.tool_calls !== undefined) toolCalls.push(choice.message.tool_calls);
+    }
+  }
+  if (withTools && cb.onToolCall) {
+    for (const call of toolCalls.drain()) cb.onToolCall(call);
   }
 }
 
@@ -147,6 +197,8 @@ function authHeaders(ctx: ProviderContext): Record<string, string> {
  * both of which come from the connection config.
  */
 export class OpenAICompatibleProvider implements Provider {
+  readonly supportsNativeTools = true;
+
   constructor(
     readonly type: ProviderType,
     private readonly fallbackBaseUrl: string
@@ -169,8 +221,9 @@ export class OpenAICompatibleProvider implements Provider {
     messages: ChatMessage[],
     params: ChatParams | undefined,
     signal: AbortSignal,
-    cb: StreamCallbacks
+    cb: StreamCallbacks,
+    options?: StreamOptions
   ): Promise<void> {
-    return openaiChatStream(this.opts(ctx), model, messages, params, signal, cb);
+    return openaiChatStream(this.opts(ctx), model, messages, params, signal, cb, options);
   }
 }
