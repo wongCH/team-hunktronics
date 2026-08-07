@@ -47,13 +47,39 @@ function iso(timestamp: number): string {
   return new Date(clampTimestamp(timestamp)).toISOString();
 }
 
-/** Collapses everything outside `[A-Za-z0-9]` so a value can never traverse directories. */
+/**
+ * Collapses everything outside Unicode letters and digits so a value can never traverse
+ * directories.
+ *
+ * The allow-list is `\p{L}\p{N}` rather than `[A-Za-z0-9]` (US-408): the ASCII-only rule
+ * erased every character of a title such as `日本語のタイトル`, which then fell through to
+ * the opaque `conversation-<id8>` fallback. Letters and digits cannot be a path separator,
+ * a drive colon, a control character, a leading dot, a trailing dot/space, or a shell
+ * metacharacter, so the traversal guarantee is unchanged — the class is simply wider.
+ *
+ * Normalisation is NFC, not NFKD: NFKD decomposes Hangul syllables into jamo and strips
+ * accents down to a bare base letter, which is exactly the unreadability this fixes.
+ */
 function slug(value: string): string {
   return value
-    .normalize('NFKD')
-    .replace(/[^A-Za-z0-9]+/g, '-')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+/** Bounds a stem by code point, so a slice can never split a surrogate pair. */
+function clampStem(value: string, max: number): string {
+  const points = [...value];
+  const cut = points.length > max ? points.slice(0, max).join('') : value;
+  return cut.replace(/-+$/g, '');
+}
+
+/**
+ * Stems Windows resolves to a DOS device regardless of the extension that follows, so
+ * `CON.md` and `NUL.json` can be neither created nor opened there (US-408). Matched
+ * case-insensitively against the slugged stem, which by then holds no dot.
+ */
+const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 /**
  * Neutralises Markdown structure a message body could otherwise forge. Without this, a user
@@ -65,18 +91,22 @@ function escapeBody(content: string): string {
 }
 
 /**
- * Builds a safe default file name. Every character outside `[A-Za-z0-9-_]` is collapsed so
- * the suggested name can never traverse directories or smuggle a shell metacharacter into
- * the OS dialog, and the stem is bounded well below any filesystem limit.
+ * Builds a safe default file name. Every character outside Unicode letters and digits is
+ * collapsed so the suggested name can never traverse directories or smuggle a shell
+ * metacharacter into the OS dialog, the stem is bounded well below any filesystem limit,
+ * and a Windows reserved device stem is suffixed so the file stays openable everywhere.
  */
 export function exportFileName(
   conversation: Pick<Conversation, 'title' | 'id'>,
   format: ConversationExportFormat
 ): string {
   const stem =
-    slug(conversation.title || '').slice(0, 60) ||
-    `conversation-${slug(conversation.id).slice(0, 8)}`;
-  return `${stem}.${EXPORT_FORMAT_EXTENSION[format]}`;
+    clampStem(slug(conversation.title || ''), 60) ||
+    `conversation-${clampStem(slug(conversation.id), 8)}`;
+  // Suffixing (rather than renaming) keeps the title recognisable while breaking the
+  // device-name match; the result can no longer be a reserved stem itself.
+  const safe = WINDOWS_RESERVED_STEM.test(stem) ? `${stem}-export` : stem;
+  return `${safe}.${EXPORT_FORMAT_EXTENSION[format]}`;
 }
 
 /** Human-readable transcript including the model, connection and timestamps. */

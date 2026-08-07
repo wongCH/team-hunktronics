@@ -90,6 +90,88 @@ describe('exportFileName — safe default path (US-404)', () => {
   });
 });
 
+/**
+ * Backlog coverage: US-408 — an exported transcript must open on another machine, so a
+ * Windows device name can never be the stem and a non-Latin title must stay readable.
+ */
+describe('exportFileName — portable names (US-408)', () => {
+  const RESERVED = [
+    'CON',
+    'PRN',
+    'AUX',
+    'NUL',
+    ...Array.from({ length: 9 }, (_, index) => `COM${index + 1}`),
+    ...Array.from({ length: 9 }, (_, index) => `LPT${index + 1}`)
+  ];
+
+  it.each(RESERVED)('never suggests the Windows device name %s as a stem', (device) => {
+    for (const format of ['markdown', 'json'] as const) {
+      const extension = EXPORT_FORMAT_EXTENSION[format];
+      const name = exportFileName({ id: 'abcdefgh', title: device }, format);
+      expect(name).toBe(`${device}-export.${extension}`);
+      expect(name.slice(0, -(extension.length + 1))).not.toMatch(
+        /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+      );
+    }
+  });
+
+  it('guards the reserved stem however the title is cased or padded', () => {
+    expect(exportFileName({ id: 'abcdefgh', title: 'nul' }, 'json')).toBe('nul-export.json');
+    expect(exportFileName({ id: 'abcdefgh', title: ' Com9 ' }, 'markdown')).toBe('Com9-export.md');
+    expect(exportFileName({ id: 'abcdefgh', title: 'CON.md' }, 'markdown')).toBe('CON-md.md');
+  });
+
+  it('leaves a name that merely starts with a device name alone', () => {
+    expect(exportFileName({ id: 'abcdefgh', title: 'console' }, 'markdown')).toBe('console.md');
+    // COM0 and LPT0 are not devices, so they need no suffix.
+    expect(exportFileName({ id: 'abcdefgh', title: 'COM0' }, 'markdown')).toBe('COM0.md');
+  });
+
+  it('keeps a non-Latin title readable instead of falling back to the id', () => {
+    expect(exportFileName({ id: 'abcdefgh1234', title: '日本語のタイトル' }, 'markdown')).toBe(
+      '日本語のタイトル.md'
+    );
+    expect(exportFileName({ id: 'abcdefgh1234', title: 'Отчёт о выпуске' }, 'json')).toBe(
+      'Отчёт-о-выпуске.json'
+    );
+    expect(exportFileName({ id: 'abcdefgh1234', title: '发布计划 v2' }, 'markdown')).toBe(
+      '发布计划-v2.md'
+    );
+  });
+
+  it('keeps accents instead of stripping them down to a bare letter', () => {
+    expect(exportFileName({ id: 'abcdefgh', title: 'Réunion café' }, 'markdown')).toBe(
+      'Réunion-café.md'
+    );
+  });
+
+  it('still refuses every separator and control character in a non-Latin title', () => {
+    const name = exportFileName(
+      { id: 'abcdefgh', title: '../日本\\語:のタイトル\u0000\u202e' },
+      'markdown'
+    );
+    expect(name).toBe('日本-語-のタイトル.md');
+    expect(name).not.toMatch(/[<>:"/\\|?*\u0000-\u001f\u202a-\u202e]/);
+    expect(name).not.toContain('..');
+  });
+
+  it('bounds a non-Latin stem by code point without splitting a surrogate pair', () => {
+    const name = exportFileName({ id: 'abcdefgh', title: '🚀'.repeat(200) }, 'json');
+    // Astral emoji are neither letters nor digits, so they slug away entirely.
+    expect(name).toBe('conversation-abcdefgh.json');
+    const mixed = exportFileName({ id: 'abcdefgh', title: '漢'.repeat(400) }, 'markdown');
+    expect([...mixed.slice(0, -3)]).toHaveLength(60);
+    expect(mixed.endsWith('.md')).toBe(true);
+  });
+
+  it('still carries the requested extension for every hostile title', () => {
+    for (const title of ['', 'CON', 'nul', '日本語のタイトル', '???', '../x', '.'.repeat(10)]) {
+      expect(exportFileName({ id: 'abcdefgh', title }, 'markdown').endsWith('.md')).toBe(true);
+      expect(exportFileName({ id: 'abcdefgh', title }, 'json').endsWith('.json')).toBe(true);
+    }
+  });
+});
+
 describe('toMarkdown (US-404)', () => {
   it('emits a title, metadata block and one heading per message in order', () => {
     const markdown = toMarkdown(convo(), {

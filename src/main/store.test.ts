@@ -4,7 +4,12 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Store } from './store';
-import { APP_THEMES, DEFAULT_APP_THEME, DEFAULT_GITHUB_CLIENT_ID } from '@shared/types';
+import {
+  APP_THEMES,
+  DEFAULT_APP_THEME,
+  DEFAULT_GITHUB_CLIENT_ID,
+  MAX_SEARCH_QUERY_LENGTH
+} from '@shared/types';
 import type {
   AgentConfig,
   AgentSchedule,
@@ -514,6 +519,136 @@ describe('Store — redacted search hits (US-405)', () => {
     const [hit] = await store.searchConversations('plain');
     expect(hit.titleRedacted).toBe(false);
     expect(hit.matches[0].redacted).toBe(false);
+  });
+});
+
+/**
+ * Backlog coverage: US-407 — separate terms match in any order and across turns, while a
+ * quoted value stays an exact phrase and every earlier guarantee is preserved.
+ */
+describe('Store — term and cross-message search (US-407)', () => {
+  async function seedTerms(): Promise<void> {
+    await store.saveConversation({
+      ...convo('split', 'Rollout thread'),
+      messages: [
+        { role: 'user', content: 'can we roll it out on Friday' },
+        { role: 'assistant', content: 'the deployment window is open' }
+      ],
+      updatedAt: 100
+    });
+    await store.saveConversation({
+      ...convo('other', 'Unrelated'),
+      messages: [{ role: 'user', content: 'lunch plans for Friday' }],
+      updatedAt: 200
+    });
+  }
+
+  it('matches terms that appear in any order', async () => {
+    await seedTerms();
+    for (const query of ['roll deployment', 'deployment roll', 'Friday roll deployment']) {
+      expect((await store.searchConversations(query)).map((hit) => hit.conversationId)).toEqual([
+        'split'
+      ]);
+    }
+  });
+
+  it('matches terms spread across different messages of the same conversation', async () => {
+    await seedTerms();
+    const [hit] = await store.searchConversations('Friday window');
+    expect(hit.conversationId).toBe('split');
+    // Both contributing messages are surfaced as excerpts.
+    expect(hit.matches.map((match) => match.seq)).toEqual([0, 1]);
+  });
+
+  it('requires every term, so one absent term excludes the conversation', async () => {
+    await seedTerms();
+    expect(await store.searchConversations('deployment unicorn')).toEqual([]);
+  });
+
+  it('matches a term against the title while another matches a message', async () => {
+    await seedTerms();
+    expect(
+      (await store.searchConversations('Rollout Friday')).map((h) => h.conversationId)
+    ).toEqual(['split']);
+  });
+
+  it('finds a phrase that spans two adjacent messages', async () => {
+    await store.saveConversation({
+      ...convo('span', 'Split turns'),
+      messages: [
+        { role: 'user', content: 'please ship the hotfix' },
+        { role: 'assistant', content: 'today if the tests pass' }
+      ]
+    });
+    const [hit] = await store.searchConversations('"hotfix today"');
+    expect(hit.conversationId).toBe('span');
+    expect(hit.matches).toHaveLength(1);
+    expect(hit.matches[0].seq).toBe(0);
+    expect(hit.matches[0].excerpt).toContain('hotfix today');
+    expect(hit.matchCount).toBe(1);
+  });
+
+  it('does not join non-adjacent messages into a phrase', async () => {
+    await store.saveConversation({
+      ...convo('gap', 'Gapped'),
+      messages: [
+        { role: 'user', content: 'please ship the hotfix' },
+        { role: 'assistant', content: 'unrelated middle turn' },
+        { role: 'user', content: 'today if the tests pass' }
+      ]
+    });
+    expect(await store.searchConversations('"hotfix today"')).toEqual([]);
+  });
+
+  it('still treats a quoted value as one exact phrase', async () => {
+    await seedTerms();
+    expect(await store.searchConversations('"roll it out"')).toHaveLength(1);
+    expect(await store.searchConversations('"roll deployment"')).toEqual([]);
+  });
+
+  it('keeps the redaction signal for a multi-term query (US-405)', async () => {
+    await store.saveConversation({
+      ...convo('creds', 'Credentials'),
+      messages: [{ role: 'user', content: 'the vault api_key: sk-live-swordfish-42 is set' }]
+    });
+    const [hit] = await store.searchConversations('vault swordfish');
+    expect(hit.matches[0].redacted).toBe(true);
+    expect(JSON.stringify(hit)).not.toContain('swordfish');
+    expect(hit.matches[0].excerpt).toContain('[redacted]');
+  });
+
+  it('keeps truncating an over-long query before splitting it into terms (US-406)', async () => {
+    // `${stem} tail` is exactly the cap, so anything after it is cut off entirely.
+    const stem = 'z'.repeat(MAX_SEARCH_QUERY_LENGTH - 5);
+    await store.saveConversation({
+      ...convo('long', 'Long'),
+      messages: [{ role: 'user', content: `${stem} tail` }]
+    });
+    expect(await store.searchConversations(`${stem} tail never-stored`)).toHaveLength(1);
+  });
+
+  it('keeps treating every metacharacter as literal term text', async () => {
+    await store.saveConversation({
+      ...convo('re', 'Regex'),
+      messages: [{ role: 'user', content: 'a plain sentence with no symbols' }]
+    });
+    for (const evil of ['.* .+', '(a+)+$ |', '[ ]', '\\ ^ $', '* ?', '" "']) {
+      await expect(store.searchConversations(evil)).resolves.toEqual([]);
+    }
+  });
+
+  it('stays bounded on a hot conversation with many terms', async () => {
+    await store.saveConversation({
+      ...convo('hot', 'Hot thread'),
+      messages: Array.from({ length: 200 }, (_, index) => ({
+        role: 'user' as const,
+        content: `turn ${index} mentions the widget and the plan`
+      }))
+    });
+    const [hit] = await store.searchConversations('widget plan');
+    expect(hit.matches).toHaveLength(3);
+    expect(hit.matchCount).toBe(200);
+    for (const match of hit.matches) expect(match.excerpt.length).toBeLessThanOrEqual(200);
   });
 });
 

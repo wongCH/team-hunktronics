@@ -1229,13 +1229,13 @@
             'As a heavy user, I want search to match separate terms and text that spans two turns, so that I can find an exchange I only half remember.',
           priority: 'Should',
           points: 5,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'A multi-term query matches a conversation whose terms appear in any order',
-            'A phrase spanning two adjacent messages is findable',
-            'Quoted input still searches for the exact phrase'
+            'DONE — A multi-term query matches a conversation whose terms appear in any order',
+            'DONE — A phrase spanning two adjacent messages is findable',
+            'DONE — Quoted input still searches for the exact phrase'
           ],
           traces: ['Future work §12', 'US-1201']
         },
@@ -1247,13 +1247,13 @@
             'As a user, I want exported file names to open everywhere, so that an archived transcript is not unusable on another machine.',
           priority: 'Could',
           points: 2,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) never become a file name',
-            'A non-Latin title produces a readable name instead of falling back to the conversation id',
-            'The suggested name still carries the extension for the chosen format'
+            'DONE — Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) never become a file name',
+            'DONE — A non-Latin title produces a readable name instead of falling back to the conversation id',
+            'DONE — The suggested name still carries the extension for the chosen format'
           ],
           traces: ['Future work §12']
         },
@@ -1453,12 +1453,12 @@
             'As a maintainer, I want CI to build and test on every pull request, so that broken changes are blocked automatically.',
           priority: 'Should',
           points: 5,
-          status: 'Ready',
+          status: 'In Review',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'Typecheck, lint/format and tests run on PR',
-            'Packaged build produced on tagged releases',
+            'DONE — Typecheck, lint/format and tests run on PR',
+            'DONE — Packaged build produced on tagged releases',
             'Red pipeline blocks merge'
           ],
           traces: ['Future work §12', 'NFR-MNT-04']

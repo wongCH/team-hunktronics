@@ -38,6 +38,7 @@ import {
   findMatches,
   globPattern,
   normalizeQuery,
+  parseSearchTerms,
   redactionHidMatch,
   toSearchMatch
 } from './conversationSearch';
@@ -662,7 +663,8 @@ export class Store {
     return rows.length ? presetId : null;
   }
 
-  private nextSortOrder(): number {    const [row] = this.db.prepare('SELECT MIN(sort_order) AS lowest FROM conversations').all() as [
+  private nextSortOrder(): number {
+    const [row] = this.db.prepare('SELECT MIN(sort_order) AS lowest FROM conversations').all() as [
       { lowest: number | null }
     ];
     return (row?.lowest ?? 0) - 1;
@@ -732,47 +734,94 @@ export class Store {
   }
 
   /**
-   * Local full-text search over conversation titles and message bodies (US-403).
+   * Local full-text search over conversation titles and message bodies (US-403, US-407).
    *
    * Everything runs against the on-device SQLite file: no network call, no provider, and no
-   * query text is persisted. Matching uses `GLOB` with a self-folded pattern so SQL agrees
-   * with the JS highlighter on non-ASCII case, and glob metacharacters in the query are
-   * neutralised so a pasted wildcard cannot turn into a scan-everything pattern.
+   * query text is persisted. The query is split into literal terms (`parseSearchTerms`) and
+   * a conversation must satisfy EVERY term, so separate words match in any order and in
+   * different messages, while a quoted phrase stays a single literal term. Each term is
+   * also tested against every adjacent message pair joined by a space, so a phrase that
+   * straddles a turn boundary is findable.
+   *
+   * Matching uses `GLOB` with a self-folded pattern so SQL agrees with the JS highlighter on
+   * non-ASCII case, and glob metacharacters in the query are neutralised so a pasted
+   * wildcard cannot turn into a scan-everything pattern. No pattern is ever compiled as a
+   * regular expression, and every term reaches SQLite as a bound parameter.
+   *
+   * An FTS5 index was considered (US-1201 landed SQLite) and deliberately not used: the
+   * `unicode61` tokenizer folds differently from `globPattern`/`findMatches`, which would
+   * desynchronise the US-405 raw-vs-redacted match counts, and it cannot express the
+   * cross-message join at all.
    */
   async searchConversations(rawQuery: string, limit = 30): Promise<ConversationSearchHit[]> {
     await this.importLegacyConversations();
     const query = normalizeQuery(rawQuery);
-    if (!query) return [];
+    const terms = parseSearchTerms(query);
+    if (!terms.length) return [];
     const cap = Math.max(1, Math.min(Number.isFinite(limit) ? Math.trunc(limit) : 30, 100));
-    const pattern = globPattern(query);
+    const patterns = terms.map(globPattern);
 
+    // One clause per term, ANDed: title, any single message, or any adjacent message pair.
+    const termClause = `(
+           c.title GLOB ?
+        OR EXISTS (SELECT 1 FROM messages m
+                    WHERE m.conversation_id = c.id AND m.content GLOB ?)
+        OR EXISTS (SELECT 1 FROM messages a
+                     JOIN messages b
+                       ON b.conversation_id = a.conversation_id AND b.seq = a.seq + 1
+                    WHERE a.conversation_id = c.id
+                      AND (a.content || ' ' || b.content) GLOB ?)
+      )`;
     const conversations = this.db
       .prepare(
         `SELECT c.id, c.title, c.agent_id, c.updated_at
            FROM conversations c
-          WHERE c.title GLOB ?
-             OR EXISTS (
-                  SELECT 1 FROM messages m
-                   WHERE m.conversation_id = c.id AND m.content GLOB ?
-                )
+          WHERE ${patterns.map(() => termClause).join(' AND ')}
           ORDER BY c.updated_at DESC
           LIMIT ?`
       )
-      .all(pattern, pattern, cap) as Array<Record<string, string | number | null>>;
+      .all(...patterns.flatMap((pattern) => [pattern, pattern, pattern]), cap) as Array<
+      Record<string, string | number | null>
+    >;
     if (!conversations.length) return [];
 
     // Only the excerpts that are actually rendered are fetched; the total below comes from
     // a COUNT, so a hot conversation never streams thousands of bodies out of SQLite.
+    const anyTerm = (column: string): string => patterns.map(() => `${column} GLOB ?`).join(' OR ');
     const messageQuery = this.db.prepare(
       `SELECT seq, role, content FROM messages
-        WHERE conversation_id = ? AND content GLOB ?
+        WHERE conversation_id = ? AND (${anyTerm('content')})
         ORDER BY seq
         LIMIT ?`
     );
     const countQuery = this.db.prepare(
       `SELECT COUNT(*) AS total FROM messages
-        WHERE conversation_id = ? AND content GLOB ?`
+        WHERE conversation_id = ? AND (${anyTerm('content')})`
     );
+
+    // Pairs whose JOINED text matches a term that neither message carries on its own —
+    // the only hits the per-message query above structurally cannot see.
+    const pairText = "(a.content || ' ' || b.content)";
+    const spanningClause = patterns
+      .map(() => `(${pairText} GLOB ? AND a.content NOT GLOB ? AND b.content NOT GLOB ?)`)
+      .join(' OR ');
+    const spanQuery = this.db.prepare(
+      `SELECT a.seq AS seq, a.role AS role, ${pairText} AS content
+         FROM messages a
+         JOIN messages b
+           ON b.conversation_id = a.conversation_id AND b.seq = a.seq + 1
+        WHERE a.conversation_id = ? AND (${spanningClause})
+        ORDER BY a.seq
+        LIMIT ?`
+    );
+    const spanCountQuery = this.db.prepare(
+      `SELECT COUNT(*) AS total
+         FROM messages a
+         JOIN messages b
+           ON b.conversation_id = a.conversation_id AND b.seq = a.seq + 1
+        WHERE a.conversation_id = ? AND (${spanningClause})`
+    );
+    const spanParams = patterns.flatMap((pattern) => [pattern, pattern, pattern]);
 
     return conversations.map((row) => {
       const id = String(row.id);
@@ -780,27 +829,46 @@ export class Store {
       // land in one. Redact before highlighting so the offsets match the text we return.
       const rawTitle = String(row.title ?? '');
       const title = redact(rawTitle);
-      const rows = messageQuery.all(id, pattern, MAX_MATCHES_PER_CONVERSATION) as Array<
+      const rows = messageQuery.all(id, ...patterns, MAX_MATCHES_PER_CONVERSATION) as Array<
         Record<string, string | number>
       >;
-      const [counted] = countQuery.all(id, pattern) as Array<{ total: number }>;
+      const [counted] = countQuery.all(id, ...patterns) as Array<{ total: number }>;
+      let matchCount = Number(counted?.total ?? rows.length);
+
+      // Skipped once the excerpt budget is already spent: the extra scan could not change
+      // what is rendered, and message-level hits already dominate the count.
+      let spanning: Array<Record<string, string | number>> = [];
+      if (rows.length < MAX_MATCHES_PER_CONVERSATION) {
+        spanning = spanQuery.all(
+          id,
+          ...spanParams,
+          MAX_MATCHES_PER_CONVERSATION - rows.length
+        ) as Array<Record<string, string | number>>;
+        const [spanned] = spanCountQuery.all(id, ...spanParams) as Array<{ total: number }>;
+        matchCount += Number(spanned?.total ?? spanning.length);
+      }
+
+      const matches = [...rows, ...spanning]
+        .sort((a, b) => Number(a.seq) - Number(b.seq))
+        .map((message) =>
+          toSearchMatch(
+            Number(message.seq),
+            message.role as ConversationSearchMatch['role'],
+            String(message.content),
+            terms
+          )
+        );
+
       return {
         conversationId: id,
         title,
         agentId: (row.agent_id as string | null) ?? null,
         updatedAt: Number(row.updated_at),
-        titleHighlights: findMatches(title, query),
+        titleHighlights: findMatches(title, terms),
         // Only the flag crosses the boundary; the redacted title text never does (US-405).
-        titleRedacted: redactionHidMatch(rawTitle, title, query),
-        matches: rows.map((message) =>
-          toSearchMatch(
-            Number(message.seq),
-            message.role as ConversationSearchMatch['role'],
-            String(message.content),
-            query
-          )
-        ),
-        matchCount: Number(counted?.total ?? rows.length)
+        titleRedacted: redactionHidMatch(rawTitle, title, terms),
+        matches,
+        matchCount
       };
     });
   }

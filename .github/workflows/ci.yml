@@ -1,10 +1,22 @@
 name: CI
 
+# US-1102. Runs on every pull request into main and on every push to main, so a red run is
+# visible before review; enabling "Require status checks to pass" for the `verify` job in
+# branch protection is what turns that red run into a merge block.
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
+
+# Least privilege, workflow wide: nothing here writes to the repository, publishes a
+# package, or comments on a pull request. A job that needs more must ask for it explicitly.
+#
+# No job references `secrets.*`. A `pull_request` run from a fork therefore has nothing to
+# leak even if that pull request rewrites a build script.
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -12,16 +24,20 @@ concurrency:
 
 jobs:
   verify:
-    name: Typecheck, format and test
+    name: Typecheck, format, test and build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Match the Electron 43 runtime (Node 24), which is what actually executes
       # src/main/db.ts and its built-in `node:sqlite` dependency.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          # Keyed on the committed package-lock.json, so a cache entry is only reused for
+          # an identical dependency set.
           cache: npm
 
       - name: Install dependencies
@@ -35,3 +51,49 @@ jobs:
 
       - name: Test
         run: npm run test
+
+      - name: Build
+        run: npm run build
+
+  package:
+    name: Package macOS build
+    # Tags are pushed by maintainers and never produced by a fork's pull request, so this
+    # job cannot be reached from untrusted input.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package
+        env:
+          # No Apple credentials exist in CI and none are injected here. Turning identity
+          # auto-discovery off states that explicitly rather than relying on an empty
+          # keychain: electron-builder produces an unsigned bundle, and
+          # `build/notarize.cjs` returns `{ notarize: false }` for this exact flag, so the
+          # afterSign hook logs one skip line and returns without reading any APPLE_*
+          # variable or calling notarytool.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          SKIP_NOTARIZE: 'true'
+        run: npm run package
+
+      - name: Upload unsigned artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-unsigned
+          # Installer outputs only; the unpacked app tree is large and redundant.
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 14

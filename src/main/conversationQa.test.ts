@@ -79,9 +79,12 @@ describe('Store.searchConversations — text folding (US-403)', () => {
     );
     const [hit] = await store.searchConversations('🚀');
     const match = hit.matches[0];
-    expect(match.excerpt.slice(match.highlights[0].start, match.highlights[0].length + match.highlights[0].start)).toBe(
-      '🚀'
-    );
+    expect(
+      match.excerpt.slice(
+        match.highlights[0].start,
+        match.highlights[0].length + match.highlights[0].start
+      )
+    ).toBe('🚀');
   });
 });
 
@@ -97,20 +100,45 @@ describe('Store.searchConversations — query semantics (US-403)', () => {
     expect(await store.searchConversations('out the deployment')).toHaveLength(1);
   });
 
-  it('does not match words that are present but not adjacent (substring search, not token search)', async () => {
+  /**
+   * FIXED (US-407): the query is split into literal terms and a conversation must satisfy
+   * every one of them, so words that are present but not adjacent now match.
+   */
+  it('matches words that are present but not adjacent', async () => {
     await seedPhrase();
-    // Documented limitation: the query is one literal substring, not a set of terms.
-    expect(await store.searchConversations('roll deployment')).toEqual([]);
+    expect(await store.searchConversations('roll deployment')).toHaveLength(1);
+    // Order does not matter.
+    expect(await store.searchConversations('deployment roll')).toHaveLength(1);
+    // A term that is genuinely absent still excludes the conversation.
+    expect(await store.searchConversations('roll absent')).toEqual([]);
   });
 
-  it('does not match a phrase that spans two messages', async () => {
+  it('still treats a quoted value as one exact phrase', async () => {
+    await seedPhrase();
+    expect(await store.searchConversations('"out the deployment"')).toHaveLength(1);
+    expect(await store.searchConversations('"roll deployment"')).toEqual([]);
+  });
+
+  /**
+   * FIXED (US-407): every term is also tested against each adjacent message pair joined by
+   * a space, so a phrase straddling a turn boundary is findable.
+   */
+  it('matches a phrase that spans two messages', async () => {
     await store.saveConversation(
       convo('span', 'Split', [
         { role: 'user', content: 'the rollout' },
         { role: 'assistant', content: 'plan is ready' }
       ])
     );
-    expect(await store.searchConversations('rollout plan')).toEqual([]);
+    expect(await store.searchConversations('rollout plan')).toHaveLength(1);
+    // Even as one quoted phrase, which no single message contains.
+    const [hit] = await store.searchConversations('"rollout plan"');
+    expect(hit.conversationId).toBe('span');
+    expect(hit.matches).toHaveLength(1);
+    expect(hit.matches[0].seq).toBe(0);
+    expect(hit.matches[0].excerpt).toBe('the rollout plan is ready');
+    expect(hit.matches[0].highlights).toEqual([{ start: 4, length: 12 }]);
+    expect(hit.matchCount).toBe(1);
   });
 
   it('truncates an over-long query to the documented maximum before querying', async () => {
@@ -125,7 +153,21 @@ describe('Store.searchConversations — query semantics (US-403)', () => {
     await store.saveConversation(
       convo('re', 'Regex', [{ role: 'user', content: 'a plain sentence with no symbols' }])
     );
-    for (const evil of ['.*', '.+', '?', '[', ']', '(', ')', '|', '\\', '^', '$', '(a+)+$', '[a-']) {
+    for (const evil of [
+      '.*',
+      '.+',
+      '?',
+      '[',
+      ']',
+      '(',
+      ')',
+      '|',
+      '\\',
+      '^',
+      '$',
+      '(a+)+$',
+      '[a-'
+    ]) {
       await expect(store.searchConversations(evil)).resolves.toEqual([]);
     }
   });
@@ -232,7 +274,9 @@ describe('conversation export — content fidelity (US-404)', () => {
     const body = 'x'.repeat(200_000);
     const long = exportable({ messages: [{ role: 'assistant', content: body }] });
     expect(toMarkdown(long, { exportedAt: AT })).toContain(body);
-    expect(JSON.parse(toJson(long, { exportedAt: AT })).conversation.messages[0].content).toBe(body);
+    expect(JSON.parse(toJson(long, { exportedAt: AT })).conversation.messages[0].content).toBe(
+      body
+    );
   });
 
   it('round-trips unicode, emoji, quotes, backslashes and control characters through JSON', () => {
@@ -263,7 +307,8 @@ describe('conversation export — content fidelity (US-404)', () => {
     expect(toMarkdown(spoof, { exportedAt: AT }).match(/^## .+$/gm)).toEqual(['## You']);
   });
 
-  it('preserves message order and role for a long transcript', () => {    const messages = Array.from({ length: 50 }, (_, index) => ({
+  it('preserves message order and role for a long transcript', () => {
+    const messages = Array.from({ length: 50 }, (_, index) => ({
       role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
       content: `turn-${index}`
     }));
@@ -351,9 +396,13 @@ describe('exportFileName — hostile titles and ids (US-404)', () => {
     expect(exportFileName({ id: 'conv-1', title: '...hidden' }, 'markdown')).toBe('hidden.md');
   });
 
-  it('falls back to the id when the title is entirely non-Latin', () => {
+  /**
+   * FIXED (US-408): the slug allow-list is Unicode letters and digits, so a non-Latin title
+   * stays readable instead of collapsing to the opaque id fallback.
+   */
+  it('keeps a non-Latin title readable instead of falling back to the id', () => {
     expect(exportFileName({ id: 'abcdefgh1234', title: '日本語のタイトル' }, 'json')).toBe(
-      'conversation-abcdefgh.json'
+      '日本語のタイトル.json'
     );
   });
 
@@ -374,9 +423,12 @@ describe('exportFileName — hostile titles and ids (US-404)', () => {
     }
   });
 
-  it('does not currently guard Windows reserved device names', () => {
-    // Documented gap: `CON.md` / `NUL.json` are unopenable on Windows.
-    expect(exportFileName({ id: 'abcdefgh', title: 'CON' }, 'markdown')).toBe('CON.md');
+  /**
+   * FIXED (US-408): a Windows reserved device stem is suffixed, so `CON.md` — which cannot
+   * be created or opened on Windows — is never suggested.
+   */
+  it('guards Windows reserved device names', () => {
+    expect(exportFileName({ id: 'abcdefgh', title: 'CON' }, 'markdown')).toBe('CON-export.md');
   });
 });
 

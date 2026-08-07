@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { MAX_SEARCH_QUERY_LENGTH, isSearchQueryTruncated } from '@shared/types';
 import {
+  MAX_SEARCH_TERMS,
   buildExcerpt,
   countMatches,
   findMatches,
   globPattern,
   normalizeQuery,
+  parseSearchTerms,
   redactionHidMatch,
   toSearchMatch
 } from './conversationSearch';
@@ -237,5 +239,106 @@ describe('isSearchQueryTruncated (US-406)', () => {
     const padded = `   ${'a'.repeat(MAX_SEARCH_QUERY_LENGTH)}   `;
     expect(isSearchQueryTruncated(padded)).toBe(false);
     expect(normalizeQuery(padded)).toHaveLength(MAX_SEARCH_QUERY_LENGTH);
+  });
+});
+
+/**
+ * US-407 — term and cross-message search. The query becomes a set of literal terms; it is
+ * still never compiled as a pattern, and the redaction/truncation signals are unchanged.
+ */
+describe('parseSearchTerms (US-407)', () => {
+  it('splits an unquoted query into one term per word', () => {
+    expect(parseSearchTerms('roll deployment')).toEqual(['roll', 'deployment']);
+    expect(parseSearchTerms('  roll   the   deployment ')).toEqual(['roll', 'the', 'deployment']);
+  });
+
+  it('keeps a single word as a single literal term', () => {
+    expect(parseSearchTerms('deployment')).toEqual(['deployment']);
+  });
+
+  it('keeps a quoted value as one exact phrase', () => {
+    expect(parseSearchTerms('"out the deployment"')).toEqual(['out the deployment']);
+    expect(parseSearchTerms('"roll out" tomorrow')).toEqual(['roll out', 'tomorrow']);
+    expect(parseSearchTerms('"a b" "c d"')).toEqual(['a b', 'c d']);
+  });
+
+  it('degrades an unbalanced quote to ordinary term search', () => {
+    expect(parseSearchTerms('"roll deployment')).toEqual(['roll', 'deployment']);
+    expect(parseSearchTerms('"')).toEqual([]);
+  });
+
+  it('returns nothing for an empty or whitespace-only query', () => {
+    expect(parseSearchTerms('')).toEqual([]);
+    expect(parseSearchTerms('   ')).toEqual([]);
+    expect(parseSearchTerms('""')).toEqual([]);
+  });
+
+  it('de-duplicates repeated terms', () => {
+    expect(parseSearchTerms('plan plan plan')).toEqual(['plan']);
+  });
+
+  it('bounds a pasted paragraph to the documented term ceiling', () => {
+    const words = Array.from({ length: 40 }, (_, index) => `w${index}`).join(' ');
+    expect(parseSearchTerms(words)).toHaveLength(MAX_SEARCH_TERMS);
+  });
+
+  it('treats regex and glob metacharacters as ordinary term text', () => {
+    expect(parseSearchTerms('.* (a+)+$')).toEqual(['.*', '(a+)+$']);
+    expect(parseSearchTerms('[a- \\')).toEqual(['[a-', '\\']);
+  });
+});
+
+describe('findMatches — term sets (US-407)', () => {
+  it('highlights every term wherever it appears, in document order', () => {
+    expect(findMatches('the rollout plan is ready', ['plan', 'rollout'])).toEqual([
+      { start: 4, length: 7 },
+      { start: 12, length: 4 }
+    ]);
+  });
+
+  it('drops an occurrence overlapping one already kept', () => {
+    // `the plan` and `plan` both start inside the same run of text.
+    expect(findMatches('the plan', ['the plan', 'plan'])).toEqual([{ start: 0, length: 8 }]);
+  });
+
+  it('stays within the highlight cap for many hot terms', () => {
+    expect(findMatches('abc'.repeat(200), ['a', 'b', 'c']).length).toBeLessThanOrEqual(8);
+  });
+
+  it('returns nothing for an empty term set', () => {
+    expect(findMatches('anything', [])).toEqual([]);
+  });
+});
+
+describe('countMatches and the redaction signal with term sets (US-405 + US-407)', () => {
+  it('counts occurrences of every term', () => {
+    expect(countMatches('plan the plan and the rollout', ['plan', 'rollout'])).toBe(3);
+  });
+
+  it('still flags a term whose only occurrence was redacted', () => {
+    expect(
+      redactionHidMatch('the plan uses sk-supersecret999', 'the plan uses [redacted]', [
+        'plan',
+        'supersecret'
+      ])
+    ).toBe(true);
+  });
+
+  it('does not flag a term set that survives redaction intact', () => {
+    expect(redactionHidMatch('the plan rollout', 'the plan rollout', ['plan', 'rollout'])).toBe(
+      false
+    );
+  });
+
+  it('keeps the redacted value out of a multi-term excerpt', () => {
+    const match = toSearchMatch(1, 'user', 'the plan api_key: sk-supersecretvalue999', [
+      'plan',
+      'supersecret'
+    ]);
+    expect(match.redacted).toBe(true);
+    expect(match.excerpt).not.toContain('supersecret');
+    expect(match.excerpt).toContain('[redacted]');
+    // The visible term is still highlighted.
+    expect(match.highlights).toEqual([{ start: 4, length: 4 }]);
   });
 });
