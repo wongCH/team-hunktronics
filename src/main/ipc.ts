@@ -13,6 +13,7 @@ import type {
   ConnectionConfig,
   Conversation,
   ConversationExportResult,
+  DurableContextItem,
   LocalDataQuery,
   LocalDataResult,
   McpAuth,
@@ -25,6 +26,7 @@ import type {
   ModelInfo,
   Project,
   ProviderType,
+  ProvenanceRef,
   SkillDefinition,
   StartRunCommand,
   Swimlane,
@@ -56,6 +58,9 @@ import { ToolPolicyBroker } from './toolPolicy';
 import { TOOL_EVIDENCE_TTL_MS, sanitizeToolResult, summarizeToolResult } from './toolResult';
 import { validateToolArguments } from './toolSchema';
 import { clampChatParams, validatePromptPreset } from './promptPresets';
+import { renderCheckpoints, selectCheckpointSegments, summarizeSegment } from './checkpointSummary';
+import { normalizeDurableItem, renderDurableContext, selectDurableContext } from './durableContext';
+import { diagnoseRunContext } from './contextDiagnostics';
 import {
   clampTimestamp,
   EXPORT_FORMAT_EXTENSION,
@@ -423,6 +428,17 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       };
     },
     getMemory: (agentId, query) => memory.getRunContext(agentId, query ?? ''),
+    /**
+     * Checkpoint summaries (US-1303) and durable records (US-1304) for the conversation.
+     * Only SOURCED checkpoints and active, unexpired, non-superseded items are rendered, so
+     * a corrected value stops reaching the model as soon as the correction is stored.
+     */
+    getDerivedContext: async (conversationId) => ({
+      checkpointSummaries: renderCheckpoints(store.listCheckpoints(conversationId)),
+      durableContext: renderDurableContext(
+        selectDurableContext(store.listDurableContext(conversationId), { conversationId })
+      )
+    }),
     recordRun: (run) => store.recordRun(run),
     recordContextSnapshot: (snapshot) => store.recordContextSnapshot(snapshot),
     listMcpTools: async (agent) => {
@@ -886,6 +902,54 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     };
   }
 
+  /**
+   * Validates an untrusted durable context draft (US-1304).
+   *
+   * The renderer proposes content, never authority: `status` and `supersededBy` are not
+   * accepted from the payload at all — the store derives them from the supersession model —
+   * and `normalizeDurableItem` redacts, flattens, and bounds every string before it is
+   * stored. A draft can therefore never mark itself active-forever, retire another item
+   * silently, or smuggle a multi-line instruction block into the prompt.
+   */
+  function validateDurableContextDraft(input: unknown): DurableContextItem {
+    if (!input || typeof input !== 'object') throw new Error('Invalid durable context payload.');
+    const value = input as Record<string, unknown>;
+    const conversationId = typeof value.conversationId === 'string' ? value.conversationId : '';
+    if (!conversationId.trim() || conversationId.length > 200) {
+      throw new Error('A durable context item needs a conversation id.');
+    }
+    const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : randomUUID();
+    if (id.length > 200) throw new Error('Invalid durable context id.');
+    const supersedes =
+      typeof value.supersedes === 'string' && value.supersedes.trim()
+        ? value.supersedes.trim().slice(0, 200)
+        : null;
+    const sources = Array.isArray(value.sources) ? value.sources : [];
+
+    return normalizeDurableItem({
+      id,
+      conversationId: conversationId.trim(),
+      agentId: typeof value.agentId === 'string' ? value.agentId.slice(0, 200) : null,
+      scope: value.scope as DurableContextItem['scope'],
+      kind: value.kind as DurableContextItem['kind'],
+      content: typeof value.content === 'string' ? value.content : '',
+      importance: typeof value.importance === 'number' ? value.importance : undefined,
+      confidence: typeof value.confidence === 'number' ? value.confidence : undefined,
+      supersedes,
+      expiresAt: typeof value.expiresAt === 'number' ? value.expiresAt : null,
+      sources: sources
+        .filter(
+          (source): source is Record<string, unknown> =>
+            Boolean(source) && typeof source === 'object'
+        )
+        .map((source) => ({
+          kind: source.kind as ProvenanceRef['kind'],
+          ref: typeof source.ref === 'string' ? source.ref : '',
+          seq: typeof source.seq === 'number' ? source.seq : undefined
+        }))
+    });
+  }
+
   function validateSwimlane(input: unknown): Swimlane {
     if (!input || typeof input !== 'object') throw new Error('Invalid swim lane payload.');
     const value = input as Partial<Swimlane>;
@@ -1228,6 +1292,67 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     const presetId = typeof id === 'string' ? id.trim() : '';
     if (!presetId || presetId.length > 200) throw new Error('Invalid preset id.');
     return store.deletePromptPreset(presetId);
+  });
+
+  // ---- Checkpoint summaries (US-1303) ----
+
+  function conversationIdArg(input: unknown): string {
+    const id = typeof input === 'string' ? input.trim() : '';
+    if (!id || id.length > 200) throw new Error('Invalid conversation id.');
+    return id;
+  }
+
+  ipcMain.handle(IPC.checkpointsList, (_e, id: unknown) =>
+    store.listCheckpoints(conversationIdArg(id))
+  );
+
+  /**
+   * Summarizes any closed segments that do not have a checkpoint yet.
+   *
+   * No model call is made here: the first release uses the deterministic truncation
+   * summarizer, which is also the documented fallback path. Raw messages are never modified
+   * — a checkpoint is only ever an additional, provenance-carrying record of a range that
+   * still exists verbatim in `messages`.
+   */
+  ipcMain.handle(IPC.checkpointsRefresh, async (_e, id: unknown) => {
+    const conversationId = conversationIdArg(id);
+    const conversation = await store.getConversation(conversationId);
+    if (!conversation) throw new Error('Conversation not found.');
+    const segments = selectCheckpointSegments(store.listConversationMessages(conversationId), {
+      existing: store.listCheckpoints(conversationId)
+    });
+    for (const segment of segments) {
+      const checkpoint = await summarizeSegment({
+        conversationId,
+        segment,
+        createId: () => randomUUID()
+      });
+      store.saveCheckpoint(checkpoint);
+    }
+    return store.listCheckpoints(conversationId);
+  });
+
+  // ---- Durable facts, decisions, and corrections (US-1304) ----
+
+  ipcMain.handle(IPC.durableContextList, (_e, id: unknown) =>
+    store.listDurableContext(conversationIdArg(id))
+  );
+
+  ipcMain.handle(IPC.durableContextSave, (_e, input: unknown) =>
+    store.saveDurableContextItem(validateDurableContextDraft(input))
+  );
+
+  // ---- Context diagnostics (US-1305) ----
+
+  /**
+   * Explains how context was selected for a run. Everything returned is derived from the
+   * persisted snapshots, which hold item ids and token counts only, so a diagnostic can
+   * never surface prompt text, memory content, or a credential value.
+   */
+  ipcMain.handle(IPC.contextDiagnostics, (_e, runId: unknown) => {
+    const id = typeof runId === 'string' ? runId.trim() : '';
+    if (!id || id.length > 200) throw new Error('Invalid run id.');
+    return diagnoseRunContext(id, store.listContextSnapshots(id));
   });
 
   // ---- MCP servers ----

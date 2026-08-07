@@ -299,6 +299,87 @@ export const MIGRATIONS: Migration[] = [
           ADD COLUMN preset_id TEXT REFERENCES prompt_presets (id) ON DELETE SET NULL;
       `);
     }
+  },
+  {
+    id: 7,
+    name: 'conversation-checkpoints',
+    up: (db) => {
+      // US-1303. A checkpoint summarizes a CLOSED range of a conversation; the raw messages
+      // are never deleted or rewritten, so `start_seq`/`end_seq` always resolve back to the
+      // original turns. `UNIQUE (conversation_id, start_seq, end_seq)` makes re-running a
+      // summarization pass idempotent instead of stacking duplicate summaries.
+      //
+      // Provenance lives in its own table rather than a JSON blob so a source reference is
+      // queryable and bounded. Only identifiers are stored — never message text.
+      db.exec(`
+        CREATE TABLE conversation_checkpoints (
+          id              TEXT    PRIMARY KEY,
+          conversation_id TEXT    NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+          start_seq       INTEGER NOT NULL,
+          end_seq         INTEGER NOT NULL,
+          message_count   INTEGER NOT NULL,
+          summary         TEXT    NOT NULL,
+          method          TEXT    NOT NULL,
+          model           TEXT,
+          version         INTEGER NOT NULL,
+          created_at      INTEGER NOT NULL,
+          UNIQUE (conversation_id, start_seq, end_seq)
+        );
+        CREATE INDEX conversation_checkpoints_range
+          ON conversation_checkpoints (conversation_id, start_seq);
+
+        CREATE TABLE conversation_checkpoint_sources (
+          checkpoint_id TEXT    NOT NULL
+            REFERENCES conversation_checkpoints (id) ON DELETE CASCADE,
+          position      INTEGER NOT NULL,
+          kind          TEXT    NOT NULL,
+          ref           TEXT    NOT NULL,
+          seq           INTEGER,
+          PRIMARY KEY (checkpoint_id, position)
+        );
+      `);
+    }
+  },
+  {
+    id: 8,
+    name: 'durable-context-items',
+    up: (db) => {
+      // US-1304. Supersession is modelled with two links rather than an in-place update:
+      // the newer row carries `supersedes`, the older row carries `superseded_by` plus
+      // `status = 'superseded'`. Nothing is deleted, so the history stays auditable while
+      // selection (which only reads active rows with no `superseded_by`) stops injecting the
+      // stale value. Both links are self-referential with ON DELETE SET NULL so a cascade
+      // from the conversation cannot fail on ordering.
+      db.exec(`
+        CREATE TABLE durable_context_items (
+          id              TEXT    PRIMARY KEY,
+          conversation_id TEXT    NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+          agent_id        TEXT,
+          scope           TEXT    NOT NULL,
+          kind            TEXT    NOT NULL,
+          content         TEXT    NOT NULL,
+          importance      INTEGER NOT NULL,
+          confidence      REAL    NOT NULL,
+          supersedes      TEXT    REFERENCES durable_context_items (id) ON DELETE SET NULL,
+          superseded_by   TEXT    REFERENCES durable_context_items (id) ON DELETE SET NULL,
+          status          TEXT    NOT NULL,
+          expires_at      INTEGER,
+          created_at      INTEGER NOT NULL,
+          updated_at      INTEGER NOT NULL
+        );
+        CREATE INDEX durable_context_scope
+          ON durable_context_items (conversation_id, status, importance);
+
+        CREATE TABLE durable_context_sources (
+          item_id  TEXT    NOT NULL REFERENCES durable_context_items (id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          kind     TEXT    NOT NULL,
+          ref      TEXT    NOT NULL,
+          seq      INTEGER,
+          PRIMARY KEY (item_id, position)
+        );
+      `);
+    }
   }
 ];
 

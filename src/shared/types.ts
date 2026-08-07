@@ -275,7 +275,15 @@ export const MIN_CONTEXT_WINDOW = 2_048;
 export const MAX_CONTEXT_WINDOW = 2_000_000;
 
 export type ContextItemKind =
-  'identity' | 'runtime' | 'wiki' | 'skills' | 'memory' | 'preset' | 'history' | 'input';
+  | 'identity'
+  | 'runtime'
+  | 'wiki'
+  | 'skills'
+  | 'memory'
+  | 'preset'
+  | 'durable'
+  | 'history'
+  | 'input';
 
 /**
  * A durable record of what the trusted assembler sent for a run (US-1202 / US-1301).
@@ -297,6 +305,130 @@ export interface RunContextSnapshot {
    * not listed here: it is exactly the first `droppedMessages` entries of the conversation.
    */
   dropped: Array<{ id: string; kind: ContextItemKind; tokens: number }>;
+}
+
+/** Where a derived record's content came from, so a claim can be traced back (US-1303). */
+export type ProvenanceKind = 'message' | 'run' | 'memory';
+
+/**
+ * One traceable source behind a checkpoint summary or a durable context item.
+ *
+ * `ref` is an identifier only — a message id, run id, or memory document id — never the
+ * text itself, so provenance can be resolved on demand without duplicating conversation
+ * content into a second table.
+ */
+export interface ProvenanceRef {
+  kind: ProvenanceKind;
+  ref: string;
+  /** Message sequence within its conversation, present only for `kind: 'message'`. */
+  seq?: number;
+}
+
+/** How a checkpoint summary was produced. */
+export type CheckpointMethod = 'model' | 'truncation';
+
+/**
+ * A provenance-backed summary of one closed conversation segment (US-1303).
+ *
+ * Checkpoints never replace raw messages: the underlying turns stay in `messages`
+ * untouched, and a checkpoint only records which range it covers. A checkpoint with no
+ * resolvable `sources` is retained for audit but is never presented as sourced and never
+ * enters an assembled prompt.
+ */
+export interface ConversationCheckpoint {
+  id: string;
+  conversationId: string;
+  /** Inclusive `messages.seq` range of the closed segment this summary covers. */
+  startSeq: number;
+  endSeq: number;
+  messageCount: number;
+  summary: string;
+  method: CheckpointMethod;
+  /** Model that produced a `model` summary; `null` for deterministic truncation. */
+  model: string | null;
+  /** Summary format version, so a checkpoint made by an older rule can be identified. */
+  version: number;
+  sources: ProvenanceRef[];
+  createdAt: number;
+}
+
+export type DurableContextKind = 'fact' | 'decision' | 'correction';
+export type DurableContextScope = 'conversation' | 'agent' | 'global';
+/** `superseded` and `retracted` rows are retained so the history stays auditable. */
+export type DurableContextStatus = 'active' | 'superseded' | 'retracted';
+
+/**
+ * A durable fact, decision, or correction retained with provenance (US-1304).
+ *
+ * Content derived from model or tool output is untrusted data: it is rendered as a labelled
+ * data block, never as an instruction, and it can never grant authority, widen tool grants,
+ * or change autonomy. A later correction supersedes an earlier fact by linking the two rows
+ * rather than by deleting the old one, so the superseded value stops being injected while
+ * the record of it remains.
+ */
+export interface DurableContextItem {
+  id: string;
+  conversationId: string;
+  agentId: string | null;
+  scope: DurableContextScope;
+  kind: DurableContextKind;
+  content: string;
+  /** 1 (background) to 5 (critical). */
+  importance: number;
+  /** 0 to 1. */
+  confidence: number;
+  sources: ProvenanceRef[];
+  /** The item this one replaces, when it is a correction or a restatement. */
+  supersedes: string | null;
+  /** Set on the OLDER row once something replaces it. */
+  supersededBy: string | null;
+  status: DurableContextStatus;
+  expiresAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Why one context item was kept or shed in an assembly pass (US-1305). */
+export type ContextDisposition = 'included' | 'dropped-budget' | 'dropped-window';
+
+export interface ContextItemDiagnostic {
+  id: string;
+  kind: ContextItemKind;
+  tokens: number;
+  disposition: ContextDisposition;
+  /** Fixed explanatory phrase. Never contains prompt text, memory content, or secrets. */
+  reason: string;
+}
+
+export interface ContextKindDiagnostic {
+  kind: ContextItemKind;
+  includedItems: number;
+  includedTokens: number;
+  droppedItems: number;
+  droppedTokens: number;
+}
+
+export interface ContextPassDiagnostic {
+  stage: RunContextStage;
+  seq: number;
+  contextWindow: number;
+  completionReserve: number;
+  budget: number;
+  estimatedTokens: number;
+  /** Estimated prompt tokens as a fraction of the usable budget, rounded to 4 places. */
+  utilization: number;
+  droppedMessages: number;
+  byKind: ContextKindDiagnostic[];
+  items: ContextItemDiagnostic[];
+}
+
+export interface ContextRunDiagnostic {
+  runId: string;
+  passes: ContextPassDiagnostic[];
+  totalPasses: number;
+  totalEstimatedTokens: number;
+  totalDroppedItems: number;
+  totalDroppedMessages: number;
 }
 
 export type MemoryScope = 'team' | 'agent';

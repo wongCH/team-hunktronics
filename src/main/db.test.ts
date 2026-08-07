@@ -320,3 +320,259 @@ describe('run context snapshot history (US-1202, migration 4)', () => {
     }
   });
 });
+
+describe('derived context schema (US-1303 / US-1304, migrations 7 and 8)', () => {
+  /** Migrations as they shipped before checkpoints and durable context. */
+  const SHIPPED = MIGRATIONS.slice(0, 6);
+  const CHECKPOINTS = MIGRATIONS[6];
+  const DURABLE = MIGRATIONS[7];
+
+  function seeded(dir: string, migrations = MIGRATIONS): DatabaseSync {
+    const db = openDatabase(dir, migrations);
+    db.prepare(
+      'INSERT INTO conversations (id, title, created_at, updated_at, sort_order) VALUES (?, ?, ?, ?, ?)'
+    ).run('c1', 'Kept', 1, 1, 0);
+    return db;
+  }
+
+  function addCheckpoint(db: DatabaseSync, id: string, start = 0, end = 3): void {
+    db.prepare(
+      `INSERT INTO conversation_checkpoints
+         (id, conversation_id, start_seq, end_seq, message_count, summary, method, model,
+          version, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, 'c1', start, end, end - start + 1, 'Summary', 'truncation', null, 1, 10);
+    db.prepare(
+      'INSERT INTO conversation_checkpoint_sources (checkpoint_id, position, kind, ref, seq) VALUES (?, ?, ?, ?, ?)'
+    ).run(id, 0, 'message', 'm-0', start);
+  }
+
+  function addItem(db: DatabaseSync, id: string, supersedes: string | null = null): void {
+    db.prepare(
+      `INSERT INTO durable_context_items
+         (id, conversation_id, agent_id, scope, kind, content, importance, confidence,
+          supersedes, superseded_by, status, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      'c1',
+      null,
+      'conversation',
+      'fact',
+      'A value',
+      3,
+      0.9,
+      supersedes,
+      null,
+      'active',
+      null,
+      20,
+      20
+    );
+    db.prepare(
+      'INSERT INTO durable_context_sources (item_id, position, kind, ref, seq) VALUES (?, ?, ?, ?, ?)'
+    ).run(id, 0, 'message', 'm-1', 1);
+  }
+
+  it('creates the checkpoint and durable tables at the head schema', () => {
+    const dir = tempDir();
+    const db = openDatabase(dir);
+    try {
+      const tables = (
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
+          name: string;
+        }>
+      ).map((row) => row.name);
+      expect(tables).toEqual(
+        expect.arrayContaining([
+          'conversation_checkpoints',
+          'conversation_checkpoint_sources',
+          'durable_context_items',
+          'durable_context_sources'
+        ])
+      );
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is idempotent: applying the migrations again over an existing database changes nothing', () => {
+    const dir = tempDir();
+    const first = seeded(dir);
+    addCheckpoint(first, 'cp-1');
+    addItem(first, 'item-1');
+    first.close();
+
+    const second = openDatabase(dir);
+    try {
+      const [version] = second.prepare('PRAGMA user_version').all() as Array<{
+        user_version: number;
+      }>;
+      expect(version.user_version).toBe(MIGRATIONS.length);
+      // Re-running the whole list is a no-op rather than a duplicate CREATE TABLE.
+      expect(migrate(second, MIGRATIONS)).toBe(MIGRATIONS.length);
+      expect(second.prepare('SELECT id FROM conversation_checkpoints').all()).toEqual([
+        { id: 'cp-1' }
+      ]);
+      expect(second.prepare('SELECT id FROM durable_context_items').all()).toEqual([
+        { id: 'item-1' }
+      ]);
+    } finally {
+      second.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['checkpoints', 6, () => MIGRATIONS[6]],
+    ['durable context', 7, () => MIGRATIONS[7]]
+  ])(
+    'fails closed: a throw inside the %s migration leaves the schema untouched',
+    (_name, index, pick) => {
+      const dir = tempDir();
+      const db = openDatabase(dir, MIGRATIONS.slice(0, index));
+      try {
+        const target = pick();
+        const failing: Migration = {
+          ...target,
+          up: (handle) => {
+            target.up(handle);
+            throw new Error('boom');
+          }
+        };
+        expect(() => migrate(db, [...MIGRATIONS.slice(0, index), failing])).toThrow(/boom/);
+
+        const [version] = db.prepare('PRAGMA user_version').all() as Array<{
+          user_version: number;
+        }>;
+        expect(version.user_version).toBe(index);
+        const created = (
+          db
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE name IN ('conversation_checkpoints', 'durable_context_items')"
+            )
+            .all() as Array<{ name: string }>
+        ).map((row) => row.name);
+        expect(created).toEqual(index === 6 ? [] : ['conversation_checkpoints']);
+
+        // Retryable: the real migration then completes from the untouched state.
+        expect(migrate(db, MIGRATIONS)).toBe(MIGRATIONS.length);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it('keeps re-summarizing a range idempotent through the uniqueness constraint', () => {
+    const dir = tempDir();
+    const db = seeded(dir);
+    try {
+      addCheckpoint(db, 'cp-1', 0, 3);
+      expect(() => addCheckpoint(db, 'cp-2', 0, 3)).toThrow(/UNIQUE/i);
+      addCheckpoint(db, 'cp-2', 4, 7);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM conversation_checkpoints').all()).toEqual([
+        { n: 2 }
+      ]);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cascades checkpoints and durable items when their conversation is deleted', () => {
+    const dir = tempDir();
+    const db = seeded(dir);
+    try {
+      addCheckpoint(db, 'cp-1');
+      addItem(db, 'item-1');
+      addItem(db, 'item-2', 'item-1');
+      db.prepare('DELETE FROM conversations WHERE id = ?').run('c1');
+
+      for (const table of [
+        'conversation_checkpoints',
+        'conversation_checkpoint_sources',
+        'durable_context_items',
+        'durable_context_sources'
+      ]) {
+        expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).all()).toEqual([{ n: 0 }]);
+      }
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('unfiles a supersession link instead of destroying the surviving row', () => {
+    const dir = tempDir();
+    const db = seeded(dir);
+    try {
+      addItem(db, 'item-1');
+      addItem(db, 'item-2', 'item-1');
+      db.prepare('UPDATE durable_context_items SET superseded_by = ?, status = ? WHERE id = ?').run(
+        'item-2',
+        'superseded',
+        'item-1'
+      );
+
+      db.prepare('DELETE FROM durable_context_items WHERE id = ?').run('item-1');
+      // The correction survives with a null link rather than cascading away with its target.
+      expect(db.prepare('SELECT id, supersedes FROM durable_context_items').all()).toEqual([
+        { id: 'item-2', supersedes: null }
+      ]);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses provenance and items that reference a conversation that is not there', () => {
+    const dir = tempDir();
+    const db = seeded(dir);
+    try {
+      expect(() => addCheckpoint(db, 'cp-x', 0, 3)).not.toThrow();
+      expect(() =>
+        db
+          .prepare(
+            'INSERT INTO conversation_checkpoint_sources (checkpoint_id, position, kind, ref, seq) VALUES (?, ?, ?, ?, ?)'
+          )
+          .run('missing-checkpoint', 0, 'message', 'm-0', 0)
+      ).toThrow();
+      expect(() =>
+        db
+          .prepare(
+            `INSERT INTO durable_context_items
+               (id, conversation_id, agent_id, scope, kind, content, importance, confidence,
+                supersedes, superseded_by, status, expires_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            'x',
+            'missing',
+            null,
+            'conversation',
+            'fact',
+            'v',
+            3,
+            0.9,
+            null,
+            null,
+            'active',
+            null,
+            1,
+            1
+          )
+      ).toThrow();
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('names the migrations it applies', () => {
+    expect(CHECKPOINTS).toMatchObject({ id: 7, name: 'conversation-checkpoints' });
+    expect(DURABLE).toMatchObject({ id: 8, name: 'durable-context-items' });
+    expect(SHIPPED).toHaveLength(6);
+  });
+});

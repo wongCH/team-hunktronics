@@ -12,13 +12,16 @@ import type {
   AppSettings,
   ConnectionConfig,
   Conversation,
+  ConversationCheckpoint,
   ConversationSearchHit,
   ConversationSearchMatch,
+  DurableContextItem,
   McpServer,
   McpToolCatalog,
   PipelineExecution,
   Project,
   PromptPreset,
+  ProvenanceRef,
   RunArtifact,
   RunContextSnapshot,
   RunView,
@@ -43,6 +46,12 @@ import {
   toSearchMatch
 } from './conversationSearch';
 import { redact } from './mcpService';
+import { MAX_CHECKPOINTS_PER_CONVERSATION, type CheckpointMessage } from './checkpointSummary';
+import {
+  MAX_DURABLE_ITEMS_PER_CONVERSATION,
+  normalizeDurableItem,
+  supersede
+} from './durableContext';
 
 type PersistedAgent = Omit<AgentConfig, 'soul'> & { soul?: string };
 
@@ -1008,6 +1017,285 @@ export class Store {
   getContextSnapshot(runId: string): RunContextSnapshot | undefined {
     const all = this.listContextSnapshots(runId);
     return all[all.length - 1];
+  }
+
+  // ---- Conversation checkpoints (US-1303) ----
+
+  /**
+   * Stored messages with their stable ids, ordered by `seq`.
+   *
+   * `readConversations` deliberately projects messages down to role/content for the chat UI;
+   * checkpoint provenance needs the id, so it reads the rows directly rather than widening
+   * the renderer-facing shape.
+   */
+  listConversationMessages(conversationId: string): CheckpointMessage[] {
+    const rows = this.db
+      .prepare('SELECT id, seq, role, content FROM messages WHERE conversation_id = ? ORDER BY seq')
+      .all(conversationId) as Array<Record<string, string | number>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      seq: Number(row.seq),
+      role: row.role as CheckpointMessage['role'],
+      content: String(row.content ?? '')
+    }));
+  }
+
+  private readProvenance(
+    table: 'conversation_checkpoint_sources' | 'durable_context_sources',
+    column: 'checkpoint_id' | 'item_id',
+    ids: string[]
+  ): Map<string, ProvenanceRef[]> {
+    const byOwner = new Map<string, ProvenanceRef[]>();
+    if (!ids.length) return byOwner;
+    const rows = this.db
+      .prepare(
+        `SELECT ${column} AS owner, kind, ref, seq FROM ${table}
+          WHERE ${column} IN (${ids.map(() => '?').join(', ')})
+          ORDER BY ${column}, position`
+      )
+      .all(...ids) as Array<Record<string, string | number | null>>;
+    for (const row of rows) {
+      const owner = String(row.owner);
+      const list = byOwner.get(owner) ?? [];
+      const ref: ProvenanceRef = {
+        kind: String(row.kind) as ProvenanceRef['kind'],
+        ref: String(row.ref)
+      };
+      if (row.seq !== null && row.seq !== undefined) ref.seq = Number(row.seq);
+      list.push(ref);
+      byOwner.set(owner, list);
+    }
+    return byOwner;
+  }
+
+  private writeProvenance(
+    table: 'conversation_checkpoint_sources' | 'durable_context_sources',
+    column: 'checkpoint_id' | 'item_id',
+    ownerId: string,
+    sources: readonly ProvenanceRef[]
+  ): void {
+    this.db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(ownerId);
+    const insert = this.db.prepare(
+      `INSERT INTO ${table} (${column}, position, kind, ref, seq) VALUES (?, ?, ?, ?, ?)`
+    );
+    sources.forEach((source, position) => {
+      insert.run(ownerId, position, source.kind, source.ref, source.seq ?? null);
+    });
+  }
+
+  /** Checkpoint summaries for a conversation, oldest range first. */
+  listCheckpoints(conversationId: string): ConversationCheckpoint[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM conversation_checkpoints WHERE conversation_id = ? ORDER BY start_seq, end_seq'
+      )
+      .all(conversationId) as Array<Record<string, string | number | null>>;
+    if (!rows.length) return [];
+    const sources = this.readProvenance(
+      'conversation_checkpoint_sources',
+      'checkpoint_id',
+      rows.map((row) => String(row.id))
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      conversationId: String(row.conversation_id),
+      startSeq: Number(row.start_seq),
+      endSeq: Number(row.end_seq),
+      messageCount: Number(row.message_count),
+      summary: String(row.summary ?? ''),
+      method: String(row.method) as ConversationCheckpoint['method'],
+      model: (row.model as string | null) ?? null,
+      version: Number(row.version),
+      sources: sources.get(String(row.id)) ?? [],
+      createdAt: Number(row.created_at)
+    }));
+  }
+
+  /**
+   * Persists one checkpoint. The covered raw messages are never modified or removed — a
+   * checkpoint is an additional record, not a replacement for the turns it describes.
+   *
+   * Re-summarizing an identical range replaces the previous checkpoint for that range
+   * rather than stacking duplicates, and the oldest checkpoints are pruned once a
+   * conversation exceeds `MAX_CHECKPOINTS_PER_CONVERSATION`, so this table stays bounded.
+   */
+  saveCheckpoint(checkpoint: ConversationCheckpoint): ConversationCheckpoint[] {
+    transaction(this.db, () => {
+      const inserted = this.db
+        .prepare(
+          `INSERT INTO conversation_checkpoints
+             (id, conversation_id, start_seq, end_seq, message_count, summary, method, model,
+              version, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)
+           ON CONFLICT (conversation_id, start_seq, end_seq) DO UPDATE SET
+             summary = excluded.summary,
+             method = excluded.method,
+             model = excluded.model,
+             version = excluded.version,
+             message_count = excluded.message_count,
+             created_at = excluded.created_at`
+        )
+        .run(
+          checkpoint.id,
+          checkpoint.conversationId,
+          checkpoint.startSeq,
+          checkpoint.endSeq,
+          checkpoint.messageCount,
+          redact(String(checkpoint.summary ?? '')),
+          checkpoint.method,
+          checkpoint.model ?? null,
+          checkpoint.version,
+          checkpoint.createdAt,
+          checkpoint.conversationId
+        );
+      if (!inserted.changes) return;
+
+      // The conflict path keeps the pre-existing row id, so provenance is rewritten against
+      // whichever id actually owns the range.
+      const [owner] = this.db
+        .prepare(
+          'SELECT id FROM conversation_checkpoints WHERE conversation_id = ? AND start_seq = ? AND end_seq = ?'
+        )
+        .all(checkpoint.conversationId, checkpoint.startSeq, checkpoint.endSeq) as Array<{
+        id: string;
+      }>;
+      if (owner) {
+        this.writeProvenance(
+          'conversation_checkpoint_sources',
+          'checkpoint_id',
+          owner.id,
+          checkpoint.sources ?? []
+        );
+      }
+
+      this.db
+        .prepare(
+          `DELETE FROM conversation_checkpoints
+            WHERE conversation_id = ?
+              AND id NOT IN (
+                SELECT id FROM conversation_checkpoints
+                 WHERE conversation_id = ?
+                 ORDER BY start_seq DESC, end_seq DESC
+                 LIMIT ?
+              )`
+        )
+        .run(
+          checkpoint.conversationId,
+          checkpoint.conversationId,
+          MAX_CHECKPOINTS_PER_CONVERSATION
+        );
+    });
+    return this.listCheckpoints(checkpoint.conversationId);
+  }
+
+  // ---- Durable facts, decisions, and corrections (US-1304) ----
+
+  /**
+   * Every durable item recorded for a conversation, including superseded and retracted rows.
+   * Retrieval is deliberately scoped to one conversation: cross-conversation retrieval stays
+   * disabled in the first release.
+   */
+  listDurableContext(conversationId: string): DurableContextItem[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM durable_context_items WHERE conversation_id = ? ORDER BY created_at, id'
+      )
+      .all(conversationId) as Array<Record<string, string | number | null>>;
+    if (!rows.length) return [];
+    const sources = this.readProvenance(
+      'durable_context_sources',
+      'item_id',
+      rows.map((row) => String(row.id))
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      conversationId: String(row.conversation_id),
+      agentId: (row.agent_id as string | null) ?? null,
+      scope: String(row.scope) as DurableContextItem['scope'],
+      kind: String(row.kind) as DurableContextItem['kind'],
+      content: String(row.content ?? ''),
+      importance: Number(row.importance),
+      confidence: Number(row.confidence),
+      sources: sources.get(String(row.id)) ?? [],
+      supersedes: (row.supersedes as string | null) ?? null,
+      supersededBy: (row.superseded_by as string | null) ?? null,
+      status: String(row.status) as DurableContextItem['status'],
+      expiresAt: row.expires_at === null ? null : Number(row.expires_at),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at)
+    }));
+  }
+
+  /**
+   * Records a confirmed fact, decision, or correction.
+   *
+   * When the item supersedes an earlier one, both rows are written in a single transaction:
+   * the new row is inserted `active`, and the row it replaces is marked `superseded` with a
+   * `superseded_by` link. The stale value is never deleted, so the change stays auditable,
+   * but selection stops injecting it immediately.
+   */
+  saveDurableContextItem(draft: DurableContextItem): DurableContextItem[] {
+    const item = normalizeDurableItem(draft, { createId: () => draft.id || randomUUID() });
+    return transaction(this.db, () => {
+      const existing = this.listDurableContext(item.conversationId);
+      const isUpdate = existing.some((candidate) => candidate.id === item.id);
+      if (!isUpdate && existing.length >= MAX_DURABLE_ITEMS_PER_CONVERSATION) {
+        throw new Error(
+          `This conversation already holds the maximum of ${MAX_DURABLE_ITEMS_PER_CONVERSATION} durable context items.`
+        );
+      }
+      const { next, superseded } = supersede(existing, item, item.updatedAt);
+
+      const write = this.db.prepare(
+        `INSERT INTO durable_context_items
+           (id, conversation_id, agent_id, scope, kind, content, importance, confidence,
+            supersedes, superseded_by, status, expires_at, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)
+         ON CONFLICT (id) DO UPDATE SET
+           agent_id = excluded.agent_id,
+           scope = excluded.scope,
+           kind = excluded.kind,
+           content = excluded.content,
+           importance = excluded.importance,
+           confidence = excluded.confidence,
+           supersedes = excluded.supersedes,
+           superseded_by = excluded.superseded_by,
+           status = excluded.status,
+           expires_at = excluded.expires_at,
+           updated_at = excluded.updated_at`
+      );
+      const inserted = write.run(
+        next.id,
+        next.conversationId,
+        next.agentId,
+        next.scope,
+        next.kind,
+        next.content,
+        next.importance,
+        next.confidence,
+        next.supersedes,
+        next.supersededBy,
+        next.status,
+        next.expiresAt,
+        next.createdAt,
+        next.updatedAt,
+        next.conversationId
+      );
+      if (!inserted.changes) return this.listDurableContext(item.conversationId);
+      this.writeProvenance('durable_context_sources', 'item_id', next.id, next.sources);
+
+      const mark = this.db.prepare(
+        `UPDATE durable_context_items
+            SET status = ?, superseded_by = ?, updated_at = ?
+          WHERE id = ?`
+      );
+      for (const stale of superseded) {
+        mark.run(stale.status, stale.supersededBy, stale.updatedAt, stale.id);
+      }
+      return this.listDurableContext(item.conversationId);
+    });
   }
 
   /** Lists durable run records, newest first. */

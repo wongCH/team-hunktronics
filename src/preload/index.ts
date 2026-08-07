@@ -18,10 +18,13 @@ import type {
   AppSettings,
   ChatRequest,
   ConnectionConfig,
+  ContextRunDiagnostic,
   Conversation,
+  ConversationCheckpoint,
   ConversationExportFormat,
   ConversationExportResult,
   ConversationSearchHit,
+  DurableContextItem,
   LocalDataQuery,
   LocalDataResult,
   LlmWikiStatus,
@@ -135,6 +138,25 @@ const api = {
     save: (preset: PromptPreset): Promise<PromptPreset[]> =>
       ipcRenderer.invoke(IPC.presetsSave, preset),
     delete: (id: string): Promise<PromptPreset[]> => ipcRenderer.invoke(IPC.presetsDelete, id)
+  },
+  /** Provenance-backed checkpoint summaries for closed conversation segments (US-1303). */
+  checkpoints: {
+    list: (conversationId: string): Promise<ConversationCheckpoint[]> =>
+      ipcRenderer.invoke(IPC.checkpointsList, conversationId),
+    refresh: (conversationId: string): Promise<ConversationCheckpoint[]> =>
+      ipcRenderer.invoke(IPC.checkpointsRefresh, conversationId)
+  },
+  /** Durable facts, decisions, and corrections for a conversation (US-1304). */
+  durableContext: {
+    list: (conversationId: string): Promise<DurableContextItem[]> =>
+      ipcRenderer.invoke(IPC.durableContextList, conversationId),
+    save: (item: DurableContextItem): Promise<DurableContextItem[]> =>
+      ipcRenderer.invoke(IPC.durableContextSave, item)
+  },
+  /** Read-only explanation of how context was selected for a run (US-1305). */
+  contextDiagnostics: {
+    forRun: (runId: string): Promise<ContextRunDiagnostic> =>
+      ipcRenderer.invoke(IPC.contextDiagnostics, runId)
   },
   agents: {
     list: (): Promise<AgentConfig[]> => ipcRenderer.invoke(IPC.agentsList),

@@ -1569,14 +1569,14 @@
             'As a user, I want older conversation segments summarized, so that long threads remain coherent without replaying every raw turn.',
           priority: 'Must',
           points: 8,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'Only closed segments outside the recent-turn window are summarized',
-            'Each summary references its source message range, model, and version',
-            'Raw messages remain intact',
-            'Failed summarization falls back to deterministic truncation'
+            'DONE — Only closed segments outside the recent-turn window are summarized',
+            'DONE — Each summary references its source message range, model, and version',
+            'DONE — Raw messages remain intact',
+            'DONE — Failed summarization falls back to deterministic truncation'
           ],
           traces: ['Context plan: Memory lifecycle', 'FR-001', 'FR-004']
         },
@@ -1588,14 +1588,14 @@
             'As a user, I want confirmed preferences and decisions retained with provenance, so that agents remember important context and respect later corrections.',
           priority: 'Must',
           points: 8,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'Durable context items have scope, kind, importance, confidence, and source records',
-            'New confirmed facts supersede rather than overwrite stale facts',
-            'Expired or contradicted items are excluded',
-            'Cross-conversation retrieval remains disabled in the first release'
+            'DONE — Durable context items have scope, kind, importance, confidence, and source records',
+            'DONE — New confirmed facts supersede rather than overwrite stale facts',
+            'DONE — Expired or contradicted items are excluded',
+            'DONE — Cross-conversation retrieval remains disabled in the first release'
           ],
           traces: ['Context plan: Context layers', 'Context plan: Memory lifecycle']
         },
@@ -1607,14 +1607,14 @@
             'As a maintainer, I want repeatable context evaluations and local diagnostics, so that retrieval quality and token cost can be tuned safely.',
           priority: 'Should',
           points: 5,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'Fixtures cover 10, 50, 100, and 500 turns',
-            'Tests measure isolation, recall, corrections, prompt tokens, and assembly latency',
-            'Diagnostics show selected categories and token totals without credentials or raw secret values',
-            '100-turn designated-fact recall reaches 95 percent'
+            'DONE — Fixtures cover 10, 50, 100, and 500 turns',
+            'DONE — Tests measure isolation, recall, corrections, prompt tokens, and assembly latency',
+            'DONE — Diagnostics show selected categories and token totals without credentials or raw secret values',
+            'DONE — 100-turn designated-fact recall reaches 95 percent'
           ],
           traces: ['Context plan: Release gates', 'FR-007', 'NFR-001']
         },

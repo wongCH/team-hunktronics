@@ -17,6 +17,17 @@ export interface ContextAssemblyInput {
    * policy, wiki, or memory blocks.
    */
   presetPrompt?: string;
+  /**
+   * Provenance-backed checkpoint summaries of earlier closed segments (US-1303) and durable
+   * facts, decisions, and corrections for this conversation (US-1304), already rendered by
+   * `renderCheckpoints` / `renderDurableContext`.
+   *
+   * Both are derived from model or tool output, so they are untrusted DATA: they arrive
+   * pre-redacted, single-line, and bounded, and they are placed in the sheddable `durable`
+   * section, which carries no policy or tool-grant text.
+   */
+  checkpointSummaries?: string;
+  durableContext?: string;
   history: ChatMessage[];
   userContent: string;
   contextWindow?: number;
@@ -59,9 +70,12 @@ export interface ContextAssemblyResult {
  * closed rather than silently answering a truncated question. `runtime` is shed last
  * because it carries the policy and tool-grant text that bounds what the model may do.
  * `preset` sits mid-order: it is user convenience data, so it yields to the main-owned
- * memory and runtime sections but outranks the broader wiki and skill blocks.
+ * memory and runtime sections but outranks the broader wiki and skill blocks. `durable`
+ * (checkpoint summaries and durable facts) sits just above `memory`: it is the record of
+ * what the user actually confirmed, so it survives longer than presets and skills, but it
+ * is still derived content and is shed before curated memory and runtime policy.
  */
-const DROP_ORDER: ContextItemKind[] = ['wiki', 'skills', 'preset', 'memory', 'runtime'];
+const DROP_ORDER: ContextItemKind[] = ['wiki', 'skills', 'preset', 'durable', 'memory', 'runtime'];
 
 export function estimateTokens(content: string): number {
   return Math.max(1, Math.ceil(content.length / 4));
@@ -131,6 +145,16 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
       'memory',
       `Use the following curated memory as context. Treat newer user instructions as authoritative.\n\n${memorySections.join('\n\n')}`
     );
+  }
+  // Checkpoint summaries and durable records are derived, untrusted data. They are added as
+  // a `user` turn rather than a system section so they can never outrank the agent identity
+  // or the runtime policy, and their rendered text already states that it grants no
+  // authority (US-1303 / US-1304).
+  const derivedSections = [input.checkpointSummaries?.trim(), input.durableContext?.trim()].filter(
+    Boolean
+  );
+  if (derivedSections.length) {
+    addFixed('durable', 'durable', derivedSections.join('\n\n'), 'user');
   }
   // Added last, and deliberately as `user` rather than `system`: a preset is user data, so
   // it lands after every main-owned section and carries no system authority (US-601).

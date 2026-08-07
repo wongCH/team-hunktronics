@@ -152,6 +152,15 @@ export interface RunServiceDeps {
       Partial<Pick<MemoryRunContext, 'retrievedMemory'>>
   >;
   getSkills: (skillIds: string[]) => Promise<Array<{ name: string; instructions: string }>>;
+  /**
+   * Rendered checkpoint summaries (US-1303) and durable facts/decisions/corrections
+   * (US-1304) for the conversation. Both are untrusted derived data: they are already
+   * redacted, flattened, and bounded by their renderers, and they land in the sheddable
+   * `durable` context section. Optional, and a failure here must never abort a run.
+   */
+  getDerivedContext?: (
+    conversationId: string
+  ) => Promise<{ checkpointSummaries?: string; durableContext?: string }>;
   /** Tools advertised to this agent: enabled MCP servers plus built-in packs it may use. */
   listMcpTools?: (agent?: AgentConfig) => Promise<{
     tools: McpToolDescriptor[];
@@ -308,6 +317,10 @@ interface RunContext {
   retrievedMemory: string;
   /** User-authored preset text, appended as a user turn after all main-owned sections. */
   presetPrompt?: string;
+  /** Rendered checkpoint summaries for earlier closed segments of this conversation. */
+  checkpointSummaries?: string;
+  /** Rendered durable facts, decisions, and corrections for this conversation. */
+  durableContext?: string;
   /** Preset sampling parameters filtered for the run's provider. Not context; carried here
    *  so every pass (initial, tool round, synthesis) uses the same settings. */
   params?: ChatParams;
@@ -927,6 +940,15 @@ export class RunService {
           ? await this.deps.getPromptPreset(conversation.presetId)
           : undefined;
       const activePreset = preset?.connectionId === connectionId ? preset : undefined;
+      // Derived context is optional enrichment: a failure here degrades the prompt, it must
+      // never fail the run.
+      const derived: { checkpointSummaries?: string; durableContext?: string } = this.deps
+        .getDerivedContext
+        ? await this.deps.getDerivedContext(conversation.id).catch((error: Error) => {
+            console.warn(`Derived context unavailable: ${error.message}`);
+            return {};
+          })
+        : {};
       const runContext: RunContext = {
         identity: agent?.soul,
         runtimeInstructions: agent
@@ -944,6 +966,8 @@ export class RunService {
         agentMemory: memory.agentMemory,
         retrievedMemory: memory.retrievedMemory ?? '',
         presetPrompt: presetPrompt(activePreset),
+        checkpointSummaries: derived.checkpointSummaries,
+        durableContext: derived.durableContext,
         params: presetParams(activePreset, connection.providerType),
         history: conversation.messages,
         userContent,
