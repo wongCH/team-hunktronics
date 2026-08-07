@@ -877,6 +877,28 @@
               expect: ['The connection reports success or a specific failure.', 'Tools are listed with names and descriptions.', 'Each tool shows whether it is read-only.']
             },
             {
+              id: 'UAT-096', title: 'A server that demands consent can be signed in to', priority: 'critical', story: 'US-1401',
+              purpose: 'Many hosted MCP servers will not accept a pasted token at all. Without an interactive sign-in they are simply unusable, and running the same server locally is not always an option.',
+              pre: ['An HTTP MCP server that answers an unauthenticated request with 401'],
+              steps: ['Add the server and set <b>Authentication</b> to <b>Sign in with OAuth 2.1</b>.', 'Leave <b>Client id</b> and <b>Scope</b> blank.', 'Save, then press <b>Sign in</b>.', 'Complete the consent in the browser that opens.', 'Return to the app and press <b>Test</b>.'],
+              expect: ['Your normal browser opens — not a window inside the app — so the address bar is visible.', 'After consent, the browser says you can close the tab.', 'The panel reports which issuer you signed in to and when the token lapses.', 'The connection test now succeeds and lists tools.'],
+              watch: 'If the consent page opens inside the app, fail this: an embedded window hides who is actually asking for your credentials.'
+            },
+            {
+              id: 'UAT-097', title: 'An abandoned sign-in leaves nothing behind', priority: 'high', story: 'US-1401',
+              purpose: 'People abandon sign-ins. Doing so must store no partial credential and must not require a restart to try again.',
+              pre: ['A server configured for OAuth sign-in'],
+              steps: ['Press <b>Sign in</b>, then close the browser tab without consenting.', 'Return to the app and read the panel.', 'Press <b>Sign in</b> again and complete it this time.'],
+              expect: ['The app does not hang waiting forever.', 'The panel still says you are not signed in — no half-stored credential.', 'The second attempt works without restarting the app.']
+            },
+            {
+              id: 'UAT-098', title: 'Signing out actually drops the credential', priority: 'high', story: 'US-1401',
+              purpose: 'A sign-out that only changed a label would leave a live token sitting in the vault.',
+              pre: ['A server you are signed in to'],
+              steps: ['Press <b>Sign out</b>.', 'Press <b>Test</b>.', 'Open <b>Data → MCP servers</b> and read the record.'],
+              expect: ['The panel reports that you are no longer signed in.', 'The connection test now fails with an authentication message.', 'The stored record shows no credential — and never showed a token value at any point.']
+            },
+            {
               id: 'UAT-092', title: 'A read-only tool runs without interrupting you', priority: 'medium', story: 'US-1403',
               purpose: 'Approving every harmless read would train people to approve everything.',
               pre: ['A connected MCP server with a read-only tool, granted to an agent'],
@@ -904,6 +926,21 @@
               pre: ['An MCP server configured with a token or header'],
               steps: ['Use the server so a trace is recorded.', 'Open <b>Data → API traces</b> and read the records.', 'Also check <b>Data → MCP servers</b>.'],
               expect: ['No token, header value or key is visible.', 'Redacted values are shown as a mask rather than omitted silently.']
+            },
+            {
+              id: 'UAT-099', title: 'You can read exactly what a tool returned', priority: 'high', story: 'US-1403',
+              purpose: 'An agent tells you what it found. This is how you check what it was actually told — the two are not always the same thing. Tool output is also third-party data, so it must expire rather than accumulate into a second copy of everything an agent ever read.',
+              pre: ['At least one completed MCP tool call'],
+              steps: ['Open <b>Ops → Policy</b> and find <b>Captured tool results</b>.', 'Read an entry.', 'Compare it with what the agent said in the transcript.', 'Open <b>Data → Tool evidence</b> and find the same record.'],
+              expect: ['The entry shows the tool, the server, which agent asked, how long ago it arrived and when it expires.', 'The result text is shown verbatim.', 'The expiry is within 24 hours of capture, and the empty-state text states that retention rather than leaving it implied.', 'The same record is browsable in the data explorer.']
+            },
+            {
+              id: 'UAT-100', title: 'A tool result cannot become markup or instructions', priority: 'critical', story: 'US-1403',
+              purpose: 'This text came from outside the app entirely and is displayed verbatim. If it can render, a hostile server owns part of your window.',
+              pre: ['A tool whose output you can influence'],
+              steps: ['Make the tool return HTML, e.g. <code>&lt;b&gt;bold&lt;/b&gt;&lt;script&gt;alert(1)&lt;/script&gt;</code>.', 'Read the entry in <b>Captured tool results</b>.', 'Now make it return something longer than the capture limit.'],
+              expect: ['The literal characters are shown — nothing is bold and no dialog appears.', 'An over-long result is marked as truncated, and says the agent received that same shortened text.'],
+              watch: 'A popup here is a critical failure. Record it and stop testing this area.'
             }
           ]
         },

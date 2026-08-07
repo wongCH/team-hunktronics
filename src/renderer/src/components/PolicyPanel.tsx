@@ -53,8 +53,8 @@ export function EvidenceList({
   if (!evidence.length) {
     return (
       <p className="text-xs text-content-faint p-4">
-        No tool results have been captured yet. Evidence appears here after an agent calls an
-        MCP tool, and is kept for 24 hours.
+        No tool results have been captured yet. Evidence appears here after an agent calls an MCP
+        tool, and is kept for 24 hours.
       </p>
     );
   }
@@ -66,7 +66,9 @@ export function EvidenceList({
             <span
               className={clsx(
                 'chip !py-0.5',
-                record.ok ? 'border-emerald-500/40 text-emerald-300' : 'border-red-500/40 text-red-300'
+                record.ok
+                  ? 'border-emerald-500/40 text-emerald-300'
+                  : 'border-red-500/40 text-red-300'
               )}
             >
               {record.ok ? 'result' : 'error'}
@@ -83,8 +85,8 @@ export function EvidenceList({
           </pre>
           {record.truncated && (
             <div className="text-[10px] text-amber-300 mt-1">
-              Truncated when it was captured — the agent received this same shortened text, not
-              the full result.
+              Truncated when it was captured — the agent received this same shortened text, not the
+              full result.
             </div>
           )}
         </div>
@@ -325,8 +327,8 @@ export function PolicyPanel() {
             <div className="px-4 py-3 border-b border-border">
               <h2 className="text-sm font-semibold">Captured tool results</h2>
               <p className="text-[11px] text-content-muted mt-0.5">
-                Exactly what each tool returned to the agent, redacted and kept for 24 hours.
-                Shown as inert text: it is evidence, not instructions.
+                Exactly what each tool returned to the agent, redacted and kept for 24 hours. Shown
+                as inert text: it is evidence, not instructions.
               </p>
             </div>
             <EvidenceList evidence={evidence} agents={agents} />

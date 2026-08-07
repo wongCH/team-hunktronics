@@ -1627,13 +1627,13 @@
             'As an agent builder, I want to register MCP servers securely, so that agents can connect to remote HTTP or local stdio tools.',
           priority: 'Must',
           points: 8,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
             'DONE — Support Streamable HTTP and stdio transports',
-            'PARTIAL — none, bearer token, API-key header and stdio environment-variable credentials ship; interactive OAuth 2.1 does not',
-            'DONE — Credentials live only in the OS-encrypted vault under mcp:&lt;serverId&gt;; the saved record carries hasSecret and never a value',
+            'DONE — none, bearer token, API-key header and stdio environment-variable credentials, plus interactive OAuth 2.1: RFC 9728 resource-metadata discovery, RFC 8414 issuer metadata, authorization code with S256 PKCE, RFC 8707 resource binding, RFC 7591 dynamic client registration, and automatic refresh',
+            'DONE — Credentials live only in the OS-encrypted vault under mcp:&lt;serverId&gt;; the saved record carries hasSecret and never a value. OAuth tokens use the same slot; only issuer, client id, endpoints and expiry are persisted in the open, and endpoints are written from discovery rather than from the renderer',
             'DONE — Agents reference shared server IDs rather than duplicate credentials'
           ],
           traces: ['MCP design', 'SEC-03', 'SEC-04']
@@ -1665,14 +1665,14 @@
             'As a user, I want agents to call approved MCP tools, so that they can act while keeping side effects controlled and results available as scoped evidence.',
           priority: 'Must',
           points: 13,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
             'DONE — Calls are validated against the run tool catalog and advertised argument schemas are enforced, with depth and size bounds',
             'DONE — Read-shaped tools are side-effect none; every other tool follows autonomy and approval rules',
             'DONE — Results are sanitized, redacted and capped, and stored as durable evidence with a 24-hour expiry',
-            'PARTIAL — The result returns to the model and is captured as evidence; no renderer surface exposes that evidence yet'
+            'DONE — The result returns to the model and is captured as evidence, which Operations now shows verbatim as inert text against its tool, agent, freshness and expiry, with a truncation notice; also browsable under Data → Tool evidence'
           ],
           traces: ['US-901', 'Context plan: MCP and tools']
         },

@@ -1552,7 +1552,8 @@ export function registerIpc({
   ipcMain.handle(IPC.mcpServersList, () => store.listMcpServers());
 
   ipcMain.handle(IPC.mcpServersSave, async (_e, input: unknown) => {
-    const id = typeof (input as { id?: unknown })?.id === 'string' ? (input as { id: string }).id : '';
+    const id =
+      typeof (input as { id?: unknown })?.id === 'string' ? (input as { id: string }).id : '';
     const existing = id ? (await store.listMcpServers()).find((item) => item.id === id) : undefined;
     const validated = validateMcpServer(input, existing);
     // Older builds kept a bearer token or API key in the plaintext header map. Move it into

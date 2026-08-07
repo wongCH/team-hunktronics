@@ -159,8 +159,12 @@ describe('endpoint safety (US-1401)', () => {
   });
 
   it('allows a loopback issuer, so a local development server still works', () => {
-    expect(() => assertSecureEndpoint('http://127.0.0.1:8080/token', 'token endpoint')).not.toThrow();
-    expect(() => assertSecureEndpoint('http://localhost:8080/token', 'token endpoint')).not.toThrow();
+    expect(() =>
+      assertSecureEndpoint('http://127.0.0.1:8080/token', 'token endpoint')
+    ).not.toThrow();
+    expect(() =>
+      assertSecureEndpoint('http://localhost:8080/token', 'token endpoint')
+    ).not.toThrow();
   });
 
   it('refuses something that is not a URL at all', () => {
@@ -425,7 +429,10 @@ describe('discovery (US-1401)', () => {
   it('follows the protected-resource document to the authorization server', async () => {
     const { impl } = fakeFetch(ISSUER_ROUTES);
 
-    const issuer = await discoverIssuer({ serverUrl: 'https://mcp.example.com/mcp', fetchImpl: impl });
+    const issuer = await discoverIssuer({
+      serverUrl: 'https://mcp.example.com/mcp',
+      fetchImpl: impl
+    });
 
     expect(issuer.issuer).toBe('https://auth.example.com');
     expect(issuer.authorizationEndpoint).toBe('https://auth.example.com/authorize');

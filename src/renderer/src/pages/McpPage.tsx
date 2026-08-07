@@ -260,7 +260,13 @@ export function OAuthPanel({
 }: {
   draft: Pick<
     DraftServer,
-    'id' | 'hasSecret' | 'authClientId' | 'authScope' | 'authIssuer' | 'authorizedAt' | 'authExpiresAt'
+    | 'id'
+    | 'hasSecret'
+    | 'authClientId'
+    | 'authScope'
+    | 'authIssuer'
+    | 'authorizedAt'
+    | 'authExpiresAt'
   >;
   busy: boolean;
   onChange: (patch: Partial<DraftServer>) => void;
@@ -313,11 +319,7 @@ export function OAuthPanel({
         <span
           className={clsx(
             'text-[11px]',
-            !draft.hasSecret
-              ? 'text-amber-300'
-              : lapsed
-                ? 'text-amber-300'
-                : 'text-content-faint'
+            !draft.hasSecret ? 'text-amber-300' : lapsed ? 'text-amber-300' : 'text-content-faint'
           )}
         >
           {!draft.hasSecret
@@ -332,9 +334,9 @@ export function OAuthPanel({
         </span>
       </div>
       <p className="text-[11px] text-content-faint">
-        Sign-in opens your own browser so you can see who is asking, and the redirect is
-        received on a one-shot loopback port. Tokens are written straight to the encrypted
-        vault; this page never sees them.
+        Sign-in opens your own browser so you can see who is asking, and the redirect is received on
+        a one-shot loopback port. Tokens are written straight to the encrypted vault; this page
+        never sees them.
       </p>
     </div>
   );
@@ -629,8 +631,8 @@ export function McpPage() {
                 <p className="text-[11px] text-content-faint mt-1">
                   The credential is stored in the OS-encrypted vault, never in
                   <span className="font-mono"> mcp-servers.json</span>. Choose
-                  <b> Sign in with OAuth 2.1</b> for a server that asks for an interactive
-                  consent: your own browser opens, and the tokens come back into the vault.
+                  <b> Sign in with OAuth 2.1</b> for a server that asks for an interactive consent:
+                  your own browser opens, and the tokens come back into the vault.
                 </p>
               </div>
 

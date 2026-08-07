@@ -355,7 +355,9 @@ export async function discoverIssuer(input: {
   let scopes: string[] | undefined;
   for (const candidate of candidates) {
     try {
-      const response = await input.fetchImpl(candidate, { headers: { accept: 'application/json' } });
+      const response = await input.fetchImpl(candidate, {
+        headers: { accept: 'application/json' }
+      });
       if (!response.ok) continue;
       const body = await readJson(response);
       const servers = Array.isArray(body.authorization_servers) ? body.authorization_servers : [];
@@ -379,7 +381,9 @@ export async function discoverIssuer(input: {
 
   for (const candidate of authorizationServerMetadataUrls(issuer)) {
     try {
-      const response = await input.fetchImpl(candidate, { headers: { accept: 'application/json' } });
+      const response = await input.fetchImpl(candidate, {
+        headers: { accept: 'application/json' }
+      });
       if (!response.ok) continue;
       const body = await readJson(response);
       const authorizationEndpoint =

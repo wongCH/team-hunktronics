@@ -1391,6 +1391,31 @@ contradictions: [other-page-slug]   # optional
             </table>
           </div>
 
+          <h3>Signing in to a server that needs consent <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            Some HTTP servers will not take a token you can paste — they ask you to sign in. Set
+            <b>Authentication</b> to <b>Sign in with OAuth 2.1</b>, save the server, then press
+            <b>Sign in</b>. Your own browser opens on the provider's consent page, so you can read
+            the address bar and see exactly who is asking; the redirect comes back to a one-shot
+            local port and the tokens are written straight to the encrypted vault. <b>Client id</b>
+            and <b>Scope</b> can be left blank — most providers hand out a client id during
+            sign-in — and the panel then shows which issuer you are signed in to and when the
+            access token lapses. An expired token is refreshed on its own where the provider
+            issued a refresh token; press <b>Sign out</b> to drop the credential entirely.
+          </p>
+
+          <div class="callout warn">
+            <span>🔐</span>
+            <p>
+              <b>The app refuses to weaken the flow.</b> PKCE is always S256 — a provider that only
+              offers the older plain method is rejected rather than downgraded — the authorization
+              and token endpoints must be HTTPS unless they are on this machine, a redirect whose
+              state does not match the request is discarded before the code is ever redeemed, and
+              the token is bound to the one MCP server you approved. This page never receives a
+              code or a token.
+            </p>
+          </div>
+
           <h3>Discovered tools <span class="badge new">new</span></h3>
           <p style="font-size: 14px">
             A successful test reports <code class="inl">✓ Connected</code> with the tool count, then
@@ -1473,6 +1498,27 @@ contradictions: [other-page-slug]   # optional
             deduplication, the resulting status and a result summary — a full audit trail of what your
             agents actually did.
           </p>
+
+          <h3>Reading what a tool actually returned <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            Beneath the policy ledger, <b>Captured tool results</b> shows the text each tool sent
+            back to the agent — not a summary of it, the thing itself. Every entry names the tool
+            and the server, which agent asked, how long ago it arrived and when it expires; results
+            are kept for 24 hours and then pruned. This is the only way to check what an agent was
+            actually told, as opposed to what it then said about it. The same records are browsable
+            under <b>Data → Tool evidence</b>.
+          </p>
+
+          <div class="callout warn">
+            <span>📄</span>
+            <p>
+              <b>A result is evidence, not instructions.</b> Tool output comes from outside the app
+              entirely, so it is drawn as inert text — never markup, never a working link — and it
+              carries no authority over the agent. Token-shaped strings are stripped before it is
+              stored. If a result was too long it is shortened when captured, and the entry says
+              so: the agent received that same shortened text, not the full version.
+            </p>
+          </div>
         </section>
 
         <!-- ============ SCHEDULES ============ -->

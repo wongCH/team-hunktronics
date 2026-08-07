@@ -772,7 +772,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>1,379</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>1,451</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -2649,8 +2649,8 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
               <tbody>
                 <tr>
                   <td>Agent tools</td>
-                  <td>Catalog, grants, policy, approvals, audit records.</td>
-                  <td>MCP tools execute in bounded, policy-gated rounds on root runs only. No file, HTTP, or code execution transport, no OAuth 2.1 flow for HTTP MCP endpoints, and no MCP resources or prompts.</td>
+                  <td>Catalog, grants, policy, approvals, audit records, and a read-only evidence surface for captured tool results.</td>
+                  <td>MCP tools execute in bounded, policy-gated rounds on root runs only. Interactive OAuth 2.1 ships for HTTP endpoints; there is still no file, HTTP or code execution transport, and no MCP resources or prompts.</td>
                 </tr>
                 <tr>
                   <td>Skills</td>
@@ -2876,9 +2876,13 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 <tr>
                   <td>MCP client and tool transport</td>
                   <td class="mono">
-                    src/main/mcpService.ts, runService.ts, ipc.ts, pages/McpPage.tsx
+                    src/main/mcpService.ts, mcpOAuth.ts, runService.ts, ipc.ts, pages/McpPage.tsx,
+                    components/PolicyPanel.tsx
                   </td>
-                  <td class="mono">mcpService.test.ts, runService.test.ts</td>
+                  <td class="mono">
+                    mcpService.test.ts, mcpOAuth.test.ts, runService.test.ts, McpPage.test.tsx,
+                    PolicyPanel.test.tsx
+                  </td>
                 </tr>
                 <tr>
                   <td>Renderer architecture</td>
