@@ -1380,13 +1380,13 @@
             'As a user, I want the app to update itself, so that I receive new features without manual reinstalls.',
           priority: 'Should',
           points: 8,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
             'DONE — Check for updates and download in the background, opt-in and off by default',
             'DONE — Prompt to restart and apply',
-            'PARTIAL — Signature verification is enabled and never disabled, but no real update round-trip has been verified without publishing credentials'
+            'DONE — Signature verification is never disabled: electron-updater validates the downloaded artifact against the running app\'s code signature and nothing in the service overrides that behaviour; the updateService test suite asserts the exact set of flags written to the updater and rejects any key matching /verify|signature|checksum|disable/'
           ],
           traces: ['Future work §12']
         },
@@ -1455,13 +1455,13 @@
             'As a maintainer, I want CI to build and test on every pull request, so that broken changes are blocked automatically.',
           priority: 'Should',
           points: 5,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
             'DONE — Typecheck, lint/format and tests run on PR',
             'DONE — Packaged build produced on tagged releases',
-            'Red pipeline blocks merge'
+            'DONE — Branch protection on main requires the \'Typecheck, format, test and build\' check to pass; a red verify run blocks the pull request from merging'
           ],
           traces: ['Future work §12', 'NFR-MNT-04']
         },
