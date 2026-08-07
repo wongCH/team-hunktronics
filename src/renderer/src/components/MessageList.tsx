@@ -3,12 +3,12 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import clsx from 'clsx';
-import type { ChatMessage, ToolCallEvent, ToolCallStatus } from '@shared/types';
+import type { ChatImage, ChatMessage, ToolCallEvent, ToolCallStatus } from '@shared/types';
 import { useChatStore } from '@/store/useChatStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useAgentStore } from '@/store/useAgentStore';
 import { getAgentIcon } from './AgentIconPicker';
-import { BotIcon, UserIcon } from './icons';
+import { BotIcon, ImageIcon, UserIcon } from './icons';
 
 const TOOL_STATUS_LABEL: Record<ToolCallStatus, string> = {
   'awaiting-approval': 'Waiting for your approval',
@@ -51,6 +51,44 @@ export function ToolCallList({ calls, compact }: { calls: ToolCallEvent[]; compa
             </p>
           )}
         </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Image attachments carried by a user turn (US-801).
+ *
+ * A file name is chosen by whoever produced the file, so it is shown as a plain text node,
+ * never as Markdown and never as raw HTML. The image bytes themselves are not rendered:
+ * the transcript records that the turn carried images, not the pixels it sent.
+ *
+ * Exported for the rendering-safety test.
+ */
+export function MessageAttachments({
+  images,
+  compact
+}: {
+  images: ChatImage[] | undefined;
+  compact: boolean;
+}) {
+  if (!images?.length) return null;
+  return (
+    <div
+      className={clsx('flex flex-wrap justify-end gap-1.5', compact ? 'pr-9' : 'pr-11')}
+      data-testid="message-attachments"
+    >
+      <span className="sr-only">
+        {images.length === 1 ? '1 image attached' : `${images.length} images attached`}
+      </span>
+      {images.map((image, index) => (
+        <span
+          key={`${image.name}::${index}`}
+          className="flex items-center gap-1.5 rounded-lg border border-border bg-white/[0.03] px-2 py-1 text-[11px] text-content-muted"
+        >
+          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="max-w-[14rem] truncate">{image.name}</span>
+        </span>
       ))}
     </div>
   );
@@ -194,6 +232,7 @@ export function MessageList({ compact = false }: { compact?: boolean }) {
               {isLast && m.role === 'assistant' && (
                 <ToolCallList calls={toolCalls} compact={compact} />
               )}
+              <MessageAttachments images={m.images} compact={compact} />
               <Bubble
                 message={m}
                 streaming={streaming}

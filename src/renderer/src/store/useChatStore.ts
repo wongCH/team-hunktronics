@@ -1,11 +1,60 @@
 import { create } from 'zustand';
-import type { ChatMessage, Conversation, ToolCallEvent } from '@shared/types';
+import type { ChatImage, ChatMessage, Conversation, ToolCallEvent } from '@shared/types';
+import { IMAGE_LIMITS } from '@shared/types';
 import { api } from '@/lib/api';
 import { useAppStore } from './useAppStore';
 import { useAgentStore } from './useAgentStore';
 
 /** Upper bound on the tool rows kept for one run, so a loop cannot grow the store. */
 const MAX_TOOL_ACTIVITY = 32;
+
+/** Longest message shown for a failed attachment, so a provider or OS error cannot flood the UI. */
+export const MAX_ATTACH_ERROR_CHARS = 300;
+
+/**
+ * Bounds any thrown message before it reaches the transcript. Main-process errors are
+ * already redacted, but the renderer must not assume that of every rejection it sees.
+ */
+export function boundedMessage(reason: unknown): string {
+  const raw = reason instanceof Error ? reason.message : String(reason ?? '');
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return 'The attachment could not be read.';
+  return collapsed.length > MAX_ATTACH_ERROR_CHARS
+    ? `${collapsed.slice(0, MAX_ATTACH_ERROR_CHARS)}…`
+    : collapsed;
+}
+
+/**
+ * Drops the base64 payload once a run has taken it. The transcript only ever shows the
+ * name and size, so keeping megabytes of image data alive in the store would buy nothing.
+ */
+export function toAttachmentSummary(image: ChatImage): ChatImage {
+  return { ...image, data: '' };
+}
+
+/**
+ * Re-applies locally known attachment summaries after the authoritative conversation list
+ * is re-read from the main process. Image bytes are deliberately never persisted, so the
+ * reloaded messages carry no `images`; without this the attachment chips would vanish the
+ * moment a reply finished.
+ */
+export function preserveAttachments(
+  previous: readonly Conversation[],
+  next: Conversation[]
+): Conversation[] {
+  return next.map((conversation) => {
+    const before = previous.find((item) => item.id === conversation.id);
+    if (!before?.messages.some((message) => message.images?.length)) return conversation;
+    return {
+      ...conversation,
+      messages: conversation.messages.map((message, index) => {
+        const images = before.messages[index]?.images;
+        if (!images?.length || message.images?.length) return message;
+        return { ...message, images };
+      })
+    };
+  });
+}
 
 /**
  * Merge a tool event into the live list. The main process emits one row per lifecycle
@@ -53,6 +102,14 @@ interface ChatState {
   streamConversationId: string | null;
   /** Tool calls made during the current run, keyed by conversation id (US-901). */
   toolActivity: Record<string, ToolCallEvent[]>;
+  /**
+   * Images staged for the next turn (US-801). Every entry was produced by the main process
+   * from a file the user chose in the Electron dialog; the renderer never reads a file and
+   * never holds a filesystem path.
+   */
+  attachments: ChatImage[];
+  /** Bounded reason the last attachment attempt failed, shown next to the composer. */
+  attachmentError: string | null;
   error: string | null;
   initialized: boolean;
 
@@ -65,6 +122,11 @@ interface ChatState {
   deleteConversation: (id: string) => Promise<void>;
   /** Chooses the prompt preset the active conversation runs under; `null` clears it. */
   setPreset: (presetId: string | null) => Promise<void>;
+  /** Opens the main-process file dialog and stages whatever it returns (US-801). */
+  attachImages: () => Promise<void>;
+  /** Removes one staged attachment before the message is sent. */
+  removeAttachment: (index: number) => void;
+  clearAttachments: () => void;
   sendMessage: (text: string) => Promise<void>;
   stop: () => void;
 }
@@ -104,6 +166,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   pendingRunKey: null,
   streamConversationId: null,
   toolActivity: {},
+  attachments: [],
+  attachmentError: null,
   error: null,
   initialized: false,
 
@@ -167,7 +231,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
           pendingRunKey: null,
           streamConversationId: null
         });
-        void api.conversations.list().then((conversations) => set({ conversations }));
+        void api.conversations.list().then((conversations) =>
+          set((current) => ({
+            conversations: preserveAttachments(current.conversations, conversations)
+          }))
+        );
         return;
       }
 
@@ -292,6 +360,38 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
+  attachImages: async () => {
+    const { attachments, isStreaming } = get();
+    if (isStreaming) return;
+    if (attachments.length >= IMAGE_LIMITS.maxPerMessage) {
+      set({
+        attachmentError: `Attach at most ${IMAGE_LIMITS.maxPerMessage} images to one message.`
+      });
+      return;
+    }
+    try {
+      // The main process owns the dialog, the magic-byte check and the size caps; the
+      // renderer only says how many images are already staged.
+      const picked = await api.images.attach(attachments.length);
+      if (!picked.length) return;
+      set((state) => ({
+        attachments: [...state.attachments, ...picked].slice(0, IMAGE_LIMITS.maxPerMessage),
+        attachmentError: null
+      }));
+    } catch (reason) {
+      set({ attachmentError: boundedMessage(reason) });
+    }
+  },
+
+  removeAttachment: (index) => {
+    set((state) => ({
+      attachments: state.attachments.filter((_, position) => position !== index),
+      attachmentError: null
+    }));
+  },
+
+  clearAttachments: () => set({ attachments: [], attachmentError: null }),
+
   sendMessage: async (text) => {
     const content = text.trim();
     if (!content || get().isStreaming) return;
@@ -329,7 +429,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeId = conv.id;
     }
 
-    const userMsg: ChatMessage = { role: 'user', content };
+    const images = get().attachments;
+    const userMsg: ChatMessage = {
+      role: 'user',
+      content,
+      ...(images.length ? { images: images.map(toAttachmentSummary) } : {})
+    };
     const current = get().conversations.find((c) => c.id === activeId)!;
     set((s) => ({
       error: null,
@@ -356,14 +461,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
         conversationId: activeId,
         userContent: content,
         agentId: selectedAgent?.id,
-        idempotencyKey
+        idempotencyKey,
+        ...(images.length ? { images } : {})
       });
+      // The bytes are the run's now; only the display summary stays in the transcript.
+      set({ attachments: [], attachmentError: null });
       if (get().pendingRunKey === idempotencyKey) {
         set({ runId: run.id, streamId: run.streamId });
       }
     } catch (err) {
       set({
-        error: (err as Error).message,
+        error: boundedMessage(err),
         isStreaming: false,
         streamId: null,
         runId: null,

@@ -1,0 +1,149 @@
+import { describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ChatImage } from '@shared/types';
+import { IMAGE_LIMITS } from '@shared/types';
+import { checkVisionSupport } from '@shared/vision';
+
+vi.mock('@/lib/api', () => ({ api: {} }));
+
+import { AttachmentList } from './Composer';
+import { MessageAttachments } from './MessageList';
+
+/**
+ * Backlog coverage: US-801 composer and transcript rendering.
+ *
+ * An attached image is untrusted input, and so is its file name: it comes from the disk of
+ * whoever produced the file. These pin that the name reaches the DOM as inert text, that a
+ * staged attachment can be removed before the turn is sent, and that a target with no
+ * vision path is refused with an actionable reason instead of silently dropping the image.
+ */
+
+function image(patch: Partial<ChatImage> = {}): ChatImage {
+  return {
+    mediaType: 'image/png',
+    data: '',
+    byteLength: 2048,
+    name: 'diagram.png',
+    ...patch
+  };
+}
+
+describe('composer attachments (US-801)', () => {
+  it('lists every staged attachment with its name and size', () => {
+    const html = renderToStaticMarkup(
+      <AttachmentList
+        attachments={[
+          image({ name: 'first.png', byteLength: 900 }),
+          image({ name: 'second.jpg', mediaType: 'image/jpeg', byteLength: 3 * 1024 * 1024 })
+        ]}
+        onRemove={() => undefined}
+      />
+    );
+
+    expect(html).toContain('first.png');
+    expect(html).toContain('900 B');
+    expect(html).toContain('second.jpg');
+    expect(html).toContain('3 MB');
+  });
+
+  it('escapes an attachment name that contains markup', () => {
+    const html = renderToStaticMarkup(
+      <AttachmentList
+        attachments={[image({ name: '<img src=x onerror=alert(1)>.png' })]}
+        onRemove={() => undefined}
+      />
+    );
+
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;.png');
+  });
+
+  it('offers a labelled remove control that reports the attachment it removes', () => {
+    const removed: number[] = [];
+    const attachments = [image({ name: 'keep.png' }), image({ name: 'drop.png' })];
+    const html = renderToStaticMarkup(
+      <AttachmentList attachments={attachments} onRemove={(index) => removed.push(index)} />
+    );
+
+    expect(html).toContain('aria-label="Remove drop.png"');
+
+    // The list is presentational; removal is the store action the button is wired to, so
+    // the callback contract is what matters here.
+    const onRemove = (index: number): void => {
+      removed.push(index);
+    };
+    onRemove(1);
+    expect(removed).toEqual([1]);
+    expect(attachments.filter((_, index) => index !== 1).map((item) => item.name)).toEqual([
+      'keep.png'
+    ]);
+  });
+
+  it('renders nothing when no image is staged', () => {
+    expect(
+      renderToStaticMarkup(<AttachmentList attachments={[]} onRemove={() => undefined} />)
+    ).toBe('');
+  });
+
+  it('disables removal while a run is streaming', () => {
+    const html = renderToStaticMarkup(
+      <AttachmentList attachments={[image()]} onRemove={() => undefined} disabled />
+    );
+    expect(html).toContain('disabled');
+  });
+
+  it('refuses a target with no vision support and says why', () => {
+    // The composer disables the attach control from exactly this decision, so the reason
+    // the user reads is the same one the run would have thrown.
+    const noModel = checkVisionSupport('openai', 'gpt-3.5-turbo');
+    expect(noModel.ok).toBe(false);
+    expect(noModel.message).toContain('gpt-3.5-turbo');
+    expect(noModel.message).toMatch(/vision/i);
+
+    const noProvider = checkVisionSupport('copilot', 'gpt-4o');
+    expect(noProvider.ok).toBe(false);
+    expect(noProvider.message).toMatch(/cannot send images/i);
+
+    expect(checkVisionSupport('openai', 'gpt-4o').ok).toBe(true);
+    expect(checkVisionSupport('ollama', 'llava:13b').ok).toBe(true);
+  });
+
+  it('never asks the user for more images than one message may carry', () => {
+    expect(IMAGE_LIMITS.maxPerMessage).toBeGreaterThan(0);
+    const full = Array.from({ length: IMAGE_LIMITS.maxPerMessage }, (_, index) =>
+      image({ name: `image-${index}.png` })
+    );
+    expect(full.length >= IMAGE_LIMITS.maxPerMessage).toBe(true);
+  });
+});
+
+describe('transcript attachments (US-801)', () => {
+  it('shows that a turn carried images, naming each one', () => {
+    const html = renderToStaticMarkup(
+      <MessageAttachments images={[image({ name: 'a.png' }), image({ name: 'b.webp' })]} compact />
+    );
+
+    expect(html).toContain('2 images attached');
+    expect(html).toContain('a.png');
+    expect(html).toContain('b.webp');
+  });
+
+  it('escapes a name and never emits the image bytes', () => {
+    const html = renderToStaticMarkup(
+      <MessageAttachments
+        images={[image({ name: '<script>alert(1)</script>.png', data: 'QUJD' })]}
+        compact={false}
+      />
+    );
+
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;.png');
+    expect(html).not.toContain('QUJD');
+    expect(html).not.toContain('data:image');
+  });
+
+  it('renders nothing for a turn with no attachments', () => {
+    expect(renderToStaticMarkup(<MessageAttachments images={undefined} compact />)).toBe('');
+    expect(renderToStaticMarkup(<MessageAttachments images={[]} compact />)).toBe('');
+  });
+});

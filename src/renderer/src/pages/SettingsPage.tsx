@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { APP_THEMES, isAppTheme, type SkillDefinition } from '@shared/types';
+import { APP_THEMES, isAppTheme, type SkillDefinition, type UpdateStatus } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { api } from '@/lib/api';
 import { ConnectionsManager } from '@/components/ConnectionsManager';
@@ -24,6 +24,87 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
         )}
       />
     </button>
+  );
+}
+
+/**
+ * Opt-in in-app updates (US-1002).
+ *
+ * An update is remote code delivery, so the toggle is off until the user turns it on and
+ * the copy says plainly that turning it on contacts a remote server. The status line is
+ * whatever the main process reported — bounded and redacted — rendered as text, and no
+ * control here ever blocks the page on a check.
+ *
+ * Exported so the settings tests can drive it without mounting the whole page.
+ */
+export function UpdatesSettings() {
+  const settings = useAppStore((s) => s.settings);
+  const update = useAppStore((s) => s.update);
+  const updateChecking = useAppStore((s) => s.updateChecking);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const checkForUpdates = useAppStore((s) => s.checkForUpdates);
+  const restartForUpdate = useAppStore((s) => s.restartForUpdate);
+
+  return (
+    <UpdatesSettingsPanel
+      // Absent settings mean nothing has been read yet, which is not consent.
+      enabled={settings?.autoUpdateEnabled ?? false}
+      update={update}
+      checking={updateChecking}
+      onToggle={(v) => void updateSettings({ autoUpdateEnabled: v })}
+      onCheck={() => void checkForUpdates()}
+      onRestart={() => void restartForUpdate()}
+    />
+  );
+}
+
+/**
+ * Presentation for {@link UpdatesSettings}, kept prop-driven so the settings tests can
+ * render it directly. Zustand serves its *initial* snapshot during server rendering, so a
+ * store-connected component cannot be driven by `setState` under `renderToStaticMarkup`.
+ */
+export function UpdatesSettingsPanel({
+  enabled,
+  update,
+  checking,
+  onToggle,
+  onCheck,
+  onRestart
+}: {
+  enabled: boolean;
+  update: UpdateStatus | null;
+  checking: boolean;
+  onToggle: (value: boolean) => void;
+  onCheck: () => void;
+  onRestart: () => void;
+}) {
+  return (
+    <div className="panel bg-surface p-3.5 space-y-3">
+      <div className="flex items-start gap-3">
+        <Toggle on={enabled} onChange={onToggle} />
+        <div className="text-sm">
+          Check for updates automatically
+          <div className="text-[11px] text-content-faint mt-0.5 max-w-sm">
+            Off by default. When on, the app contacts a remote update server over HTTPS to ask
+            whether a newer signed release exists, downloads it in the background, and asks you
+            before restarting. Nothing is sent about you or your conversations.
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <button className="btn-outline" disabled={checking} onClick={onCheck}>
+          {checking ? 'Checking…' : 'Check now'}
+        </button>
+        {update?.state === 'downloaded' && (
+          <button className="btn-primary" onClick={onRestart}>
+            Restart and install
+          </button>
+        )}
+      </div>
+      <p role="status" className="text-[11px] text-content-faint">
+        {update ? update.message : 'Update status has not been read yet.'}
+      </p>
+    </div>
   );
 }
 
@@ -176,6 +257,11 @@ export function SettingsPage() {
                 </div>
               </div>
             </div>
+          </section>
+
+          <section>
+            <h2 className="text-sm font-semibold mb-3">Updates</h2>
+            <UpdatesSettings />
           </section>
 
           <section>

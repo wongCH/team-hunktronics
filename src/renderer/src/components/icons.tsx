@@ -29,6 +29,14 @@ export const SendIcon = (p: IconProps) => (
   </svg>
 );
 
+export const ImageIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <circle cx="8.5" cy="8.5" r="1.5" />
+    <path d="m21 15-4.5-4.5L7 20" />
+  </svg>
+);
+
 export const StopIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="6" y="6" width="12" height="12" rx="2" />

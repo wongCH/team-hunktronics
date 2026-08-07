@@ -107,12 +107,14 @@ describe('tool activity rendering (US-901)', () => {
     // Markdown is rendered with rehype-highlight for assistant prose only. Sending tool
     // text through it would let a tool result inject links, images or styled blocks.
     const source = readFileSync(join(__dirname, 'MessageList.tsx'), 'utf8');
-    const list = source.slice(
-      source.indexOf('export function ToolCallList'),
-      source.indexOf('function Bubble')
-    );
+    const start = source.indexOf('export function ToolCallList');
+    // Stop at the next top-level declaration so an unrelated component added after this
+    // one cannot drag its own doc comment into the slice.
+    const end = source.indexOf('\nfunction ', start);
+    const list = source.slice(start, end === -1 ? undefined : end);
     expect(list).toContain('{call.tool}');
     expect(list).toContain('{call.summary}');
-    expect(list).not.toContain('Markdown');
+    // The renderer is only ever invoked as JSX, so this is what must be absent.
+    expect(list).not.toContain('<Markdown');
   });
 });

@@ -6,10 +6,27 @@ import type {
   ModelInfo,
   PromptPreset,
   TestResult,
+  UpdateStatus,
   VaultStatus
 } from '@shared/types';
 import { PROVIDER_META } from '@shared/types';
 import { api } from '@/lib/api';
+
+/** Longest updater message shown, so a feed or transport error cannot flood the page. */
+export const MAX_UPDATE_MESSAGE_CHARS = 300;
+
+/**
+ * Bounds an updater message before it is rendered. The main process already redacts the
+ * feed URL and server body, so this is the renderer's own belt-and-braces limit.
+ */
+export function boundedUpdateMessage(value: unknown): string {
+  const raw = value instanceof Error ? value.message : String(value ?? '');
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return 'The update check did not report a result.';
+  return collapsed.length > MAX_UPDATE_MESSAGE_CHARS
+    ? `${collapsed.slice(0, MAX_UPDATE_MESSAGE_CHARS)}…`
+    : collapsed;
+}
 
 export type Page =
   'dashboard' | 'agents' | 'tasks' | 'chat' | 'memory' | 'operations' | 'data' | 'mcp' | 'settings';
@@ -25,6 +42,10 @@ interface AppState {
   models: ModelInfo[];
   modelsLoading: boolean;
   modelsError: string | null;
+  /** Read-only updater lifecycle (US-1002); `null` until the first status is read. */
+  update: UpdateStatus | null;
+  /** True only while a user-initiated check is in flight; the UI is never blocked on it. */
+  updateChecking: boolean;
   page: Page;
 
   loadAll: () => Promise<void>;
@@ -43,6 +64,8 @@ interface AppState {
   setActiveConnection: (id: string | null) => Promise<void>;
   setActiveModel: (model: string | null) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  checkForUpdates: () => Promise<void>;
+  restartForUpdate: () => Promise<void>;
   setPage: (page: Page) => void;
 }
 
@@ -56,6 +79,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   models: [],
   modelsLoading: false,
   modelsError: null,
+  update: null,
+  updateChecking: false,
   page: 'dashboard',
 
   loadAll: async () => {
@@ -67,6 +92,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       api.presets.list()
     ]);
     set({ vault, connections, mcpServers, settings, presets, ready: true });
+    api.updates.onStatus((status) =>
+      set({ update: { ...status, message: boundedUpdateMessage(status.message) } })
+    );
+    // Reading the status is local bookkeeping, never a network call, and startup never
+    // waits on it: the updater stays inert until the user opts in (US-1002).
+    void api.updates
+      .status()
+      .then((status) =>
+        set({ update: { ...status, message: boundedUpdateMessage(status.message) } })
+      )
+      .catch(() => undefined);
     if (settings.activeConnectionId) {
       await get().loadModels(settings.activeConnectionId);
     }
@@ -166,6 +202,42 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateSettings: async (patch) => {
     const settings = await api.settings.set(patch);
     set({ settings });
+  },
+
+  checkForUpdates: async () => {
+    if (get().updateChecking) return;
+    set({ updateChecking: true });
+    try {
+      const status = await api.updates.check();
+      set({ update: { ...status, message: boundedUpdateMessage(status.message) } });
+    } catch (reason) {
+      // A failed check is reported in place; it never throws into the page and never
+      // leaves the app in a blocked state.
+      set((state) => ({
+        update: {
+          state: 'error',
+          enabled: state.update?.enabled ?? false,
+          message: boundedUpdateMessage(reason)
+        }
+      }));
+    } finally {
+      set({ updateChecking: false });
+    }
+  },
+
+  restartForUpdate: async () => {
+    try {
+      const status = await api.updates.restart();
+      set({ update: { ...status, message: boundedUpdateMessage(status.message) } });
+    } catch (reason) {
+      set((state) => ({
+        update: {
+          state: 'error',
+          enabled: state.update?.enabled ?? false,
+          message: boundedUpdateMessage(reason)
+        }
+      }));
+    }
   },
 
   setPage: (page) => set({ page })
