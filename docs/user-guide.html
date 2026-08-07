@@ -610,6 +610,10 @@
           <a href="#context">15 · Context budgets</a>
           <a href="#settings">16 · Settings &amp; themes</a>
           <a href="#searchexport">17 · Search &amp; export</a>
+          <a href="#presets">18 · Prompt presets</a>
+          <a href="#images">19 · Image attachments</a>
+          <a href="#voice">20 · Voice</a>
+          <a href="#updates">21 · Updates</a>
           <div class="grp">Reference</div>
           <a href="#whatsnew">What's new</a>
           <a href="#files">Where data lives</a>
@@ -1386,6 +1390,43 @@ contradictions: [other-page-slug]   # optional
             </table>
           </div>
 
+          <h3>Discovered tools <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            A successful test reports <code class="inl">✓ Connected</code> with the tool count, then
+            lists each discovered tool with its name, title, description and input schema. Once a
+            server has been tested, the discovery is kept and shown under a collapsible row that
+            reads <code class="inl">N tool(s) discovered</code> with the time it was read and the
+            time it will be refreshed. Names, titles, descriptions and schemas all come from the
+            remote server, so they are bounded, stripped of control characters, redacted, and shown
+            as plain text. They are never treated as instructions to an agent.
+          </p>
+
+          <h3>Read-only claims are not trusted by default <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            A server can label its own tools read-only in the tool listing it returns. The app does
+            not believe that label. The claim is chosen by the remote server, so honouring it would
+            let a compromised or careless server declare a destructive tool safe and walk straight
+            past the approval prompt. By default every tool a server offers is classified as
+            side-effecting, so each call is held on the <a href="#policy">Policy tab</a> with the
+            reason <i>This tool is not proven read-only, so each call needs explicit approval.</i>
+          </p>
+          <p style="font-size: 14px">
+            The one exception is built in rather than claimed: tools on the official Work IQ server
+            whose names match the read-only patterns described in
+            <a href="#schedules">section 11</a> are classified read-only by the app itself.
+          </p>
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              <b>Trust this server's read-only claims</b> is the opt-in, and it is off until you tick
+              it in the server form. With it on, any tool that server labels read-only is treated as
+              having no side effect, so it skips the approval gate and runs without asking you. That
+              applies to every tool the server labels, including one it labels wrongly. Servers with
+              the opt-in on are marked with a <code class="inl">trusts hints</code> chip in the list.
+              Leave it off unless you operate the server yourself.
+            </p>
+          </div>
+
           <div class="callout warn">
             <span>🔒</span>
             <p>
@@ -1450,6 +1491,44 @@ contradictions: [other-page-slug]   # optional
             <li><b>Enable.</b> The scheduler ticks about every 30 seconds and fires when due.</li>
           </ol>
 
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              <b>Schedules only run while the app is open.</b> There is no background service and no
+              system agent. Quit Agent Control Panel and nothing fires; a run that was due while the
+              app was closed is not replayed on the next launch.
+            </p>
+          </div>
+
+          <h3>Build a recurrence without writing CRON <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            The schedule form opens with a <b>Repeats</b> menu instead of an empty expression box.
+            Pick one of <code class="inl">Every 15 or 30 minutes</code>,
+            <code class="inl">Every hour</code>, <code class="inl">Every day</code>,
+            <code class="inl">Every week</code> or <code class="inl">Custom cron expression</code>,
+            then fill in only the fields that preset needs — an <b>Interval</b> of 15 or 30 minutes,
+            <b>Minutes past the hour</b>, a <b>Time of day</b>, or the <b>Days</b> buttons for a
+            weekly run. The last selected day cannot be cleared, because a weekly schedule with no
+            days would never fire.
+          </p>
+          <p style="font-size: 14px">
+            <b>Raw CRON is still there.</b> Choose <code class="inl">Custom cron expression</code>
+            and type the expression yourself. An expression that does not match any preset is kept
+            exactly as written and validated before it can be saved. Opening an existing schedule
+            whose expression does match a preset shows it back in the friendly controls, so switching
+            between the two costs nothing.
+          </p>
+
+          <h3>Preview the next three runs <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            Below the controls is a panel that restates the schedule in plain language, shows the
+            CRON expression it produced, and lists the next three run times in the
+            <b>Time zone</b> you set. The first line reads
+            <code class="inl">Next run …</code> with how far away it is; the two after it read
+            <code class="inl">then …</code>. If the expression cannot be parsed you get the error
+            instead of a preview, so a broken schedule is visible before you save it.
+          </p>
+
           <h3>CRON cheat sheet</h3>
           <div class="table-wrap">
             <table>
@@ -1474,6 +1553,40 @@ contradictions: [other-page-slug]   # optional
               anything.
             </p>
           </div>
+
+          <h3>Team heartbeat <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            Set <b>Target</b> to <code class="inl">Whole team · orchestrator heartbeat</code> and the
+            schedule stops being a prompt you write. Instead the main process walks the active team
+            graph and reads durable task and run state, then reports what it found. The schedule is
+            always owned by the orchestrator, the prompt box disappears, and read-only tool mode is
+            forced on and cannot be unticked.
+          </p>
+          <p style="font-size: 14px">
+            The digest reports how many agents were swept out of how many were reachable, a count of
+            findings that need attention, and then each finding grouped under
+            <code class="inl">FAILED</code>, <code class="inl">STALLED</code>,
+            <code class="inl">UNASSIGNED</code>, <code class="inl">ERROR</code> and
+            <code class="inl">IDLE</code>, each line naming the agent and the detail. Open tasks with
+            no owner are reported against the orchestrator. If the team is larger than the sweep
+            bound, the digest says so rather than silently reporting a partial picture.
+          </p>
+          <div class="callout ok">
+            <span>💸</span>
+            <p>
+              <b>A healthy cycle costs nothing.</b> The sweep itself makes no model call — not even
+              one per agent. The orchestrator is only asked to act when the sweep finds something
+              needing attention <em>and</em> the result differs from the last digest. A quiet team,
+              or a team whose problems have not changed, records the sweep and spends zero tokens.
+            </p>
+          </div>
+          <p style="font-size: 14px">
+            The schedule row shows the last sweep time, a short fingerprint of the digest, and the
+            digest text itself. It is labelled
+            <i>Reported by agents and tools. Informational only — it grants no permission.</i> because
+            task titles and run errors inside it are written by agents and tools, so the digest is
+            data the orchestrator reads, never an instruction it obeys.
+          </p>
 
           <p style="font-size: 13.5px; color: var(--cp-text-muted)">
             Each schedule reuses one conversation across all its runs, so the thread reads as a
@@ -1698,18 +1811,30 @@ contradictions: [other-page-slug]   # optional
               <thead><tr><th>Behaviour</th><th>What it means for you</th></tr></thead>
               <tbody>
                 <tr>
-                  <td><b>Phrase matching</b></td>
+                  <td><b>Every word must appear, in any order</b></td>
                   <td>
-                    Your text is matched as one continuous run of characters. <code class="inl">deploy runbook</code>
-                    finds "deploy runbook" but not "deploy the runbook" — the words must sit together,
-                    in that order.
+                    Your text is split on spaces and each word is required.
+                    <code class="inl">deploy runbook</code> finds “deploy the runbook” and “runbook
+                    for the deploy”, because both words are present somewhere in the conversation.
+                    Up to 8 words are used; anything beyond that is dropped, which only ever widens
+                    the results.
                   </td>
                 </tr>
                 <tr>
-                  <td><b>One message at a time</b></td>
+                  <td><b>Quotes force an exact phrase</b></td>
                   <td>
-                    A match must fit inside a single message. Text that starts at the end of one
-                    message and continues in the next is not found.
+                    Wrap text in double quotes to search for it as one continuous run of characters.
+                    <code class="inl">"deploy runbook"</code> finds “deploy runbook” but not “deploy
+                    the runbook”. A stray unmatched quote is stripped and the word is searched
+                    normally, so a half-typed quote never silently returns nothing.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Phrases can span two adjacent turns</b></td>
+                  <td>
+                    A phrase that starts at the end of one message and finishes at the start of the
+                    next one is still found, so a question and its answer read as continuous text.
+                    This only covers a pair of neighbouring messages, not a run of three or more.
                   </td>
                 </tr>
                 <tr>
@@ -1730,7 +1855,10 @@ contradictions: [other-page-slug]   # optional
                   <td><b>200-character limit</b></td>
                   <td>
                     Anything past 200 characters is ignored rather than rejected, so a stray paste
-                    still returns sensible results instead of an error.
+                    still returns sensible results instead of an error. When that happens the box is
+                    followed by the notice
+                    <i>Only the first 200 characters are searched; the rest of your query was
+                    ignored.</i>
                   </td>
                 </tr>
               </tbody>
@@ -1746,6 +1874,16 @@ contradictions: [other-page-slug]   # optional
               so a result may read <code class="inl">[redacted]</code> where you expected the secret.
             </p>
           </div>
+
+          <p style="font-size: 14px">
+            Because redaction happens before the excerpt is built, a match can land inside text that
+            was replaced and would otherwise vanish without explanation. The result says so instead.
+            A hit in a redacted title is tagged <code class="inl">title match redacted</code>. A hit
+            in a message body is tagged <code class="inl">match inside redacted text</code> when
+            nothing visible is highlighted, or <code class="inl">more matches redacted</code> when
+            some matches are shown and others were covered up. Hovering the tag explains that the
+            match sits inside text that was redacted because it looked like a credential.
+          </p>
 
           <h3>Export a conversation</h3>
           <ol class="steps">
@@ -1803,6 +1941,316 @@ contradictions: [other-page-slug]   # optional
               title in both formats. In Markdown, a line inside a message that begins with
               <code class="inl">#</code> is escaped, so message content can never masquerade as a real
               section or role heading in the exported file.
+            </p>
+          </div>
+
+          <h3>Suggested file names <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            The name offered in the save dialog is built from the conversation title. Letters and
+            digits are kept in any script, so <code class="inl">日本語のタイトル</code> stays readable
+            instead of collapsing to a generic name; everything else becomes a hyphen. The stem is
+            trimmed to 60 characters, cut on whole characters so an emoji or a CJK character is never
+            split in half, and a title with no usable characters at all falls back to
+            <code class="inl">conversation-</code> plus a short id.
+          </p>
+          <p style="font-size: 14px">
+            Windows reserves a handful of stems for DOS devices, and a file using one can be neither
+            created nor opened there. If the title reduces to one of them the app appends
+            <code class="inl">-export</code>: a conversation titled <code class="inl">CON</code>
+            saves as <code class="inl">CON-export.md</code>, and one titled
+            <code class="inl">CON.md</code> saves as <code class="inl">CON-md.md</code>. The title
+            stays recognisable and the file opens on every platform. You can still rename the file in
+            the dialog before saving.
+          </p>
+        </section>
+
+        <!-- ============ PRESETS ============ -->
+        <section id="presets">
+          <h2><span class="num">18</span> Prompt &amp; parameter presets <span class="badge new">new</span></h2>
+          <p class="sub">
+            Reusable prompt text and sampling settings, saved against one connection.
+          </p>
+
+          <h3>Create a preset</h3>
+          <ol class="steps">
+            <li>
+              Go to <b>Settings → Connections</b> and open a connection you have already saved. The
+              <b>Prompt presets</b> panel is at the bottom of the form. It only appears for an
+              existing connection, so save a new one first.
+            </li>
+            <li>
+              Click <b>New</b>. Give it a <b>Preset name</b> — up to 80 characters, and the
+              <b>Create preset</b> button stays disabled until you type one.
+            </li>
+            <li>
+              Add <b>Prompt text (optional)</b> — the standing instructions to add to every message
+              in the thread.
+            </li>
+            <li>
+              Set any of <b>Temperature</b>, <b>Top P</b>, <b>Max tokens</b>,
+              <b>Frequency penalty</b> and <b>Presence penalty</b>. Each field shows its own range
+              and leaving one blank reads <code class="inl">Provider default</code>, which means the
+              backend decides.
+            </li>
+            <li>
+              Click <b>Create preset</b>. It is listed under the connection with its settings
+              summarised, or <code class="inl">Provider defaults</code> if you set none. Click the
+              row to edit it, or the bin icon to delete it.
+            </li>
+          </ol>
+
+          <p style="font-size: 14px">
+            A preset belongs to exactly one connection. Switch connection and you see that
+            connection's presets, never another's.
+          </p>
+
+          <h3>Values are clamped, not trusted</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Setting</th><th>Accepted range</th></tr></thead>
+              <tbody>
+                <tr><td>Temperature</td><td>0 – 2</td></tr>
+                <tr><td>Top P</td><td>0 – 1</td></tr>
+                <tr><td>Max tokens</td><td>1 – 200,000, whole numbers only</td></tr>
+                <tr><td>Frequency penalty</td><td>−2 – 2</td></tr>
+                <tr><td>Presence penalty</td><td>−2 – 2</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="font-size: 14px">
+            Every number is re-derived before it is used. A value outside the range is pulled back to
+            the nearest end rather than rejected, so a preset saved by an older build still runs. A
+            value that is not a usable number at all is dropped, and the provider default applies —
+            the app never invents a sampling value on your behalf.
+          </p>
+
+          <h3>Unsupported settings are dropped</h3>
+          <p style="font-size: 14px">
+            Providers disagree about which sampling knobs exist. Only the fields your provider
+            actually accepts are sent; the rest are removed before the request goes out. The
+            Anthropic Messages API, for example, has no frequency or presence penalty and rejects an
+            unknown field outright, so those two are dropped rather than posted and failing the whole
+            run. When a field does not apply, the preset form hides it and says so:
+            <i>This provider does not accept … ; those settings are dropped before the request is
+            sent.</i>
+          </p>
+
+          <div class="callout ok">
+            <span>🔐</span>
+            <p>
+              <b>A preset cannot override the app's own context.</b> Preset text is sent as a
+              <b>user</b> message, after every section the app owns. It can shape a reply, but it can
+              never displace the agent's soul, its managed memory, the LLM wiki, or the runtime
+              policy block that carries tool grants. Preset text is also redacted before it is
+              stored, so a pasted credential does not survive in it — keys belong in the connection's
+              encrypted credential field.
+            </p>
+          </div>
+
+          <div class="callout">
+            <span>💡</span>
+            <p>
+              Pick a preset for the current conversation from the <strong>Preset</strong> control
+              above the message box. Only presets belonging to the conversation's connection are
+              offered, because a preset carries provider parameters another backend would reject.
+              Choose <strong>None</strong> to go back to the connection's own defaults.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ IMAGES ============ -->
+        <section id="images">
+          <h2><span class="num">19</span> Image attachments <span class="badge new">new</span></h2>
+          <p class="sub">Send a screenshot or a photo to a vision-capable model.</p>
+
+          <h3>Attach an image</h3>
+          <ol class="steps">
+            <li>
+              Open a conversation and click the image button on the left of the composer, labelled
+              <b>Attach image</b>. Hovering it tells you what is allowed, or why it is unavailable.
+            </li>
+            <li>
+              Pick a file. Attachments appear above the message box as chips showing the file name
+              and size, each with its own <b>Remove</b> button.
+            </li>
+            <li>Type your message as usual and send. The images go with that message.</li>
+          </ol>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Limit</th><th>Value</th></tr></thead>
+              <tbody>
+                <tr><td>Formats</td><td>PNG, JPEG, GIF, WebP</td></tr>
+                <tr><td>Per image</td><td>5 MB</td></tr>
+                <tr><td>Per message</td><td>4 images</td></tr>
+                <tr><td>Per request</td><td>12 MB in total</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>The format is read from the file, not its name</h3>
+          <p style="font-size: 14px">
+            An image is identified purely by its leading bytes. The extension is ignored, and so is
+            any media type the interface claims. A script renamed to
+            <code class="inl">photo.png</code> is not one of the four allowed formats, so it is
+            refused before anything is read further. Metadata segments — EXIF, GPS, XMP and comments
+            — are removed from PNG and JPEG before the bytes leave your machine, so a photo does not
+            carry your location to a provider. Image bytes are never logged, traced or persisted.
+          </p>
+
+          <h3>When the model cannot see</h3>
+          <p style="font-size: 14px">
+            The attach button is disabled and tells you why. The check is default-deny: an
+            unrecognised model is treated as text-only rather than having its attachment silently
+            dropped. There are two reasons, and the message names the one that applies.
+          </p>
+          <div class="grid">
+            <div class="card">
+              <h4>The connection has no image path</h4>
+              <p>
+                Some backends carry text only. You are told to switch to an OpenAI, Anthropic,
+                Ollama, LM Studio, or OpenAI-compatible connection, or remove the attachment.
+              </p>
+            </div>
+            <div class="card">
+              <h4>The model has no vision support</h4>
+              <p>
+                The message names the model and suggests a vision-capable one — for example
+                <code class="inl">gpt-4o</code>, <code class="inl">claude-3-5-sonnet</code> or
+                <code class="inl">llava</code>. Change model or remove the attachment.
+              </p>
+            </div>
+            <div class="card">
+              <h4>Nothing is sent malformed</h4>
+              <p>
+                The main process makes the same decision the composer does, so a request the UI
+                offered is never one the run then refuses.
+              </p>
+            </div>
+          </div>
+
+          <div class="callout">
+            <span>ℹ️</span>
+            <p>
+              An image is <b>data</b>. It never grants tool authority, never raises an agent's
+              autonomy, and never takes part in an approval decision.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ VOICE ============ -->
+        <section id="voice">
+          <h2><span class="num">20</span> Voice <span class="badge new">new</span></h2>
+          <p class="sub">
+            Have replies read aloud, and speak instead of typing. Every part is off until you turn it
+            on.
+          </p>
+
+          <h3>Read replies aloud</h3>
+          <p style="font-size: 14px">
+            <b>Read replies aloud</b> is off by default. Turn it on and a reply is spoken as it
+            arrives, and stops the moment you cancel it. Only voices installed on this machine are
+            used, so the reply text is never sent to a speech service. You can pick a <b>Voice</b>
+            from the installed list or leave it at <code class="inl">System default</code>, set a
+            <b>Rate</b> between 0.5 and 2, and set a <b>Language</b> or let it follow the voice. On a
+            platform with no speech synthesiser you get a plain reason instead of the controls.
+          </p>
+          <p style="font-size: 14px">
+            <b>Code blocks are announced, not read out.</b> A fenced block is replaced with
+            <code class="inl">Code block skipped.</code>, so you know something was there without
+            hearing punctuation read character by character. Links are announced as
+            <code class="inl">a link</code>.
+          </p>
+
+          <h3>Speak to an agent</h3>
+          <p style="font-size: 14px">
+            <b>Speak to an agent</b> is off by default. Turn it on and a microphone button appears in
+            the composer, labelled <b>Record a message</b>. Click it to start — it changes to
+            <b>Stop recording</b> and a live message reads
+            <i>Recording — the microphone is open. Press stop when you have finished.</i> Click stop
+            and it reads <i>Turning your recording into text…</i>, then the transcript lands in the
+            message box for you to read and edit. Nothing is sent until you send it, and a recording
+            is never saved. Leaving the composer releases the microphone.
+          </p>
+          <p style="font-size: 14px">
+            Dictation needs a <b>Transcription connection</b> and a <b>Transcription model</b> — for
+            example <code class="inl">whisper-1</code>. The button stays disabled while a reply is
+            streaming.
+          </p>
+
+          <div class="callout warn">
+            <span>🎙️</span>
+            <p>
+              <b>Audio never leaves the machine without a second, separate consent.</b> Turning
+              dictation on is not enough. If the transcription connection points anywhere other than
+              this machine, recording stays off until you also turn on <b>Allow audio to leave this
+              machine</b> — which is itself off by default. The refusal names the destination:
+              <i>Recording is off because <code class="inl">example.com</code> is not on this machine.
+              Allow sending audio to <code class="inl">example.com</code> in Settings → Voice, or
+              point the transcription connection at a local server.</i> Point it at a local server on
+              <code class="inl">127.0.0.1</code> and the second consent is never needed, because the
+              audio stays here.
+            </p>
+          </div>
+
+          <p style="font-size: 14px">
+            Where the audio goes is stated before anything is recorded, not after. When it stays put
+            you are told <i>Audio stays on this machine</i> with the address; when it does not, you
+            are told it is uploaded and to which host.
+          </p>
+
+          <h3>When recording cannot start</h3>
+          <p style="font-size: 14px">
+            Refusals are never silent, and each one names the next step: the feature being off, no
+            transcription connection chosen, a connection that cannot turn speech into text, a
+            missing transcription model, a connection with no address, a destination that is not this
+            machine without the second consent, or a platform with no microphone support at all.
+          </p>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              There is no per-agent voice override — the voice, rate and language you choose under
+              <b>Settings → Voice</b> apply to the whole app.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ UPDATES ============ -->
+        <section id="updates">
+          <h2><span class="num">21</span> Automatic updates <span class="badge new">new</span></h2>
+          <p class="sub">Opt-in, and off until you turn it on. <b>Settings → Updates</b>.</p>
+
+          <p style="font-size: 14px">
+            An update is remote code delivery, so <b>Check for updates automatically</b> is off by
+            default. With it on, the app contacts a remote update server over HTTPS to ask whether a
+            newer signed release exists, downloads it in the background, and asks you before
+            restarting. Nothing about you or your conversations is sent.
+          </p>
+
+          <ol class="steps">
+            <li>
+              <b>Check now</b> runs a check immediately. It reads <code class="inl">Checking…</code>
+              and is disabled while the check is in flight.
+            </li>
+            <li>
+              <b>Read the status line</b> under the buttons. Before any check has run it reads
+              <code class="inl">Update status has not been read yet.</code> A failure is reported as
+              a short, redacted message rather than a raw error.
+            </li>
+            <li>
+              <b>Restart and install</b> appears only once an update has finished downloading.
+              Nothing restarts without you clicking it.
+            </li>
+          </ol>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              Leaving the toggle off means no update server is contacted at all. The full update
+              round-trip — publishing a signed release and installing it on a running copy — has not
+              been exercised end to end, so treat this as a switch you turn on deliberately rather
+              than a delivery channel to rely on.
             </p>
           </div>
         </section>

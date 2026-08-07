@@ -506,6 +506,11 @@ export function SettingsPage() {
           </section>
 
           <section>
+            <h2 className="text-sm font-semibold mb-3">Voice</h2>
+            <VoiceSettings />
+          </section>
+
+          <section>
             <h2 className="text-sm font-semibold mb-3">Updates</h2>
             <UpdatesSettings />
           </section>

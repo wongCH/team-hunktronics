@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import type { ChatImage } from '@shared/types';
+import type { ChatImage, PromptPreset } from '@shared/types';
 import { IMAGE_LIMITS } from '@shared/types';
 import { checkVisionSupport } from '@shared/vision';
 import {
@@ -68,6 +68,50 @@ export function AttachmentList({
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Preset picker for the active conversation (US-601).
+ *
+ * Only the selected connection's presets are offered, because a preset carries provider
+ * parameters that another backend would reject. A preset name is user-authored text and is
+ * rendered as a plain text node.
+ *
+ * Exported so the rendering test can drive it without the store.
+ */
+export function PresetPicker({
+  presets,
+  activeId,
+  disabled = false,
+  onSelect
+}: {
+  presets: PromptPreset[];
+  activeId: string | null;
+  disabled?: boolean;
+  onSelect: (id: string | null) => void;
+}) {
+  if (!presets.length) return null;
+  return (
+    <div className="flex items-center gap-2 px-1 pb-1.5" data-testid="composer-presets">
+      <label className="text-[11px] text-content-faint" htmlFor="acp-composer-preset">
+        Preset
+      </label>
+      <select
+        id="acp-composer-preset"
+        className="field !py-1 !text-[11px] max-w-[16rem]"
+        value={activeId ?? ''}
+        disabled={disabled}
+        onChange={(event) => onSelect(event.target.value || null)}
+      >
+        <option value="">None</option>
+        {presets.map((preset) => (
+          <option key={preset.id} value={preset.id}>
+            {preset.name}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -357,6 +401,12 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     >
       <div className="max-w-3xl mx-auto">
         <div className="panel bg-overlay p-2 transition-all focus-within:border-neon/60 focus-within:shadow-neon-sm">
+          <PresetPicker
+            presets={available}
+            activeId={activePreset?.id ?? null}
+            disabled={isStreaming}
+            onSelect={(id) => void setPreset(id)}
+          />
           <AttachmentList
             attachments={attachments}
             onRemove={removeAttachment}
