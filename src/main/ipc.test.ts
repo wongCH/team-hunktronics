@@ -97,7 +97,15 @@ class FakeStore {
     activeModel: null,
     llmWikiPath: null,
     githubClientId: 'Iv1.default',
-    autoUpdateEnabled: false
+    autoUpdateEnabled: false,
+    speakRepliesEnabled: false,
+    speechVoiceUri: null,
+    speechRate: 1,
+    speechLang: null,
+    voiceInputEnabled: false,
+    voiceConnectionId: null,
+    voiceModel: null,
+    voiceRemoteAudioAllowed: false
   };
   async listConnections() {
     return this.connections;

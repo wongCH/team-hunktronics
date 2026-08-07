@@ -53,6 +53,7 @@ import type {
   TestResult,
   UpdateStatus,
   VaultStatus,
+  VoiceTranscript,
   AgentConfig
 } from '@shared/types';
 
@@ -107,6 +108,20 @@ const api = {
      */
     attach: (attached: number): Promise<ChatImage[]> =>
       ipcRenderer.invoke(IPC.imagesAttach, attached)
+  },
+  voice: {
+    /**
+     * Sends one recorded dictation turn for transcription (US-1501). The renderer supplies
+     * the audio it just captured and nothing else — which connection may receive it, and
+     * whether audio may leave the machine at all, are decided in the main process.
+     */
+    transcribe: (request: {
+      connectionId: string;
+      model: string;
+      mediaType: string;
+      data: string;
+      byteLength: number;
+    }): Promise<VoiceTranscript> => ipcRenderer.invoke(IPC.voiceTranscribe, request)
   },
   updates: {
     status: (): Promise<UpdateStatus> => ipcRenderer.invoke(IPC.updatesStatus),

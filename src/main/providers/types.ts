@@ -40,11 +40,34 @@ export interface StreamOptions {
   tools?: NativeToolSpec[];
 }
 
+/**
+ * One recorded dictation turn handed to a provider (US-1501). The bytes exist only for the
+ * duration of the call: no provider writes them, caches them, or logs them.
+ */
+export interface TranscriptionAudio {
+  /** Container mime type, already checked against the shared allow-list. */
+  mediaType: string;
+  /** File name used for the upload part. Derived from the container, never from the user. */
+  fileName: string;
+  bytes: Uint8Array;
+}
+
 export interface Provider {
   readonly type: ProviderType;
   /** True when `streamChat` can advertise `options.tools` through the provider's own API. */
   readonly supportsNativeTools?: boolean;
   listModels(ctx: ProviderContext): Promise<ModelInfo[]>;
+  /**
+   * Turns speech into text. Optional: a provider that has no transcription endpoint simply
+   * does not implement it, and the caller refuses the request with an actionable reason
+   * rather than sending audio somewhere that cannot use it.
+   */
+  transcribe?(
+    ctx: ProviderContext,
+    model: string,
+    audio: TranscriptionAudio,
+    signal: AbortSignal
+  ): Promise<string>;
   streamChat(
     ctx: ProviderContext,
     model: string,

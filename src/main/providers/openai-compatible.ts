@@ -1,8 +1,15 @@
 import type { ChatMessage, ChatParams, ModelInfo, ProviderType } from '@shared/types';
-import type { Provider, ProviderContext, StreamCallbacks, StreamOptions } from './types';
+import type {
+  Provider,
+  ProviderContext,
+  StreamCallbacks,
+  StreamOptions,
+  TranscriptionAudio
+} from './types';
 import { trimUrl } from './types';
 import { httpError, streamSSE } from './stream';
 import { OpenAIToolCallAccumulator, toOpenAITools } from './toolCalls';
+import { readBoundedText, redact } from '../mcpService';
 
 export interface OpenAICompatOptions {
   baseUrl: string;
@@ -251,6 +258,56 @@ export class OpenAICompatibleProvider implements Provider {
 
   listModels(ctx: ProviderContext): Promise<ModelInfo[]> {
     return openaiListModels(this.opts(ctx));
+  }
+
+  /**
+   * OpenAI-shaped `/audio/transcriptions` (US-1501). This is the same credentialed
+   * connection the user already configured — no new integration and no second key — and it
+   * is what lets a transcription server on this machine keep the audio here.
+   *
+   * The response is read with a hard ceiling and returned as raw text; redaction and the
+   * transcript bound are applied by the caller, so one implementation owns both.
+   */
+  async transcribe(
+    ctx: ProviderContext,
+    model: string,
+    audio: TranscriptionAudio,
+    signal: AbortSignal
+  ): Promise<string> {
+    const { baseUrl, headers } = this.opts(ctx);
+    const form = new FormData();
+    form.append('model', model);
+    form.append('response_format', 'text');
+    // `Uint8Array<ArrayBufferLike>` is not a `BlobPart`, because the buffer could in
+    // principle be shared; the recorder never produces one, so copy into a plain buffer.
+    const bytes = new Uint8Array(audio.bytes);
+    form.append(
+      'file',
+      new Blob([bytes.buffer as ArrayBuffer], { type: audio.mediaType }),
+      audio.fileName
+    );
+    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+      method: 'POST',
+      headers,
+      body: form,
+      signal
+    });
+    const body = await readBoundedText(res);
+    if (!res.ok) {
+      throw new Error(`Transcription failed (${res.status}). ${redact(body).slice(0, 300)}`.trim());
+    }
+    // `response_format=text` returns a bare string, but a compatible server may still
+    // answer with the JSON shape, so both are accepted rather than one being assumed.
+    const trimmed = body.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as { text?: unknown };
+        if (typeof parsed.text === 'string') return parsed.text;
+      } catch {
+        // Fall through: an unparseable body is treated as the transcript itself.
+      }
+    }
+    return trimmed;
   }
 
   streamChat(

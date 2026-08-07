@@ -68,7 +68,15 @@ beforeEach(() => {
       activeModel: 'gpt-4o',
       llmWikiPath: null,
       githubClientId: '',
-      autoUpdateEnabled: false
+      autoUpdateEnabled: false,
+      speakRepliesEnabled: false,
+      speechVoiceUri: null,
+      speechRate: 1,
+      speechLang: null,
+      voiceInputEnabled: false,
+      voiceConnectionId: null,
+      voiceModel: null,
+      voiceRemoteAudioAllowed: false
     }
   });
   useChatStore.setState({

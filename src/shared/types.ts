@@ -929,6 +929,43 @@ export interface AppSettings {
    * delivery, so nothing is fetched until the user asks for it.
    */
   autoUpdateEnabled: boolean;
+
+  /**
+   * Opt-in spoken replies (US-1502). Defaults to false: nothing is ever read aloud until
+   * the user asks for it, because sound leaves the screen and reaches whoever is nearby.
+   */
+  speakRepliesEnabled: boolean;
+  /** Chosen synthesiser voice URI, or null for the platform default. */
+  speechVoiceUri: string | null;
+  /** Speaking rate, clamped to {@link SPEECH_RATE} before use. */
+  speechRate: number;
+  /** BCP-47 language tag for synthesis, or null to follow the voice. */
+  speechLang: string | null;
+
+  /**
+   * Opt-in push-to-talk dictation (US-1501). Defaults to false: the microphone is never
+   * opened, and permission is never requested, until the user asks for it.
+   */
+  voiceInputEnabled: boolean;
+  /** Connection used to turn speech into text. Null means dictation is unavailable. */
+  voiceConnectionId: string | null;
+  /** Transcription model on that connection, e.g. `whisper-1`. */
+  voiceModel: string | null;
+  /**
+   * A SECOND, separate consent: allows audio to be uploaded when the transcription
+   * endpoint is not this machine. Defaults to false, so a remote endpoint refuses to
+   * record rather than quietly shipping a recording off the device.
+   */
+  voiceRemoteAudioAllowed: boolean;
+}
+
+/** Result of one dictation turn (US-1501). The text is already redacted and bounded. */
+export interface VoiceTranscript {
+  ok: boolean;
+  /** Redacted transcript, empty when `ok` is false. Never raw audio, never a file path. */
+  text: string;
+  /** Where the audio went, or why nothing happened. Safe to show verbatim. */
+  message: string;
 }
 
 /** Lifecycle of the in-app updater, surfaced read-only to the renderer (US-1002). */
@@ -1150,6 +1187,11 @@ export interface AgentConfig {
   /** Ordered skill ids the agent runs as a chain. */
   skills: string[];
   autonomy: AgentAutonomy;
+  /**
+   * Per-agent synthesiser voice URI that overrides the global choice (US-1502). Null or
+   * absent means this agent is read in the voice chosen in Settings.
+   */
+  voiceUri?: string | null;
   /** Derived direct-report ids retained for renderer compatibility. */
   delegatesTo: string[];
   /** Soft-delete flag — archived agents show in the "Removed" list. */

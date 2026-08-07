@@ -35,7 +35,8 @@ import type {
   TaskStatus,
   ToolActionRequest,
   ToolEvidence,
-  TestResult
+  TestResult,
+  VoiceTranscript
 } from '@shared/types';
 import { AGENT_ICONS, IMAGE_LIMITS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '@shared/types';
@@ -61,10 +62,18 @@ import {
   isCatalogExpired,
   toToolCatalog,
   testMcpServer,
-  McpHub
+  McpHub,
+  redact
 } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
 import { normalizeImages, readImageAttachment } from './imageAttachments';
+import { boundTranscript, validateTranscriptionRequest } from './transcription';
+import {
+  SPEECH_RATE,
+  audioFileExtension,
+  checkTranscriptionSupport,
+  clampSpeechRate
+} from '@shared/voice';
 import {
   resolveUpdatePolicy,
   UpdateService,
@@ -758,6 +767,12 @@ export function registerIpc({
         ? value.skills.filter((item): item is string => typeof item === 'string').slice(0, 100)
         : [],
       autonomy: value.autonomy,
+      // A voice URI is an opaque platform identifier, so it is length-bounded rather than
+      // pattern-matched; an unknown one simply falls back to the default voice.
+      voiceUri:
+        typeof value.voiceUri === 'string' && value.voiceUri.trim()
+          ? value.voiceUri.trim().slice(0, 200)
+          : null,
       delegatesTo: [],
       archived: value.archived === true,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
@@ -1848,6 +1863,76 @@ export function registerIpc({
     return normalizeImages(read);
   });
 
+  // ---- Spoken input (US-1501) ----
+  /**
+   * Turns one recorded dictation turn into text.
+   *
+   * Every gate is re-decided here, never trusted from the renderer: the feature must be on,
+   * the connection must be one that can transcribe, and when its endpoint is not this
+   * machine the separate "send audio off the device" consent must be present. A refusal
+   * names the next step instead of silently doing nothing, and the transcript comes back
+   * redacted and bounded so a spoken credential never reaches the composer or the store.
+   */
+  ipcMain.handle(IPC.voiceTranscribe, async (_e, input: unknown): Promise<VoiceTranscript> => {
+    const request = validateTranscriptionRequest(input);
+    const settings = await store.getSettings();
+    const connection = await store.getConnection(request.connectionId);
+    const support = checkTranscriptionSupport({
+      enabled: settings.voiceInputEnabled,
+      providerType: connection?.providerType ?? null,
+      connectionName: connection?.label ?? null,
+      baseUrl: connection?.baseUrl ?? null,
+      model: request.model,
+      allowRemoteAudio: settings.voiceRemoteAudioAllowed
+    });
+    if (!connection) {
+      return { ok: false, text: '', message: 'That transcription connection no longer exists.' };
+    }
+    if (!support.ok) return { ok: false, text: '', message: support.message };
+
+    const provider = getProvider(connection.providerType);
+    if (!provider.transcribe) {
+      return {
+        ok: false,
+        text: '',
+        message: `${connection.label} cannot turn speech into text. Choose an OpenAI-compatible connection in Settings → Voice.`
+      };
+    }
+    const ctx: ProviderContext = {
+      baseUrl: connection.baseUrl,
+      apiKey: connection.hasKey ? await vault.getSecret(connection.id) : null
+    };
+    const controller = new AbortController();
+    try {
+      const raw = await provider.transcribe(
+        ctx,
+        request.model,
+        {
+          mediaType: request.mediaType,
+          fileName: `dictation.${audioFileExtension(request.mediaType)}`,
+          bytes: Buffer.from(request.data, 'base64')
+        },
+        controller.signal
+      );
+      const text = boundTranscript(raw);
+      if (!text) {
+        return { ok: false, text: '', message: 'Nothing was recognised in that recording.' };
+      }
+      return { ok: true, text, message: support.message };
+    } catch (err) {
+      // The reason is redacted and bounded: an endpoint error can echo a URL or a header.
+      const reason = redact((err as Error).message ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 300);
+      return {
+        ok: false,
+        text: '',
+        message: reason ? `Transcription failed. ${reason}` : 'Transcription failed.'
+      };
+    }
+  });
+
   // ---- In-app updates (US-1002) ----
   const updateService = new UpdateService({
     getPolicy: async () =>
@@ -1877,8 +1962,9 @@ export function registerIpc({
   // ---- Settings ----
   /**
    * The renderer may propose preferences, never authority. `llmWikiPath` is owned by the
-   * llm-wiki handlers and is dropped here, and `autoUpdateEnabled` must be an explicit
-   * boolean so a truthy string can never opt a user into remote code delivery (US-1002).
+   * llm-wiki handlers and is dropped here; `autoUpdateEnabled` and every voice consent must
+   * be an explicit boolean so a truthy string can never opt a user into remote code
+   * delivery (US-1002), into being listened to, or into uploading audio (US-1501/US-1502).
    */
   function validateSettingsPatch(input: unknown): Partial<AppSettings> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -1891,6 +1977,37 @@ export function registerIpc({
     }
     if (patch.experimentalCopilot !== undefined && typeof patch.experimentalCopilot !== 'boolean') {
       throw new Error('The experimental Copilot backend must be turned on or off explicitly.');
+    }
+    const consents = [
+      ['speakRepliesEnabled', 'Reading replies aloud'],
+      ['voiceInputEnabled', 'Speaking to an agent'],
+      ['voiceRemoteAudioAllowed', 'Sending audio off this machine']
+    ] as const;
+    for (const [key, label] of consents) {
+      if (patch[key] !== undefined && typeof patch[key] !== 'boolean') {
+        throw new Error(`${label} must be turned on or off explicitly.`);
+      }
+    }
+    if (patch.speechRate !== undefined) {
+      if (typeof patch.speechRate !== 'number' || !Number.isFinite(patch.speechRate)) {
+        throw new Error(
+          `A speaking rate must be a number between ${SPEECH_RATE.min} and ${SPEECH_RATE.max}.`
+        );
+      }
+      patch.speechRate = clampSpeechRate(patch.speechRate);
+    }
+    for (const key of [
+      'speechVoiceUri',
+      'speechLang',
+      'voiceConnectionId',
+      'voiceModel'
+    ] as const) {
+      const value = patch[key];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'string' || value.length > 200) {
+        throw new Error('Invalid voice setting.');
+      }
+      patch[key] = value.trim() || null;
     }
     return patch;
   }

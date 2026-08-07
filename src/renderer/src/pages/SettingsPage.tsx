@@ -1,6 +1,21 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { APP_THEMES, isAppTheme, type SkillDefinition, type UpdateStatus } from '@shared/types';
+import {
+  APP_THEMES,
+  isAppTheme,
+  type AppSettings,
+  type ConnectionConfig,
+  type SkillDefinition,
+  type UpdateStatus
+} from '@shared/types';
+import {
+  SPEECH_RATE,
+  checkTranscriptionSupport,
+  clampSpeechRate,
+  describeAudioDestination,
+  type TranscriptionSupport
+} from '@shared/voice';
+import { getSpeechReader, type SpeechVoiceLike } from '@/lib/speech';
 import { useAppStore } from '@/store/useAppStore';
 import { api } from '@/lib/api';
 import { ConnectionsManager } from '@/components/ConnectionsManager';
@@ -104,6 +119,237 @@ export function UpdatesSettingsPanel({
       <p role="status" className="text-[11px] text-content-faint">
         {update ? update.message : 'Update status has not been read yet.'}
       </p>
+    </div>
+  );
+}
+
+/**
+ * Voice preferences (US-1501/US-1502).
+ *
+ * Both directions are consent-gated and both are off until the user turns them on: nothing
+ * is read aloud, and no microphone is opened, by default. Sending audio off this machine is
+ * a SECOND, separate consent, and the copy always names the exact host that would receive
+ * it — so the page never leaves "does my audio leave the device?" ambiguous.
+ *
+ * Exported so the settings tests can drive it without mounting the whole page.
+ */
+export function VoiceSettings() {
+  const settings = useAppStore((s) => s.settings);
+  const connections = useAppStore((s) => s.connections);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const [voices, setVoices] = useState<SpeechVoiceLike[]>([]);
+  const [synthesisReason, setSynthesisReason] = useState<string | null>(null);
+
+  // The voice list is read once the renderer exists; a platform with no synthesiser simply
+  // reports why instead of failing.
+  useEffect(() => {
+    const reader = getSpeechReader();
+    setVoices(reader.voices());
+    setSynthesisReason(reader.unavailableReason());
+  }, []);
+
+  const connection = connections.find((item) => item.id === settings?.voiceConnectionId) ?? null;
+  const support = checkTranscriptionSupport({
+    // Absent settings mean nothing has been read yet, which is not consent.
+    enabled: settings?.voiceInputEnabled ?? false,
+    providerType: connection?.providerType ?? null,
+    connectionName: connection?.label ?? null,
+    baseUrl: connection?.baseUrl ?? null,
+    model: settings?.voiceModel ?? null,
+    allowRemoteAudio: settings?.voiceRemoteAudioAllowed ?? false
+  });
+
+  return (
+    <VoiceSettingsPanel
+      speakReplies={settings?.speakRepliesEnabled ?? false}
+      voiceUri={settings?.speechVoiceUri ?? null}
+      rate={settings?.speechRate ?? SPEECH_RATE.default}
+      lang={settings?.speechLang ?? ''}
+      voices={voices}
+      synthesisReason={synthesisReason}
+      voiceInput={settings?.voiceInputEnabled ?? false}
+      allowRemoteAudio={settings?.voiceRemoteAudioAllowed ?? false}
+      connectionId={settings?.voiceConnectionId ?? null}
+      model={settings?.voiceModel ?? ''}
+      connections={connections}
+      support={support}
+      onChange={(patch) => void updateSettings(patch)}
+    />
+  );
+}
+
+/**
+ * Presentation for {@link VoiceSettings}, kept prop-driven for the same reason
+ * {@link UpdatesSettingsPanel} is: zustand serves its *initial* snapshot during server
+ * rendering, so a store-connected component cannot be driven by `setState` in a test.
+ */
+export function VoiceSettingsPanel({
+  speakReplies,
+  voiceUri,
+  rate,
+  lang,
+  voices,
+  synthesisReason,
+  voiceInput,
+  allowRemoteAudio,
+  connectionId,
+  model,
+  connections,
+  support,
+  onChange
+}: {
+  speakReplies: boolean;
+  voiceUri: string | null;
+  rate: number;
+  lang: string;
+  voices: SpeechVoiceLike[];
+  synthesisReason: string | null;
+  voiceInput: boolean;
+  allowRemoteAudio: boolean;
+  connectionId: string | null;
+  model: string;
+  connections: ConnectionConfig[];
+  support: TranscriptionSupport;
+  onChange: (patch: Partial<AppSettings>) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="panel bg-surface p-3.5 space-y-3">
+        <div className="flex items-start gap-3">
+          <Toggle on={speakReplies} onChange={(v) => onChange({ speakRepliesEnabled: v })} />
+          <div className="text-sm">
+            Read replies aloud
+            <div className="text-[11px] text-content-faint mt-0.5 max-w-sm">
+              Off by default. When on, a reply is spoken as it arrives and stops the moment you
+              cancel it. Only voices installed on this machine are used, so the reply text is never
+              sent to a speech service. Code blocks are announced, not read out.
+            </div>
+          </div>
+        </div>
+        {synthesisReason ? (
+          <p role="status" className="text-[11px] text-amber-300">
+            {synthesisReason}
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="label" htmlFor="speech-voice">
+                Voice
+              </label>
+              <select
+                id="speech-voice"
+                className="field cursor-pointer"
+                value={voiceUri ?? ''}
+                onChange={(event) =>
+                  onChange({ speechVoiceUri: event.currentTarget.value || null })
+                }
+              >
+                <option value="">System default</option>
+                {voices.map((voice) => (
+                  <option key={voice.voiceURI} value={voice.voiceURI}>
+                    {voice.name} · {voice.lang}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="speech-rate">
+                Rate
+              </label>
+              <input
+                id="speech-rate"
+                className="field"
+                type="number"
+                step={0.1}
+                min={SPEECH_RATE.min}
+                max={SPEECH_RATE.max}
+                value={rate}
+                onChange={(event) =>
+                  onChange({ speechRate: clampSpeechRate(Number(event.currentTarget.value)) })
+                }
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="speech-lang">
+                Language
+              </label>
+              <input
+                id="speech-lang"
+                className="field"
+                placeholder="Follow the voice"
+                value={lang}
+                onChange={(event) => onChange({ speechLang: event.currentTarget.value || null })}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="panel bg-surface p-3.5 space-y-3">
+        <div className="flex items-start gap-3">
+          <Toggle on={voiceInput} onChange={(v) => onChange({ voiceInputEnabled: v })} />
+          <div className="text-sm">
+            Speak to an agent
+            <div className="text-[11px] text-content-faint mt-0.5 max-w-sm">
+              Off by default. When on, a push-to-talk control appears in the composer. The
+              microphone is only open while you hold it, a recording is never saved, and the
+              transcript lands in the composer for you to read and edit before it is sent.
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor="voice-connection">
+              Transcription connection
+            </label>
+            <select
+              id="voice-connection"
+              className="field cursor-pointer"
+              value={connectionId ?? ''}
+              onChange={(event) =>
+                onChange({ voiceConnectionId: event.currentTarget.value || null })
+              }
+            >
+              <option value="">None</option>
+              {connections.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="voice-model">
+              Transcription model
+            </label>
+            <input
+              id="voice-model"
+              className="field"
+              placeholder="whisper-1"
+              value={model}
+              onChange={(event) => onChange({ voiceModel: event.currentTarget.value || null })}
+            />
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <Toggle
+            on={allowRemoteAudio}
+            onChange={(v) => onChange({ voiceRemoteAudioAllowed: v })}
+          />
+          <div className="text-sm">
+            Allow audio to leave this machine
+            <div className="text-[11px] text-content-faint mt-0.5 max-w-sm">
+              Off by default. Leave it off and recording only works when the transcription
+              connection points at this machine — for example a local server on
+              <span className="font-mono"> 127.0.0.1</span>. Turn it on and your recorded audio is
+              uploaded to that connection to be turned into text.
+            </div>
+          </div>
+        </div>
+        <p role="status" className="text-[11px] text-content-faint">
+          {describeAudioDestination(support)} {support.ok ? '' : support.message}
+        </p>
+      </div>
     </div>
   );
 }

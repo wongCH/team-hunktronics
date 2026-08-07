@@ -36,7 +36,15 @@ const settings: AppSettings = {
   activeModel: 'gpt-4o',
   llmWikiPath: null,
   githubClientId: 'client-id',
-  autoUpdateEnabled: false
+  autoUpdateEnabled: false,
+  speakRepliesEnabled: false,
+  speechVoiceUri: null,
+  speechRate: 1,
+  speechLang: null,
+  voiceInputEnabled: false,
+  voiceConnectionId: null,
+  voiceModel: null,
+  voiceRemoteAudioAllowed: false
 };
 
 function connection(id: string, overrides: Partial<ConnectionConfig> = {}): ConnectionConfig {

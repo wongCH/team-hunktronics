@@ -92,6 +92,8 @@ export const IPC = {
   approvalsList: 'approvals:list',
   approvalsDecide: 'approvals:decide',
   localDataQuery: 'localData:query',
+  /** Turns one recorded dictation turn into redacted text (US-1501). */
+  voiceTranscribe: 'voice:transcribe',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   updatesStatus: 'updates:status',

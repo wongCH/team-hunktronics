@@ -26,4 +26,4 @@ export function getProvider(type: ProviderType): Provider {
 }
 
 export type { Provider, ProviderContext } from './types';
-export type { NativeToolCall, NativeToolSpec, StreamOptions } from './types';
+export type { NativeToolCall, NativeToolSpec, StreamOptions, TranscriptionAudio } from './types';

@@ -35,6 +35,7 @@ import type {
   LocalDataResult
 } from '@shared/types';
 import { DEFAULT_APP_THEME, DEFAULT_GITHUB_CLIENT_ID, isAppTheme } from '@shared/types';
+import { SPEECH_RATE, clampSpeechRate } from '@shared/voice';
 import { normalizeTeam, validateTeam } from './teamGraph';
 import { openDatabase, transaction } from './db';
 import {
@@ -197,7 +198,18 @@ const DEFAULT_SETTINGS: AppSettings = {
   llmWikiPath: null,
   githubClientId: DEFAULT_GITHUB_CLIENT_ID,
   // Updates are a remote code-delivery path, so the check is opt-in (US-1002).
-  autoUpdateEnabled: false
+  autoUpdateEnabled: false,
+  // Voice is opt-in in both directions (US-1501/US-1502): nothing is spoken aloud and no
+  // microphone is opened until the user turns it on, and audio never leaves the machine
+  // unless a second, separate consent allows it.
+  speakRepliesEnabled: false,
+  speechVoiceUri: null,
+  speechRate: SPEECH_RATE.default,
+  speechLang: null,
+  voiceInputEnabled: false,
+  voiceConnectionId: null,
+  voiceModel: null,
+  voiceRemoteAudioAllowed: false
 };
 
 /** Plaintext (non-secret) persistence for connections, conversations, and settings. */
@@ -2082,7 +2094,17 @@ export class Store {
           ? partial.githubClientId
           : DEFAULT_SETTINGS.githubClientId,
       // Anything other than an explicit `true` leaves the update check off.
-      autoUpdateEnabled: partial.autoUpdateEnabled === true
+      autoUpdateEnabled: partial.autoUpdateEnabled === true,
+      // Same rule for voice: a truthy-looking stored value is not consent.
+      speakRepliesEnabled: partial.speakRepliesEnabled === true,
+      speechVoiceUri: typeof partial.speechVoiceUri === 'string' ? partial.speechVoiceUri : null,
+      speechRate: clampSpeechRate(partial.speechRate),
+      speechLang: typeof partial.speechLang === 'string' ? partial.speechLang : null,
+      voiceInputEnabled: partial.voiceInputEnabled === true,
+      voiceConnectionId:
+        typeof partial.voiceConnectionId === 'string' ? partial.voiceConnectionId : null,
+      voiceModel: typeof partial.voiceModel === 'string' ? partial.voiceModel : null,
+      voiceRemoteAudioAllowed: partial.voiceRemoteAudioAllowed === true
     };
     if (JSON.stringify(partial) !== JSON.stringify(settings)) {
       await writeJson(this.settingsFile, settings);
