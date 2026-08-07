@@ -160,8 +160,8 @@ export function PresetManager({
         <div>
           <span className="label !mb-0">Prompt presets</span>
           <p className="text-[11px] text-content-faint mt-1 max-w-md">
-            Reusable prompt text and sampling settings for this connection. Preset text is sent as
-            a user message — it never replaces an agent&apos;s soul, memory, or policy context.
+            Reusable prompt text and sampling settings for this connection. Preset text is sent as a
+            user message — it never replaces an agent&apos;s soul, memory, or policy context.
           </p>
         </div>
         {!open && (
@@ -259,8 +259,8 @@ export function PresetManager({
 
           {hidden.length > 0 && (
             <p className="text-[11px] text-content-faint">
-              This provider does not accept {hidden.join(' or ')}; those settings are dropped
-              before the request is sent.
+              This provider does not accept {hidden.join(' or ')}; those settings are dropped before
+              the request is sent.
             </p>
           )}
 

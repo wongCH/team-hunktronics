@@ -91,14 +91,13 @@ export function TasksPage() {
   const [openBoard, setOpenBoard] = useState<string | null>(null);
   const [projectEditor, setProjectEditor] = useState<Project | null>(null);
   const [laneEditor, setLaneEditor] = useState<Swimlane | null>(null);
-  const [wikiNote, setWikiNote] = useState<{ text: string; vaultPath: string | null } | null>(
-    null
-  );
+  const [wikiNote, setWikiNote] = useState<{ text: string; vaultPath: string | null } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [selected, setSelected] = useState<AgentTask | null>(null);
-  const [creating, setCreating] = useState<{ status: TaskStatus; swimlaneId: string | null } | null>(
-    null
-  );
+  const [creating, setCreating] = useState<{
+    status: TaskStatus;
+    swimlaneId: string | null;
+  } | null>(null);
   const [filterAgentId, setFilterAgentId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -146,8 +145,7 @@ export function TasksPage() {
     () =>
       tasks.filter(
         (task) =>
-          task.projectId === boardProjectId &&
-          (!filterAgentId || task.agentId === filterAgentId)
+          task.projectId === boardProjectId && (!filterAgentId || task.agentId === filterAgentId)
       ),
     [tasks, boardProjectId, filterAgentId]
   );
@@ -195,11 +193,7 @@ export function TasksPage() {
     setTasks(await api.tasks.list());
   };
 
-  const archiveProject = async (
-    project: Project,
-    form: ArchiveDetails,
-    prepareWiki: boolean
-  ) => {
+  const archiveProject = async (project: Project, form: ArchiveDetails, prepareWiki: boolean) => {
     setError(null);
     try {
       setProjects(await api.projects.save({ ...project, archived: true, updatedAt: Date.now() }));
@@ -884,7 +878,10 @@ function ProjectModal({
               Back
             </button>
             <div className="flex-1" />
-            <button className="btn-primary" onClick={() => void onArchive(project, archiveForm, prepareWiki)}>
+            <button
+              className="btn-primary"
+              onClick={() => void onArchive(project, archiveForm, prepareWiki)}
+            >
               Archive project
             </button>
           </div>
@@ -909,7 +906,9 @@ function ProjectModal({
             <input
               className="field"
               value={archiveForm.customers}
-              onChange={(event) => setArchiveForm({ ...archiveForm, customers: event.target.value })}
+              onChange={(event) =>
+                setArchiveForm({ ...archiveForm, customers: event.target.value })
+              }
               placeholder="Who used or benefited from this?"
             />
           </div>
@@ -949,15 +948,16 @@ function ProjectModal({
               <TrashIcon className="w-4 h-4" />
             </button>
           )}
-          {existing && (project.archived ? (
-            <button className="btn-outline" onClick={() => void onRestore(project)}>
-              Restore
-            </button>
-          ) : (
-            <button className="btn-outline" onClick={() => setArchiving(true)}>
-              Archive project
-            </button>
-          ))}
+          {existing &&
+            (project.archived ? (
+              <button className="btn-outline" onClick={() => void onRestore(project)}>
+                Restore
+              </button>
+            ) : (
+              <button className="btn-outline" onClick={() => setArchiving(true)}>
+                Archive project
+              </button>
+            ))}
           <div className="flex-1" />
           <button
             className="btn-primary"

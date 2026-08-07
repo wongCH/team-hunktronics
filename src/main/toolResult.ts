@@ -37,8 +37,7 @@ export const TOOL_EVIDENCE_TTL_MS = 24 * 60 * 60 * 1000;
  * result must never be able to contain them verbatim. They are rewritten (not deleted) so
  * the user can still see what the server tried to do.
  */
-const PROTOCOL_MARKERS =
-  /<\/?\s*(mcp-call|delegation-request|untrusted-tool-output)\s*>/gi;
+const PROTOCOL_MARKERS = /<\/?\s*(mcp-call|delegation-request|untrusted-tool-output)\s*>/gi;
 
 export interface SanitizedToolResult {
   content: string;
@@ -49,10 +48,7 @@ export interface SanitizedToolResult {
  * Normalize one tool result for storage, display, and model input. Always returns a
  * non-empty string so a silent empty result is never mistaken for a successful action.
  */
-export function sanitizeToolResult(
-  text: string,
-  max = MAX_TOOL_RESULT_CHARS
-): SanitizedToolResult {
+export function sanitizeToolResult(text: string, max = MAX_TOOL_RESULT_CHARS): SanitizedToolResult {
   const neutralized = redact(
     String(text ?? '')
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')

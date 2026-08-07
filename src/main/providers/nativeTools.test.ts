@@ -252,12 +252,12 @@ describe('streaming tool-call reassembly (US-901)', () => {
           choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"pa' } }] } }]
         }),
         JSON.stringify({
-          choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"/me/m' } }] } }]
+          choices: [
+            { delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"/me/m' } }] } }
+          ]
         }),
         JSON.stringify({
-          choices: [
-            { delta: { tool_calls: [{ index: 0, function: { arguments: 'essages"}' } }] } }
-          ]
+          choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'essages"}' } }] } }]
         }),
         '[DONE]'
       ])
@@ -318,9 +318,7 @@ describe('streaming tool-call reassembly (US-901)', () => {
       { tools: SPECS }
     );
 
-    expect(cb.calls).toEqual([
-      { id: 'call_b', name: 'fetch', argumentsText: '{"path":"/me"}' }
-    ]);
+    expect(cb.calls).toEqual([{ id: 'call_b', name: 'fetch', argumentsText: '{"path":"/me"}' }]);
   });
 
   it('rebuilds an Anthropic tool_use block from fragmented input_json_delta events', async () => {
@@ -590,7 +588,9 @@ describe('fallback for a provider with no native tool support (US-901)', () => {
       .mockResolvedValueOnce({
         ok: true,
         body: sseBody([
-          JSON.stringify({ choices: [{ delta: { content: '<mcp-call>{"calls":[]}</mcp-call>' } }] }),
+          JSON.stringify({
+            choices: [{ delta: { content: '<mcp-call>{"calls":[]}</mcp-call>' } }]
+          }),
           '[DONE]'
         ])
       });
@@ -626,12 +626,24 @@ describe('fallback for a provider with no native tool support (US-901)', () => {
     const provider = new OpenAICompatibleProvider('openai-compatible', 'https://api.test/v1');
     const args = ['local-model', HI, undefined] as const;
 
-    await provider.streamChat({ baseUrl: 'https://legacy.test/v1' }, ...args, signal(), collector(), {
-      tools: SPECS
-    });
-    await provider.streamChat({ baseUrl: 'https://legacy.test/v1' }, ...args, signal(), collector(), {
-      tools: SPECS
-    });
+    await provider.streamChat(
+      { baseUrl: 'https://legacy.test/v1' },
+      ...args,
+      signal(),
+      collector(),
+      {
+        tools: SPECS
+      }
+    );
+    await provider.streamChat(
+      { baseUrl: 'https://legacy.test/v1' },
+      ...args,
+      signal(),
+      collector(),
+      {
+        tools: SPECS
+      }
+    );
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(sentBody(2)).not.toHaveProperty('tools');

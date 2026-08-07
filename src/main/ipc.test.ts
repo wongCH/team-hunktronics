@@ -1081,7 +1081,9 @@ describe('MCP tool execution and approvals (US-1403)', () => {
     stubServer(
       (_args, signal) =>
         new Promise((_resolve, reject) => {
-          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError'))
+          );
         })
     );
     const controller = new AbortController();
@@ -1137,7 +1139,11 @@ describe('MCP tool execution and approvals (US-1403)', () => {
       ['a non-object request', 'nope', /invalid tool action payload/i],
       ['a missing agent id', { toolId: 'mcp', sideEffect: 'none' }, /agent id is required/i],
       ['a missing tool id', { agentId: 'a1', sideEffect: 'none' }, /tool id is required/i],
-      ['an unknown side effect', { agentId: 'a1', toolId: 'mcp', sideEffect: 'sudo' }, /side effect/i],
+      [
+        'an unknown side effect',
+        { agentId: 'a1', toolId: 'mcp', sideEffect: 'sudo' },
+        /side effect/i
+      ],
       [
         'non-object arguments',
         { agentId: 'a1', toolId: 'mcp', sideEffect: 'none', arguments: ['rm'] },

@@ -275,14 +275,7 @@ export const MIN_CONTEXT_WINDOW = 2_048;
 export const MAX_CONTEXT_WINDOW = 2_000_000;
 
 export type ContextItemKind =
-  | 'identity'
-  | 'runtime'
-  | 'wiki'
-  | 'skills'
-  | 'memory'
-  | 'preset'
-  | 'history'
-  | 'input';
+  'identity' | 'runtime' | 'wiki' | 'skills' | 'memory' | 'preset' | 'history' | 'input';
 
 /**
  * A durable record of what the trusted assembler sent for a run (US-1202 / US-1301).

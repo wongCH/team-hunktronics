@@ -191,8 +191,7 @@ describe('ToolPolicyBroker', () => {
 
       expect(replayed).toEqual({
         ok: false,
-        reason:
-          'This approval does not match the tool, server, arguments, or run being executed.'
+        reason: 'This approval does not match the tool, server, arguments, or run being executed.'
       });
       // The untampered call still redeems, so the refusal is about the mismatch alone.
       expect(await broker.redeem(approval!.id, action)).toMatchObject({ ok: true });

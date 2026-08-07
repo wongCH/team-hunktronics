@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  MAX_SCHEMA_DEPTH,
-  MAX_TOOL_ARGUMENT_CHARS,
-  validateToolArguments
-} from './toolSchema';
+import { MAX_SCHEMA_DEPTH, MAX_TOOL_ARGUMENT_CHARS, validateToolArguments } from './toolSchema';
 
 /**
  * US-1403. Arguments come from the model and the schema comes from the server, so both
@@ -53,9 +49,7 @@ describe('validateToolArguments', () => {
 
     expect(result).toEqual({
       ok: false,
-      errors: [
-        `arguments: must be at most ${MAX_TOOL_ARGUMENT_CHARS} characters when serialized`
-      ]
+      errors: [`arguments: must be at most ${MAX_TOOL_ARGUMENT_CHARS} characters when serialized`]
     });
   });
 

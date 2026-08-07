@@ -152,7 +152,9 @@ describe('presetParams and presetPrompt (US-601)', () => {
   });
 
   it('bounds prompt text to the published length', () => {
-    const text = presetPrompt(preset({ systemPrompt: 'x'.repeat(PRESET_LIMITS.systemPromptLength + 500) }));
+    const text = presetPrompt(
+      preset({ systemPrompt: 'x'.repeat(PRESET_LIMITS.systemPromptLength + 500) })
+    );
     expect(text?.length).toBe(PRESET_LIMITS.systemPromptLength);
   });
 });

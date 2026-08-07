@@ -53,11 +53,11 @@ function scopeOf(action: ToolAction): ApprovalScope {
 function sameScope(a: ApprovalScope | undefined, b: ApprovalScope): boolean {
   return Boolean(
     a &&
-      a.agentId === b.agentId &&
-      a.toolId === b.toolId &&
-      a.target === b.target &&
-      a.argumentsDigest === b.argumentsDigest &&
-      a.runId === b.runId
+    a.agentId === b.agentId &&
+    a.toolId === b.toolId &&
+    a.target === b.target &&
+    a.argumentsDigest === b.argumentsDigest &&
+    a.runId === b.runId
   );
 }
 

@@ -39,10 +39,7 @@ export function ToolCallList({ calls, compact }: { calls: ToolCallEvent[]; compa
       {calls.map((call, index) => (
         <div
           key={call.actionId ?? `${call.serverId}::${call.tool}::${index}`}
-          className={clsx(
-            'rounded-lg border px-3 py-2 text-xs',
-            TOOL_STATUS_STYLE[call.status]
-          )}
+          className={clsx('rounded-lg border px-3 py-2 text-xs', TOOL_STATUS_STYLE[call.status])}
         >
           <div className="flex items-center gap-2">
             <span className="font-mono font-medium break-all">{call.tool}</span>
@@ -167,9 +164,7 @@ function Welcome({ compact }: { compact: boolean }) {
 
 export function MessageList({ compact = false }: { compact?: boolean }) {
   const { conversations, activeId, isStreaming, streamConversationId } = useChatStore();
-  const toolCalls = useChatStore((state) =>
-    activeId ? (state.toolActivity[activeId] ?? []) : []
-  );
+  const toolCalls = useChatStore((state) => (activeId ? (state.toolActivity[activeId] ?? []) : []));
   const conv = conversations.find((c) => c.id === activeId);
   const agent = useAgentStore((state) =>
     state.agents.find((candidate) => candidate.id === conv?.agentId && !candidate.archived)

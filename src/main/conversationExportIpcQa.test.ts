@@ -166,7 +166,10 @@ describe('conversations:export — write semantics (US-404)', () => {
   });
 
   it('surfaces a filesystem failure as a rejection instead of a false success', async () => {
-    showSaveDialogMock.mockResolvedValue({ canceled: false, filePath: join(dir, 'missing', 'x.md') });
+    showSaveDialogMock.mockResolvedValue({
+      canceled: false,
+      filePath: join(dir, 'missing', 'x.md')
+    });
     await expect(invoke(IPC.conversationsExport, 'conv-1', 'markdown')).rejects.toThrow();
   });
 

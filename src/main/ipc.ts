@@ -53,11 +53,7 @@ import {
   McpHub
 } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
-import {
-  TOOL_EVIDENCE_TTL_MS,
-  sanitizeToolResult,
-  summarizeToolResult
-} from './toolResult';
+import { TOOL_EVIDENCE_TTL_MS, sanitizeToolResult, summarizeToolResult } from './toolResult';
 import { validateToolArguments } from './toolSchema';
 import { clampChatParams, validatePromptPreset } from './promptPresets';
 import {
@@ -346,7 +342,9 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       });
       const decided = await toolPolicy.awaitDecision(decision.approval.id, call.signal);
       if (decided.status !== 'approved') {
-        return deny(`The user did not approve this call (${decided.status}). Nothing was executed.`);
+        return deny(
+          `The user did not approve this call (${decided.status}). Nothing was executed.`
+        );
       }
       const redemption = await toolPolicy.redeem(decided.id, action);
       if (!redemption.ok) return deny(`${redemption.reason} Nothing was executed.`);

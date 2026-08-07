@@ -512,7 +512,10 @@ function automaticDelegation(
     .map(({ report }) => ({ agentId: report.id, task: userContent }));
 }
 
-function runtimePolicyInstructions(agent: AgentConfig, toolMode?: StartRunCommand['toolMode']): string {
+function runtimePolicyInstructions(
+  agent: AgentConfig,
+  toolMode?: StartRunCommand['toolMode']
+): string {
   const grants = agent.tools.length ? agent.tools.join(', ') : 'none';
   const header = `## Runtime authorization
 Autonomy mode: ${agent.autonomy}
@@ -927,7 +930,11 @@ export class RunService {
       const runContext: RunContext = {
         identity: agent?.soul,
         runtimeInstructions: agent
-          ? [runtimePolicyInstructions(agent, command.toolMode), transportInstructions, toolInstructions]
+          ? [
+              runtimePolicyInstructions(agent, command.toolMode),
+              transportInstructions,
+              toolInstructions
+            ]
               .filter(Boolean)
               .join('\n\n')
           : undefined,
@@ -1033,15 +1040,16 @@ export class RunService {
     let response = '';
     try {
       let firstResponse = '';
-      const automaticRequests = agent && !(lineage.depth === 0 && hasToolAccess(agent))
-        ? automaticDelegation(
-            agent,
-            directReports,
-            agents,
-            runContext.userContent,
-            lineage.agentPath
-          )
-        : null;
+      const automaticRequests =
+        agent && !(lineage.depth === 0 && hasToolAccess(agent))
+          ? automaticDelegation(
+              agent,
+              directReports,
+              agents,
+              runContext.userContent,
+              lineage.agentPath
+            )
+          : null;
       // Native function calling is offered under exactly the conditions that allow a tool
       // round at all, so a run can never advertise a tool it is not authorized to execute.
       const toolsEnabled = Boolean(

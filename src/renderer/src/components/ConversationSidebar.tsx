@@ -143,8 +143,8 @@ export function ConversationSidebar() {
         />
         {truncated && (
           <p id="acp-search-truncated" role="status" className="mt-1 text-[10px] text-amber-300">
-            Only the first {MAX_SEARCH_QUERY_LENGTH} characters are searched; the rest of your
-            query was ignored.
+            Only the first {MAX_SEARCH_QUERY_LENGTH} characters are searched; the rest of your query
+            was ignored.
           </p>
         )}
       </div>

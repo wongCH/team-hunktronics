@@ -15,10 +15,7 @@ type Decision = {
 
 type NotarizeHook = {
   REQUIRED_ENV: string[];
-  resolveNotarizeDecision: (
-    context: unknown,
-    env: Record<string, string | undefined>
-  ) => Decision;
+  resolveNotarizeDecision: (context: unknown, env: Record<string, string | undefined>) => Decision;
 };
 
 const { resolveNotarizeDecision, REQUIRED_ENV } = requireFromHere(
@@ -39,11 +36,7 @@ const fullCredentials = {
 
 describe('notarize afterSign hook decision logic', () => {
   it('requires exactly the three documented environment variables', () => {
-    expect(REQUIRED_ENV).toEqual([
-      'APPLE_ID',
-      'APPLE_APP_SPECIFIC_PASSWORD',
-      'APPLE_TEAM_ID'
-    ]);
+    expect(REQUIRED_ENV).toEqual(['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']);
   });
 
   it('would notarize when all three credentials are present', () => {
@@ -103,8 +96,7 @@ describe('notarize afterSign hook decision logic', () => {
 
   it('honours SKIP_NOTARIZE and an explicitly unsigned build', () => {
     expect(
-      resolveNotarizeDecision(darwinContext, { ...fullCredentials, SKIP_NOTARIZE: 'true' })
-        .notarize
+      resolveNotarizeDecision(darwinContext, { ...fullCredentials, SKIP_NOTARIZE: 'true' }).notarize
     ).toBe(false);
 
     expect(

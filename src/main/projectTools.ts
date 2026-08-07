@@ -57,7 +57,13 @@ const PRIORITY_DOC = `One of: ${PRIORITIES.join(', ')}. Defaults to medium.`;
 
 export function describeProjectTools(): McpToolDescriptor[] {
   return [
-    tool('projects.list', 'List every project board with its id, name, and repo label.', {}, [], true),
+    tool(
+      'projects.list',
+      'List every project board with its id, name, and repo label.',
+      {},
+      [],
+      true
+    ),
     tool(
       'projects.create',
       'Create a project board. Returns the new project id.',
@@ -185,7 +191,8 @@ export async function callProjectTool(
     case 'cards.list': {
       const projectId = text(args.projectId);
       const status = text(args.status);
-      if (status && !STATUSES.includes(status as TaskStatus)) return fail(`Invalid status "${status}".`);
+      if (status && !STATUSES.includes(status as TaskStatus))
+        return fail(`Invalid status "${status}".`);
       const tasks = (await store.listTasks()).filter(
         (task) =>
           (!projectId || task.projectId === projectId) && (!status || task.status === status)
@@ -245,7 +252,8 @@ export async function callProjectTool(
       const task = await store.getTask(id);
       if (!task) return fail(`No card with id "${id}".`);
       const priority = text(args.priority) as TaskPriority | undefined;
-      if (priority && !PRIORITIES.includes(priority)) return fail(`Invalid priority "${priority}".`);
+      if (priority && !PRIORITIES.includes(priority))
+        return fail(`Invalid priority "${priority}".`);
       const title = text(args.title);
       const description = typeof args.description === 'string' ? args.description : undefined;
       const updated: AgentTask = {

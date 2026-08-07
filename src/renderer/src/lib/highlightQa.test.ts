@@ -43,10 +43,12 @@ describe('splitHighlights — hostile inputs (US-403)', () => {
   });
 
   it('collapses a range fully nested inside another', () => {
-    expect(splitHighlights('abcdef', [
-      { start: 0, length: 6 },
-      { start: 2, length: 2 }
-    ])).toEqual([{ text: 'abcdef', match: true }]);
+    expect(
+      splitHighlights('abcdef', [
+        { start: 0, length: 6 },
+        { start: 2, length: 2 }
+      ])
+    ).toEqual([{ text: 'abcdef', match: true }]);
   });
 
   it('emits a single matched segment when the whole string matches', () => {
@@ -56,10 +58,12 @@ describe('splitHighlights — hostile inputs (US-403)', () => {
   });
 
   it('keeps adjacent-but-not-overlapping ranges merged into one segment', () => {
-    expect(splitHighlights('abcd', [
-      { start: 0, length: 2 },
-      { start: 2, length: 2 }
-    ])).toEqual([{ text: 'abcd', match: true }]);
+    expect(
+      splitHighlights('abcd', [
+        { start: 0, length: 2 },
+        { start: 2, length: 2 }
+      ])
+    ).toEqual([{ text: 'abcd', match: true }]);
   });
 
   it('never splits inside an emoji when offsets come from findMatches', () => {

@@ -147,9 +147,7 @@ describe('OpenAIToolCallAccumulator', () => {
   it('accepts a server that omits index or sends arguments as an object', () => {
     const acc = new OpenAIToolCallAccumulator();
     acc.push([{ id: 'a', function: { name: 'read_file', arguments: { path: 'a' } } }]);
-    expect(acc.drain()).toEqual([
-      { id: 'a', name: 'read_file', argumentsText: '{"path":"a"}' }
-    ]);
+    expect(acc.drain()).toEqual([{ id: 'a', name: 'read_file', argumentsText: '{"path":"a"}' }]);
   });
 
   it('drops a partial call that never received a function name', () => {
@@ -243,7 +241,10 @@ describe('AnthropicToolCallAccumulator', () => {
 describe('OllamaToolCallAccumulator', () => {
   it('reads whole tool calls off the message and generates ids', () => {
     const acc = new OllamaToolCallAccumulator();
-    acc.push({ content: '', tool_calls: [{ function: { name: 'read_file', arguments: { p: 1 } } }] });
+    acc.push({
+      content: '',
+      tool_calls: [{ function: { name: 'read_file', arguments: { p: 1 } } }]
+    });
     acc.push({ tool_calls: [{ function: { name: 'other', arguments: '{"q":2}' } }] });
     expect(acc.drain()).toEqual([
       { id: 'ollama_call_1', name: 'read_file', argumentsText: '{"p":1}' },
@@ -321,7 +322,11 @@ describe('resolveNativeToolCalls', () => {
   });
 
   it('rejects a call with no name', () => {
-    const [call] = resolveNativeToolCalls([{ id: 'a', name: '  ', argumentsText: '{}' }], bindings, 3);
+    const [call] = resolveNativeToolCalls(
+      [{ id: 'a', name: '  ', argumentsText: '{}' }],
+      bindings,
+      3
+    );
     expect(call.ok === false && call.error).toMatch(/without a function name/i);
   });
 

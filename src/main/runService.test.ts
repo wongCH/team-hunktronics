@@ -2074,9 +2074,9 @@ describe('RunService', () => {
       const followUp = executions[1].messages.at(-1)!.content;
       expect(followUp).toContain('Arguments rejected');
       expect(followUp).toContain('Nothing was executed');
-      expect(
-        events.some((event) => event.type === 'tool' && event.call.status === 'denied')
-      ).toBe(true);
+      expect(events.some((event) => event.type === 'tool' && event.call.status === 'denied')).toBe(
+        true
+      );
     });
 
     it('refuses a native call naming a tool that was never advertised', async () => {

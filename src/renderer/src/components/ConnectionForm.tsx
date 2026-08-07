@@ -251,9 +251,7 @@ export function ConnectionForm({
         </div>
       )}
 
-      {existing && (
-        <PresetManager connectionId={initial.id} providerType={initial.providerType} />
-      )}
+      {existing && <PresetManager connectionId={initial.id} providerType={initial.providerType} />}
 
       {test && (
         <div

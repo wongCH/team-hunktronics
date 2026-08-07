@@ -780,7 +780,10 @@ export class McpSession {
       const text = flattenToolContent(result);
       return {
         ok: result.isError !== true,
-        content: redact(text || '(the tool returned no content)').slice(0, MAX_RAW_TOOL_RESULT_CHARS)
+        content: redact(text || '(the tool returned no content)').slice(
+          0,
+          MAX_RAW_TOOL_RESULT_CHARS
+        )
       };
     } catch (error) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
