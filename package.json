@@ -16,7 +16,7 @@
     "test:coverage": "vitest run --coverage",
     "test:chat": "electron ./out/main/test-chat.js",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
-    "package": "electron-vite build && electron-builder --mac"
+    "package": "electron-vite build && electron-builder --mac --publish never"
   },
   "devDependencies": {
     "@electron/notarize": "^2.2.1",

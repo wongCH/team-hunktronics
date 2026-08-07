@@ -89,6 +89,9 @@ jobs:
           # variable or calling notarytool.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           SKIP_NOTARIZE: 'true'
+        # `npm run package` passes `--publish never`. Without it electron-builder sees the
+        # tag, decides to publish to GitHub on its own, and fails asking for GH_TOKEN.
+        # Uploading is the `gh` step below, which controls the draft state.
         run: npm run package
 
       - name: Upload unsigned artifacts
