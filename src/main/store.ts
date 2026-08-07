@@ -26,6 +26,7 @@ import type {
   Swimlane,
   TaskStatus,
   ToolAction,
+  ToolEvidence,
   LocalDataCollection,
   LocalDataQuery,
   LocalDataResult
@@ -52,6 +53,8 @@ const CONVERSATIONS_IMPORT_KEY = 'import:conversations.json';
 const TASKS_IMPORT_KEY = 'import:tasks.json';
 /** Excerpts returned per conversation by search; the full count is reported separately. */
 const MAX_MATCHES_PER_CONVERSATION = 3;
+/** Hard ceiling on retained tool evidence records, independent of their expiry. */
+export const MAX_TOOL_EVIDENCE_RECORDS = 500;
 
 function soulPathFor(agentId: string): string {
   return `agents/${agentId}/SOUL.md`;
@@ -199,6 +202,7 @@ export class Store {
   private readonly pipelineExecutionsFile: string;
   private readonly artifactsFile: string;
   private readonly toolActionsFile: string;
+  private readonly toolEvidenceFile: string;
   private readonly approvalsFile: string;
   private readonly skillsFile: string;
   private readonly tracesFile: string;
@@ -223,6 +227,7 @@ export class Store {
     this.pipelineExecutionsFile = join(dir, 'pipeline-executions.json');
     this.artifactsFile = join(dir, 'artifacts.json');
     this.toolActionsFile = join(dir, 'tool-actions.json');
+    this.toolEvidenceFile = join(dir, 'tool-evidence.json');
     this.approvalsFile = join(dir, 'approvals.json');
     this.skillsFile = join(dir, 'skills.json');
     this.tracesFile = join(dir, 'traces.json');
@@ -1643,10 +1648,30 @@ export class Store {
     return list;
   }
 
+  /**
+   * Durable tool evidence (US-1403). Records are pruned on every read and write: evidence is
+   * scoped third-party output, so it expires on its own schedule instead of accumulating
+   * forever, and the file is additionally capped so a chatty tool cannot grow it without
+   * bound. Content is already redacted and length-bounded by `sanitizeToolResult`.
+   */
+  async listToolEvidence(runId?: string, now = Date.now()): Promise<ToolEvidence[]> {
+    const list = await readJson<ToolEvidence[]>(this.toolEvidenceFile, []);
+    const live = list.filter((item) => Number(item?.expiresAt) > now);
+    return runId ? live.filter((item) => item.runId === runId) : live;
+  }
+
+  async saveToolEvidence(evidence: ToolEvidence, now = Date.now()): Promise<ToolEvidence[]> {
+    const live = await this.listToolEvidence(undefined, now);
+    const next = [evidence, ...live.filter((item) => item.id !== evidence.id)].slice(
+      0,
+      MAX_TOOL_EVIDENCE_RECORDS
+    );
+    await writeJson(this.toolEvidenceFile, next);
+    return next;
+  }
   listApprovals(): Promise<Approval[]> {
     return readJson<Approval[]>(this.approvalsFile, []);
   }
-
   async getApproval(id: string): Promise<Approval | undefined> {
     return (await this.listApprovals()).find((approval) => approval.id === id);
   }
@@ -1726,6 +1751,7 @@ export class Store {
       'pipeline-executions': () => this.listPipelineExecutions(),
       artifacts: () => this.listArtifacts(),
       'tool-actions': () => this.listToolActions(),
+      'tool-evidence': () => this.listToolEvidence(),
       approvals: () => this.listApprovals(),
       skills: () => this.listSkills(),
       traces: () => this.listApiTraces(),

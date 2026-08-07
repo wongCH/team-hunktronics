@@ -17,7 +17,16 @@ export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11
 const STDIO_HANDSHAKE_TIMEOUT_MS = 120_000;
 const STDIO_REQUEST_TIMEOUT_MS = 60_000;
 const HTTP_TIMEOUT_MS = 60_000;
-const MAX_TOOL_RESULT_CHARS = 8_000;
+/**
+ * Transport-level ceiling on one tool result, in characters.
+ *
+ * This exists only so a hostile server cannot exhaust memory. The *policy* bound that
+ * decides what actually reaches the audit record, the transcript, and the model lives in
+ * `toolResult.sanitizeToolResult`, which is also what reports truncation to the user. This
+ * ceiling is deliberately far higher than that bound so the policy layer can still observe
+ * that a result was over-long instead of being handed a value already cut to its own limit.
+ */
+const MAX_RAW_TOOL_RESULT_CHARS = 64_000;
 
 /**
  * Everything below bounds what a remote server can push into this process. MCP servers are
@@ -295,7 +304,12 @@ interface Transport {
   readonly protocolVersion?: string;
   /** False once the process exited or the remote session was invalidated. */
   readonly alive: boolean;
-  request(method: string, params: unknown, timeoutMs?: number): Promise<Record<string, unknown>>;
+  request(
+    method: string,
+    params: unknown,
+    timeoutMs?: number,
+    signal?: AbortSignal
+  ): Promise<Record<string, unknown>>;
   close(): void;
   /** Diagnostic tail (stderr for stdio transports). */
   logs(): string;
@@ -461,20 +475,44 @@ class StdioTransport implements Transport {
   request(
     method: string,
     params: unknown,
-    timeoutMs = STDIO_REQUEST_TIMEOUT_MS
+    timeoutMs = STDIO_REQUEST_TIMEOUT_MS,
+    signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new Error('MCP session is closed.'));
+    if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      // Cancelling drops the waiter immediately so the run stops waiting on a child process
+      // that may never answer. The reply, if it ever arrives, has no waiter and is discarded.
+      const settle = (): void => {
         this.pending.delete(id);
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = (): void => {
+        settle();
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        settle();
         reject(
           new Error(
             `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for "${method}". If a browser window opened for sign-in, complete it and try again.`
           )
         );
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(id, {
+        resolve: (value) => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        reject: (error) => {
+          signal?.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+        timer
+      });
       this.send({ jsonrpc: '2.0', id, method, params });
     });
   }
@@ -535,12 +573,13 @@ class HttpTransport implements Transport {
     };
   }
 
-  private async post(body: unknown, timeoutMs: number): Promise<Response> {
+  private async post(body: unknown, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
+    const timeout = AbortSignal.timeout(timeoutMs);
     return fetch(this.url, {
       method: 'POST',
       headers: this.headers(),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout
     });
   }
 
@@ -607,13 +646,20 @@ class HttpTransport implements Transport {
   async request(
     method: string,
     params: unknown,
-    timeoutMs = HTTP_TIMEOUT_MS
+    timeoutMs = HTTP_TIMEOUT_MS,
+    signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     if (this.closed) throw new Error('MCP session is closed.');
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     let response: Response;
     try {
-      response = await this.post({ jsonrpc: '2.0', id: this.nextId++, method, params }, timeoutMs);
+      response = await this.post(
+        { jsonrpc: '2.0', id: this.nextId++, method, params },
+        timeoutMs,
+        signal
+      );
     } catch (error) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       throw new Error(`Request "${method}" failed: ${(error as Error).message}`);
     }
     if (response.status === 404 && this.sessionId) {
@@ -709,7 +755,15 @@ export class McpSession {
       });
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
+  /**
+   * Execute one tool. `signal` is the run's cancellation signal: stopping a run must stop
+   * the call it is waiting on rather than leaving the run blocked on a remote server.
+   */
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<McpToolCallResult> {
     if (!SAFE_TOOL_NAME.test(name) || !isToolAllowed(this.server, name)) {
       return {
         ok: false,
@@ -717,13 +771,19 @@ export class McpSession {
       };
     }
     try {
-      const result = await this.transport.request('tools/call', { name, arguments: args });
+      const result = await this.transport.request(
+        'tools/call',
+        { name, arguments: args },
+        undefined,
+        signal
+      );
       const text = flattenToolContent(result);
       return {
         ok: result.isError !== true,
-        content: redact(text || '(the tool returned no content)').slice(0, MAX_TOOL_RESULT_CHARS)
+        content: redact(text || '(the tool returned no content)').slice(0, MAX_RAW_TOOL_RESULT_CHARS)
       };
     } catch (error) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       return { ok: false, content: redact((error as Error).message) };
     }
   }
@@ -953,19 +1013,23 @@ export class McpHub {
   async callTool(
     serverId: string,
     toolName: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    signal?: AbortSignal
   ): Promise<McpToolCallResult> {
     const server = (await this.listServers()).find((candidate) => candidate.id === serverId);
     if (!server) return { ok: false, content: `Unknown MCP server "${serverId}".` };
     if (!server.enabled) return { ok: false, content: `MCP server "${server.label}" is disabled.` };
     try {
       const session = await this.session(server);
-      const result = await session.callTool(toolName, args);
+      const result = await session.callTool(toolName, args, signal);
       // A transport that died mid-call must not stay pooled for the whole idle window.
       if (!session.alive) this.releaseSession(server.id, session);
       return result;
     } catch (error) {
       this.release(server.id);
+      // Cancellation is the caller's decision, not a server failure: propagate it verbatim so
+      // the run records "cancelled" instead of inventing a tool error.
+      if ((error as Error).name === 'AbortError') throw error;
       return { ok: false, content: redact((error as Error).message) };
     }
   }

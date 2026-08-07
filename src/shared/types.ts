@@ -125,6 +125,29 @@ export interface McpToolDescriptor {
 export interface McpToolCallResult {
   ok: boolean;
   content: string;
+  /** True when the raw result was longer than the per-call ceiling and was cut. */
+  truncated?: boolean;
+  /** Audit linkage, present only when the call went through the tool policy broker. */
+  actionId?: string;
+  approvalId?: string;
+  /** Durable evidence record holding the redacted result (US-1403). */
+  evidenceId?: string;
+}
+
+export type ToolCallStatus = 'awaiting-approval' | 'succeeded' | 'failed' | 'denied';
+
+/**
+ * One tool call surfaced to the transcript. Every string here is redacted, bounded display
+ * data produced by the main process; none of it is ever interpreted as an instruction.
+ */
+export interface ToolCallEvent {
+  serverId: string;
+  tool: string;
+  status: ToolCallStatus;
+  summary: string;
+  actionId?: string;
+  approvalId?: string;
+  evidenceId?: string;
 }
 
 export interface ChatMessage {
@@ -236,6 +259,7 @@ export interface RunView {
 export type RunEvent =
   | { type: 'state'; run: RunView }
   | { type: 'chunk'; run: RunView; delta: string }
+  | { type: 'tool'; run: RunView; call: ToolCallEvent }
   | {
       type: 'delegation';
       run: RunView;
@@ -472,6 +496,16 @@ export interface ToolActionRequest {
   arguments: Record<string, unknown>;
   sideEffect: ToolSideEffect;
   runId?: string;
+  /**
+   * Concrete call target, e.g. `serverId::tool`. `toolId` is only the coarse grant, so the
+   * target is what an approval is actually bound to.
+   */
+  target?: string;
+  /**
+   * Force the approval gate even for an autonomous agent. Set by every execution path that
+   * cannot prove a tool is read-only, so autonomy alone never authorizes a side effect.
+   */
+  requireApproval?: boolean;
 }
 
 export interface ToolAction {
@@ -479,6 +513,8 @@ export interface ToolAction {
   runId: string | null;
   agentId: string;
   toolId: string;
+  /** Concrete call target, e.g. `serverId::tool`. Absent for grant-level evaluations. */
+  target?: string | null;
   argumentsDigest: string;
   sanitizedArguments: Record<string, unknown>;
   sideEffect: ToolSideEffect;
@@ -490,6 +526,19 @@ export interface ToolAction {
   updatedAt: number;
 }
 
+/**
+ * Exactly what an approval authorizes. An approval is single-use and is redeemed only
+ * against an action whose agent, tool, target, arguments and run all match, so a decision
+ * can never be replayed for a different tool, a different server, or different arguments.
+ */
+export interface ApprovalScope {
+  agentId: string;
+  toolId: string;
+  target: string;
+  argumentsDigest: string;
+  runId: string | null;
+}
+
 export interface Approval {
   id: string;
   actionId: string;
@@ -499,6 +548,28 @@ export interface Approval {
   expiresAt: number;
   decidedAt: number | null;
   createdAt: number;
+  /** Absent on records written before US-1403; treated as unscoped and never redeemable. */
+  scope?: ApprovalScope;
+}
+
+/**
+ * A durable, redacted record of one tool result, kept as scoped evidence with an explicit
+ * expiry (US-1403). Content is untrusted third-party data: it is display and model input
+ * only and carries no authority.
+ */
+export interface ToolEvidence {
+  id: string;
+  runId: string | null;
+  agentId: string;
+  actionId: string;
+  serverId: string;
+  tool: string;
+  ok: boolean;
+  content: string;
+  truncated: boolean;
+  createdAt: number;
+  /** Epoch ms after which the record is pruned from the store. */
+  expiresAt: number;
 }
 
 export interface TestResult {
@@ -666,6 +737,7 @@ export type LocalDataCollection =
   | 'pipeline-executions'
   | 'artifacts'
   | 'tool-actions'
+  | 'tool-evidence'
   | 'approvals'
   | 'skills'
   | 'traces'

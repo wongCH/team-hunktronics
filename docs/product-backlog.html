@@ -1665,14 +1665,14 @@
             'As a user, I want agents to call approved MCP tools, so that they can act while keeping side effects controlled and results available as scoped evidence.',
           priority: 'Must',
           points: 13,
-          status: 'In Progress',
+          status: 'In Review',
           release: 'v0.3',
           isNew: true,
           ac: [
-            'PARTIAL — Calls are validated against the run tool catalog; argument schemas are advertised, not enforced',
+            'DONE — Calls are validated against the run tool catalog and advertised argument schemas are enforced, with depth and size bounds',
             'DONE — Read-shaped tools are side-effect none; every other tool follows autonomy and approval rules',
-            'PARTIAL — Results are redacted and capped at 8,000 characters per call; no durable evidence store or expiry',
-            'PARTIAL — The result returns to the model; the transcript shows only the synthesized answer'
+            'DONE — Results are sanitized, redacted and capped, and stored as durable evidence with a 24-hour expiry',
+            'PARTIAL — The result returns to the model and is captured as evidence; no renderer surface exposes that evidence yet'
           ],
           traces: ['US-901', 'Context plan: MCP and tools']
         },

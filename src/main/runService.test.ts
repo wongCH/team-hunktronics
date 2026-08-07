@@ -1566,13 +1566,17 @@ describe('RunService', () => {
       });
 
       await vi.waitFor(() => expect(executions).toHaveLength(2));
-      expect(callMcpTool).toHaveBeenCalledWith({
-        agentId: 'agent-1',
-        runId: view.id,
-        serverId: 'server-1',
-        tool: 'fetch',
-        arguments: { path: '/me/messages' }
-      });
+      // The call also carries an AbortSignal and an onPending callback so a run can be
+      // cancelled mid-tool, so match the meaningful fields rather than the whole object.
+      expect(callMcpTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'agent-1',
+          runId: view.id,
+          serverId: 'server-1',
+          tool: 'fetch',
+          arguments: { path: '/me/messages' }
+        })
+      );
       expect(executions[0].messages.some((m) => m.content.includes('MCP tool transport'))).toBe(
         true
       );

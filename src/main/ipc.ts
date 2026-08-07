@@ -30,6 +30,7 @@ import type {
   Swimlane,
   TaskStatus,
   ToolActionRequest,
+  ToolEvidence,
   TestResult
 } from '@shared/types';
 import { AGENT_ICONS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
@@ -52,6 +53,12 @@ import {
   McpHub
 } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
+import {
+  TOOL_EVIDENCE_TTL_MS,
+  sanitizeToolResult,
+  summarizeToolResult
+} from './toolResult';
+import { validateToolArguments } from './toolSchema';
 import { clampChatParams, validatePromptPreset } from './promptPresets';
 import {
   clampTimestamp,
@@ -270,58 +277,130 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
 
   /**
    * Classify an MCP tool. The tool name is chosen by the remote server, so it is never
-   * trusted: only an explicit `annotations.readOnlyHint` from the server downgrades a call
-   * to a side-effect-free lookup. Everything else follows the agent's approval rules.
+   * trusted: a tool counts as side-effect free only when discovery proved it read-only
+   * (the built-in Work IQ allow-list, or a server the user explicitly opted into trusting).
+   * Everything else is `external` and therefore gated.
    */
   function mcpSideEffect(serverId: string, tool: string): ToolSideEffect {
     return mcpHub.readOnlyHint(serverId, tool) === true ? 'none' : 'external';
   }
 
+  /**
+   * The single execution path for every agent-initiated tool call.
+   *
+   * Order matters and is deliberate:
+   *  1. classify the side effect from LOCAL knowledge, never from the result or the model;
+   *  2. authorize against the agent's grants, forcing the approval gate for anything not
+   *     proven read-only — autonomy alone never authorizes a side effect;
+   *  3. park until a person decides, and redeem that decision exactly once against exactly
+   *     this call, so an approval can never be replayed for a different tool or arguments;
+   *  4. execute, then sanitize the result before it touches the audit record, the evidence
+   *     store, the transcript, or the model.
+   */
   async function authorizeAndCallMcpTool(call: {
     agentId: string;
     runId: string;
     serverId: string;
     tool: string;
     arguments: Record<string, unknown>;
+    signal?: AbortSignal;
+    onPending?: (info: { actionId: string; approvalId: string; reason: string }) => void;
   }): Promise<McpToolCallResult> {
     let decision: Awaited<ReturnType<ToolPolicyBroker['authorize']>>;
     const builtInProjects = call.serverId === PROJECT_SERVER_ID;
+    const sideEffect: ToolSideEffect = builtInProjects
+      ? isProjectToolReadOnly(call.tool)
+        ? 'none'
+        : 'local-write'
+      : mcpSideEffect(call.serverId, call.tool);
     try {
       decision = await toolPolicy.authorize({
         agentId: call.agentId,
         runId: call.runId,
         toolId: builtInProjects ? PROJECT_TOOL_ID : 'mcp',
+        target: `${call.serverId}::${call.tool}`,
         // Nested so model-supplied arguments can never shadow the audited target.
         arguments: { serverId: call.serverId, tool: call.tool, arguments: call.arguments },
-        sideEffect: builtInProjects
-          ? isProjectToolReadOnly(call.tool)
-            ? 'none'
-            : 'local-write'
-          : mcpSideEffect(call.serverId, call.tool)
+        sideEffect,
+        // The coarse grant ("mcp") says nothing about what this specific tool does, so every
+        // call that is not proven read-only asks a person, whatever the agent's autonomy is.
+        requireApproval: sideEffect !== 'none'
       });
     } catch (error) {
       return { ok: false, content: `Authorization failed: ${(error as Error).message}` };
     }
-    if (decision.action.status !== 'approved') {
+
+    const action = decision.action;
+    const deny = async (reason: string): Promise<McpToolCallResult> => {
+      await store
+        .saveToolAction({ ...action, status: 'denied', error: reason, updatedAt: Date.now() })
+        .catch(() => undefined);
+      return { ok: false, content: reason, actionId: action.id };
+    };
+
+    if (action.status === 'awaiting-approval' && decision.approval) {
+      call.onPending?.({
+        actionId: action.id,
+        approvalId: decision.approval.id,
+        reason: decision.approval.reason
+      });
+      const decided = await toolPolicy.awaitDecision(decision.approval.id, call.signal);
+      if (decided.status !== 'approved') {
+        return deny(`The user did not approve this call (${decided.status}). Nothing was executed.`);
+      }
+      const redemption = await toolPolicy.redeem(decided.id, action);
+      if (!redemption.ok) return deny(`${redemption.reason} Nothing was executed.`);
+    } else if (action.status !== 'approved') {
       return {
         ok: false,
-        content:
-          decision.approval?.reason ??
-          decision.action.error ??
-          'The tool policy did not authorize this call.'
+        content: action.error ?? 'The tool policy did not authorize this call.',
+        actionId: action.id
       };
     }
-    const result = builtInProjects
+
+    await store
+      .saveToolAction({ ...action, status: 'executing', updatedAt: Date.now() })
+      .catch(() => undefined);
+
+    const raw = builtInProjects
       ? await callProjectTool(store, call.tool, call.arguments)
-      : await mcpHub.callTool(call.serverId, call.tool, call.arguments);
-    await store.saveToolAction({
-      ...decision.action,
-      status: result.ok ? 'succeeded' : 'failed',
-      error: result.ok ? null : result.content.slice(0, 500),
-      resultSummary: result.ok ? result.content.slice(0, 500) : null,
-      updatedAt: Date.now()
-    });
-    return result;
+      : await mcpHub.callTool(call.serverId, call.tool, call.arguments, call.signal);
+    const sanitized = sanitizeToolResult(raw.content);
+    const now = Date.now();
+    const evidence: ToolEvidence = {
+      id: randomUUID(),
+      runId: call.runId || null,
+      agentId: call.agentId,
+      actionId: action.id,
+      serverId: call.serverId,
+      tool: call.tool,
+      ok: raw.ok,
+      content: sanitized.content,
+      truncated: sanitized.truncated,
+      createdAt: now,
+      expiresAt: now + TOOL_EVIDENCE_TTL_MS
+    };
+    // Evidence and audit persistence are best-effort: a failed write must not turn a
+    // completed side effect into a reported failure.
+    await store.saveToolEvidence(evidence).catch(() => undefined);
+    await store
+      .saveToolAction({
+        ...action,
+        approvalId: decision.approval?.id ?? action.approvalId,
+        status: raw.ok ? 'succeeded' : 'failed',
+        error: raw.ok ? null : summarizeToolResult(sanitized.content),
+        resultSummary: raw.ok ? summarizeToolResult(sanitized.content) : null,
+        updatedAt: now
+      })
+      .catch(() => undefined);
+    return {
+      ok: raw.ok,
+      content: sanitized.content,
+      truncated: sanitized.truncated,
+      actionId: action.id,
+      approvalId: decision.approval?.id,
+      evidenceId: evidence.id
+    };
   }
 
   const runService = new RunService({
@@ -1420,14 +1499,63 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
   });
 
   // ---- Tool policy and approvals ----
+  /**
+   * The renderer is a client, not a trusted caller, so an authorization request and an
+   * approval decision are both validated here before they can reach the policy broker.
+   * Anything unrecognised is rejected rather than defaulted, so a malformed payload can
+   * never widen what an approval covers.
+   */
+  function validateToolActionRequest(input: unknown): ToolActionRequest {
+    if (!input || typeof input !== 'object') throw new Error('Invalid tool action payload.');
+    const value = input as Partial<ToolActionRequest>;
+    const sideEffects: ToolSideEffect[] = ['none', 'local-write', 'external'];
+    const agentId = typeof value.agentId === 'string' ? value.agentId.trim() : '';
+    const toolId = typeof value.toolId === 'string' ? value.toolId.trim() : '';
+    if (!agentId || agentId.length > 200) throw new Error('A tool action agent id is required.');
+    if (!toolId || toolId.length > 200) throw new Error('A tool action tool id is required.');
+    if (!value.sideEffect || !sideEffects.includes(value.sideEffect)) {
+      throw new Error('Invalid tool side effect.');
+    }
+    const rawArguments = value.arguments;
+    if (
+      rawArguments !== undefined &&
+      (!rawArguments || typeof rawArguments !== 'object' || Array.isArray(rawArguments))
+    ) {
+      throw new Error('Tool arguments must be an object.');
+    }
+    const target = typeof value.target === 'string' ? value.target.trim() : '';
+    if (target.length > 400) throw new Error('Invalid tool action target.');
+    const runId = typeof value.runId === 'string' ? value.runId.trim() : '';
+    if (runId.length > 200) throw new Error('Invalid tool action run id.');
+    const args = (rawArguments ?? {}) as Record<string, unknown>;
+    // No schema is known here, so this only enforces the serializable/size bounds every
+    // audited argument set must satisfy before it is hashed and persisted.
+    const validation = validateToolArguments(undefined, args);
+    if (!validation.ok) throw new Error(validation.errors[0]);
+    return {
+      agentId,
+      toolId,
+      sideEffect: value.sideEffect,
+      arguments: args,
+      ...(target ? { target } : {}),
+      ...(runId ? { runId } : {}),
+      // The renderer may ask for the gate but can never waive it.
+      ...(value.requireApproval === true ? { requireApproval: true } : {})
+    };
+  }
+
   ipcMain.handle(IPC.toolActionsList, () => store.listToolActions());
-  ipcMain.handle(IPC.toolActionsAuthorize, (_event, request: ToolActionRequest) =>
-    toolPolicy.authorize(request)
+  ipcMain.handle(IPC.toolActionsAuthorize, (_event, request: unknown) =>
+    toolPolicy.authorize(validateToolActionRequest(request))
   );
   ipcMain.handle(IPC.approvalsList, () => store.listApprovals());
-  ipcMain.handle(IPC.approvalsDecide, (_event, approvalId: string, approved: boolean) =>
-    toolPolicy.decide(approvalId, approved)
-  );
+  ipcMain.handle(IPC.approvalsDecide, (_event, approvalId: unknown, approved: unknown) => {
+    if (typeof approvalId !== 'string' || !approvalId.trim() || approvalId.length > 200) {
+      throw new Error('Invalid approval id.');
+    }
+    if (typeof approved !== 'boolean') throw new Error('An approval decision must be explicit.');
+    return toolPolicy.decide(approvalId.trim(), approved);
+  });
 
   // ---- Local data explorer (read-only; vault is deliberately excluded) ----
   ipcMain.handle(IPC.localDataQuery, (_e, query: LocalDataQuery): Promise<LocalDataResult> =>
