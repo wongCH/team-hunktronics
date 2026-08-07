@@ -134,3 +134,70 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \
             --draft
+
+  # Windows (US-1003) and Linux (US-1004) are built on their own runners rather than
+  # cross-compiled from macOS: NSIS needs Wine to cross-build and .deb needs a Linux
+  # toolchain, and a cross-built installer that has never run on the target is not
+  # evidence of anything. Both jobs are tag-gated for the same reason as the macOS one.
+  package-windows:
+    name: Package Windows installer
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # No signing certificate is injected. electron-builder reads CSC_LINK and
+      # CSC_KEY_PASSWORD from the environment when a maintainer has one; with neither
+      # present it produces an unsigned installer, which SmartScreen will warn about.
+      - name: Package
+        run: npm run package:win
+
+      - name: Upload unsigned artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  package-linux:
+    name: Package Linux packages
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package
+        run: npm run package:linux
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+          retention-days: 14

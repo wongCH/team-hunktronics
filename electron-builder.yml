@@ -8,6 +8,9 @@ files:
   - package.json
 electronLanguages:
   - en
+# One 512x512 source icon. electron-builder derives the Windows .ico and the Linux icon
+# set from it, so there is a single asset to keep in step rather than three.
+icon: build/icon.png
 mac:
   category: public.app-category.developer-tools
   target:
@@ -36,4 +39,89 @@ mac:
   gatekeeperAssess: false
 afterSign: build/notarize.cjs
 dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+# ---------------------------------------------------------------------------
+# Windows (US-1003)
+# ---------------------------------------------------------------------------
+# NSIS rather than MSI: an MSI needs an elevated per-machine install, which this app has
+# no reason to ask for. NSIS installs per user by default, so no UAC prompt appears and
+# the app's data stays under the installing user's profile.
+#
+# Secrets need no Windows-specific work: Electron's safeStorage uses DPAPI here, keyed to
+# the logged-in user account, and `Vault.backendName()` already reports it as such.
+#
+# Code signing is deliberately NOT configured. Setting a certificate path or thumbprint
+# here would either leak account detail into the repository or fail every build that does
+# not have it; electron-builder reads CSC_LINK/CSC_KEY_PASSWORD from the environment when
+# a maintainer has a certificate, and produces an unsigned build otherwise.
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+  # Shown in the file properties dialog and by SmartScreen, so it must not be a placeholder.
+  publisherName: Hunktronics
+  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+nsis:
+  # Per-user by default: no elevation prompt, and one machine can serve several users.
+  perMachine: false
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  # Leaving user data behind after an uninstall is a surprise; the encrypted vault in
+  # particular should not outlive the app the user just removed.
+  deleteAppDataOnUninstall: true
+  shortcutName: Agent Control Panel
+
+# ---------------------------------------------------------------------------
+# Linux (US-1004)
+# ---------------------------------------------------------------------------
+# AppImage runs on any mainstream distribution with no install step; .deb covers the
+# Debian and Ubuntu family properly, including menu entries and dependency declarations.
+#
+# Secrets go through the Secret Service API (GNOME Keyring, KWallet) via safeStorage. That
+# is a runtime dependency of the DESKTOP, not of the package, so it is deliberately not a
+# hard `depends` entry: on a machine with no keyring the app still starts, reports the
+# backend as unavailable, and refuses to store a secret rather than writing one in clear.
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64
+  # A DIRECTORY of NxN.png files, not the single icon above. Pointing this at one PNG makes
+  # electron-builder install it to `hicolor/0x0/apps/`, a path no desktop environment reads,
+  # so the app ends up with the generic Electron icon. Found by building a .deb locally.
+  icon: build/icons
+  category: Development
+  # Debian packaging requires an RFC822 maintainer and fails the build without one — the
+  # kind of gap that otherwise only surfaces on the day someone cuts a release. The GitHub
+  # noreply address is deliberate: it is real, it does not deliver to a stranger, and it
+  # moves with the repository owner. Change it if the project moves.
+  maintainer: wongCH <wongCH@users.noreply.github.com>
+  synopsis: Local-first desktop command centre for multi-provider LLM chat and agent teams
+  description: >-
+    Chat with several LLM providers from one window, run hierarchical agent teams, and
+    schedule unattended work. API keys are encrypted at rest by the operating system's own
+    secret service and never leave the main process.
+  desktop:
+    entry:
+      # Wayland and X11 both key window grouping off this, and getting it wrong shows the
+      # generic Electron icon in the dock even though the package ships a real one.
+      StartupWMClass: Agent Control Panel
+  artifactName: ${productName}-${version}-${arch}.${ext}
+deb:
+  # libsecret is what safeStorage talks to for the Secret Service backend. Declared as a
+  # recommendation, not a dependency: a headless or minimal install can still run.
+  recommends:
+    - libsecret-1-0
+    - gnome-keyring
+appImage:
   artifactName: ${productName}-${version}-${arch}.${ext}

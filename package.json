@@ -16,11 +16,14 @@
     "test:coverage": "vitest run --coverage",
     "test:chat": "electron ./out/main/test-chat.js",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
-    "package": "electron-vite build && electron-builder --mac --publish never"
+    "package": "electron-vite build && electron-builder --mac --publish never",
+    "package:win": "electron-vite build && electron-builder --win --publish never",
+    "package:linux": "electron-vite build && electron-builder --linux --publish never"
   },
   "devDependencies": {
     "@electron/notarize": "^2.2.1",
     "@types/dagre": "^0.7.54",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.13.3",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
@@ -32,6 +35,7 @@
     "electron-builder": "^24.13.3",
     "electron-vite": "^2.3.0",
     "highlight.js": "^11.10.0",
+    "js-yaml": "^5.2.3",
     "postcss": "^8.4.39",
     "prettier": "^3.3.3",
     "react": "^18.3.1",

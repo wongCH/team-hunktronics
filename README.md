@@ -16,7 +16,8 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
   - **GitHub Copilot** *(experimental, unofficial)*
 - **Encrypted key storage** — secrets are encrypted in the main process via
   Electron `safeStorage` (macOS Keychain / Windows DPAPI / Linux secret service)
-  and never exposed back to the UI.
+  and never exposed back to the UI. The app names which backend it got, and
+  refuses to store a secret at all when there is none.
 - **GitHub device-flow login** for providers that support it, so no manual token
   copy-paste is required.
 - **Streaming responses** with Markdown and syntax highlighting.
@@ -37,7 +38,8 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
 - **Optional background execution** — off by default; when on, the app keeps
   running behind a tray control after the window closes so schedules keep firing,
   and occurrences missed while it was closed are counted at the next launch.
-- **Signed and notarized macOS builds** with an opt-in updater.
+- **Signed and notarized macOS builds** with an opt-in updater, plus Windows (NSIS) and
+  Linux (AppImage, .deb) packages built on their own CI runners.
 
 ## Documentation
 

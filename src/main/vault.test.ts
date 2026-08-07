@@ -106,3 +106,68 @@ describe('Vault — fail closed when encryption unavailable (SEC-08)', () => {
     expect(vault.backendName()).not.toBe('unavailable');
   });
 });
+
+/**
+ * Backlog coverage: US-1003 Windows installer, US-1004 Linux packages.
+ *
+ * Neither platform needs a bespoke secret store: `safeStorage` already resolves to DPAPI
+ * on Windows and to the desktop's Secret Service on Linux. What has to be true is that the
+ * app SAYS which one it got, because "your key is encrypted by the OS" is only a
+ * meaningful claim if the user can see which OS facility actually did it — and that a
+ * machine with no keyring is reported as unavailable rather than quietly downgraded.
+ */
+describe('Vault — platform secret backends (US-1003, US-1004)', () => {
+  const platform = process.platform;
+  const setPlatform = (value: string): void => {
+    Object.defineProperty(process, 'platform', { value, configurable: true });
+  };
+
+  afterEach(() => setPlatform(platform));
+
+  it('names DPAPI on Windows', () => {
+    setPlatform('win32');
+
+    expect(vault.backendName()).toBe('Windows DPAPI');
+  });
+
+  it('names the macOS keychain on macOS', () => {
+    setPlatform('darwin');
+
+    expect(vault.backendName()).toBe('macOS Keychain');
+  });
+
+  it('reports whichever Secret Service backend Linux selected', () => {
+    setPlatform('linux');
+    // gnome_libsecret, kwallet6, basic_text… the value is Chromium's, not ours.
+    expect(vault.backendName()).toBe('basic_text');
+  });
+
+  it('falls back to a generic name when Linux cannot say which backend it picked', () => {
+    setPlatform('linux');
+    (
+      safeStorage.getSelectedStorageBackend as unknown as ReturnType<typeof vi.fn>
+    ).mockImplementationOnce(() => {
+      throw new Error('not supported on this Electron version');
+    });
+
+    expect(vault.backendName()).toBe('os-encryption');
+  });
+
+  it('reports unavailable on every platform when there is no keyring at all', () => {
+    available.mockReturnValue(false);
+
+    for (const value of ['win32', 'darwin', 'linux']) {
+      setPlatform(value);
+      expect(vault.backendName()).toBe('unavailable');
+    }
+  });
+
+  it('refuses to store a secret on a Linux box with no Secret Service', async () => {
+    setPlatform('linux');
+    available.mockReturnValue(false);
+
+    // The failure mode that matters: no keyring must mean no secret, never a plaintext one.
+    await expect(vault.setSecret('conn-1', 'value')).rejects.toThrow(/not available/i);
+    await expect(fs.readFile(join(dir, 'vault.json'), 'utf-8')).rejects.toThrow();
+  });
+});

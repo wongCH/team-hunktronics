@@ -712,9 +712,61 @@
         <section id="install">
           <h2><span class="num">01</span> Install &amp; first launch</h2>
           <p class="sub">
-            The app currently runs from source. Ten minutes, one terminal. Tick items off as you go —
-            your progress is saved in this page.
+            Run it from source, or install a packaged build. Ten minutes, one terminal. Tick items
+            off as you go — your progress is saved in this page.
           </p>
+
+          <h3>Packaged builds <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            Tagged releases publish an installer for each platform. Building from source stays the
+            fastest way to follow development, but you no longer have to.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Platform</th><th>Download</th><th>What to expect</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>macOS</b> (Apple silicon)</td>
+                  <td><code class="inl">.dmg</code>, or <code class="inl">.zip</code> for the updater</td>
+                  <td>Signed and notarized when built with Apple credentials. Keys go to the login Keychain.</td>
+                </tr>
+                <tr>
+                  <td><b>Windows</b> 10/11 (x64, arm64)</td>
+                  <td><code class="inl">-setup.exe</code></td>
+                  <td>Installs for your user only, so there is no administrator prompt, and you can pick the folder. Keys go to DPAPI. Uninstalling removes the app's data, including the encrypted vault.</td>
+                </tr>
+                <tr>
+                  <td><b>Linux</b> (x64, arm64)</td>
+                  <td><code class="inl">.AppImage</code> or <code class="inl">.deb</code></td>
+                  <td>The AppImage needs no install — <code class="inl">chmod +x</code> and run it. The .deb adds a menu entry. Keys go to your desktop's keyring.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              <b>Only the macOS build is signed.</b> Windows SmartScreen will warn on first run —
+              choose <b>More info → Run anyway</b> if you trust the source. On Linux nothing warns,
+              because nothing is checking.
+            </p>
+          </div>
+
+          <div class="callout warn">
+            <span>🔑</span>
+            <p>
+              <b>Linux needs a keyring.</b> Secrets are encrypted by your desktop's Secret Service —
+              GNOME Keyring or KWallet. The .deb recommends
+              <code class="inl">libsecret-1-0</code> and <code class="inl">gnome-keyring</code> but
+              does not require them, so a minimal or headless system still installs. Without one the
+              app starts normally, reports the backend as unavailable in
+              <b>Settings → Connections</b>, and <em>refuses to store an API key at all</em> rather
+              than writing it somewhere unencrypted.
+            </p>
+          </div>
 
           <h3>Before you start</h3>
           <div class="table-wrap">

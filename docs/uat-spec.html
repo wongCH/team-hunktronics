@@ -1157,6 +1157,56 @@
           ]
         },
         {
+          id: 'packaging', title: 'Installing on Windows and Linux', aid: 'trust',
+          why: 'These cases are the last acceptance criteria on two stories, and they cannot be run from a developer\u2019s Mac. What matters is not that the installer runs \u2014 CI already proves that \u2014 but that the app, once installed, still encrypts your keys with that platform\u2019s own facility rather than quietly falling back to something weaker.',
+          cases: [
+            {
+              id: 'UAT-171', title: 'The Windows installer runs without asking for administrator rights', priority: 'high', story: 'US-1003',
+              purpose: 'An app that writes only to your own profile has no business demanding elevation. A UAC prompt here would be a red flag, not a formality.',
+              pre: ['Windows 10 or 11', 'The -setup.exe from a tagged release'],
+              steps: ['Run the installer as an ordinary user, not an administrator.', 'Watch for a User Account Control prompt.', 'Choose a different installation folder when offered.', 'Finish, then launch from the Start menu.'],
+              expect: ['No administrator prompt appears.', 'You can change the installation directory.', 'Start menu and desktop shortcuts are created.', 'The app launches and shows its own icon, not a generic one.'],
+              watch: 'SmartScreen will warn that the publisher is unrecognised \u2014 that is expected, the build is unsigned. Choose More info then Run anyway.'
+            },
+            {
+              id: 'UAT-172', title: 'Windows keys are protected by DPAPI', priority: 'critical', story: 'US-1003',
+              purpose: 'The security claim has to hold on every platform, not just the one it was written on.',
+              pre: ['The app installed on Windows'],
+              steps: ['Add a connection and save an API key.', 'Open <b>Settings \u2192 Connections</b> and read the reported encryption backend.', 'Find <code>vault.json</code> in <code>%APPDATA%\\Agent Control Panel</code> and open it in Notepad.', 'Sign in as a different Windows user and try to read the same file.'],
+              expect: ['The backend is reported as <b>Windows DPAPI</b>.', 'The file contains base64 ciphertext, not your key.', 'A different Windows account cannot decrypt it \u2014 DPAPI is keyed to the user.']
+            },
+            {
+              id: 'UAT-173', title: 'Uninstalling removes the encrypted vault', priority: 'high', story: 'US-1003',
+              purpose: 'Credentials outliving the app someone deliberately removed is a genuine surprise, and a genuine risk.',
+              pre: ['UAT-172 passed'],
+              steps: ['Uninstall via Settings \u2192 Apps.', 'Look for <code>%APPDATA%\\Agent Control Panel</code>.'],
+              expect: ['The app is gone from the Start menu and the install directory.', 'The application data folder, including <code>vault.json</code>, is gone too.']
+            },
+            {
+              id: 'UAT-174', title: 'The AppImage runs with no installation at all', priority: 'high', story: 'US-1004',
+              purpose: 'The AppImage exists precisely so someone can try the app without a package manager or root.',
+              pre: ['A mainstream distribution with a desktop session', 'The .AppImage from a tagged release'],
+              steps: ['Run <code>chmod +x</code> on the file.', 'Execute it directly as an ordinary user.', 'Use the app briefly \u2014 open a few pages.'],
+              expect: ['It launches with no install step and no root.', 'The window renders correctly and the pages work.', 'The dock or task list shows the app\u2019s own icon and name, not a generic Electron one.']
+            },
+            {
+              id: 'UAT-175', title: 'The .deb installs as a proper desktop application', priority: 'medium', story: 'US-1004',
+              purpose: 'A package that drops a binary with no menu entry or icon is not really packaged.',
+              pre: ['Debian or Ubuntu', 'The .deb from a tagged release'],
+              steps: ['Install with <code>sudo apt install ./Agent*.deb</code>.', 'Find the app in the applications menu.', 'Launch it from there.', 'Then remove it with <code>sudo apt remove agent-control-panel</code>.'],
+              expect: ['It installs without unmet dependencies.', 'A menu entry appears under Development with the right icon.', 'Launching from the menu works, and the running window groups with that icon.', 'Removal is clean.']
+            },
+            {
+              id: 'UAT-176', title: 'Linux keys use the desktop keyring \u2014 or nothing at all', priority: 'critical', story: 'US-1004',
+              purpose: 'This is the case worth travelling for. A machine with no Secret Service must refuse to store a key, never fall back to writing one in the clear.',
+              pre: ['The app installed on Linux with a keyring (GNOME Keyring or KWallet)'],
+              steps: ['Save an API key, then read the backend named in <b>Settings \u2192 Connections</b>.', 'Open <code>~/.config/Agent Control Panel/vault.json</code>.', 'Now lock the keyring, or run the app in a session with no Secret Service at all, and try to save a key.'],
+              expect: ['With a keyring, the backend names it \u2014 for example <code>gnome_libsecret</code> or <code>kwallet</code>.', 'The vault file holds base64 ciphertext, never the key.', 'With no keyring, saving is refused with a clear message and nothing is written.'],
+              watch: 'If a key is ever saved while the backend reports unavailable, fail this immediately \u2014 that would mean a plaintext credential on disk.'
+            }
+          ]
+        },
+        {
           id: 'a11y', title: 'Accessibility and resilience', aid: null,
           why: 'The features above have to work for someone using a keyboard, a screen reader, or a small window — and has to degrade honestly when the network is gone.',
           cases: [

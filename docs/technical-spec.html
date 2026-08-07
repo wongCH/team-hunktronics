@@ -642,7 +642,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.7.0</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.7.1</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -765,6 +765,15 @@
                     missed schedule occurrences.
                   </td>
                 </tr>
+                <tr>
+                  <td class="mono">0.7.1</td>
+                  <td>2026-08-07</td>
+                  <td>
+                    Added interactive OAuth 2.1 for HTTP MCP servers, a read-only surface for
+                    captured tool evidence, a per-agent synthesiser voice, and Windows NSIS plus
+                    Linux AppImage/.deb packaging with per-platform CI jobs and a shared icon set.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -772,7 +781,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>1,451</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>1,476</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -2624,14 +2633,34 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
             <li>
               CI runs typecheck, formatting, tests and a build on pull requests, and produces a
               packaged build on tagged releases with auto-discovery and notarization disabled, so no
-              job needs a secret.
+              job needs a secret. Windows and Linux are packaged on their own runners rather than
+              cross-compiled, because an installer that has never been produced on the target is not
+              evidence that it works there.
             </li>
             <li>
-              Updates are opt-in and off by default: when enabled the app checks a remote feed over
-              HTTPS, downloads in the background and asks before restarting. Update errors are
-              redacted and bounded before they reach the renderer.
+              Windows: NSIS for x64 and arm64. Per-user by default, so no elevation prompt appears
+              and the app writes only to the installing user's profile; the installation directory
+              is chooseable and application data — including the encrypted vault — is removed on
+              uninstall. No signing certificate, password or thumbprint is stored in the repository;
+              electron-builder reads <code>CSC_LINK</code> and <code>CSC_KEY_PASSWORD</code> from the
+              environment when a maintainer has one.
             </li>
-            <li>Windows and Linux packages are not configured.</li>
+            <li>
+              Linux: AppImage and .deb for x64 and arm64, with a desktop entry, category, synopsis
+              and <code>StartupWMClass</code>. <code>libsecret</code> and <code>gnome-keyring</code>
+              are <em>recommended</em>, not required, so a minimal system still installs; without a
+              keyring the app starts, reports the backend as unavailable, and refuses to store a
+              secret rather than writing one in clear.
+            </li>
+            <li>
+              All three platforms derive their icons from one committed 512x512
+              <code>build/icon.png</code>.
+            </li>
+            <li>
+              Secret storage needs no per-platform code: <code>safeStorage</code> resolves to the
+              macOS Keychain, Windows DPAPI and the Linux Secret Service, and
+              <code>Vault.backendName()</code> reports which one was selected.
+            </li>
           </ul>
         </section>
 
@@ -2695,10 +2724,15 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                   <td>Release</td>
                   <td>
                     Signed and notarized macOS arm64 DMG/ZIP packaging with hardened runtime, an
-                    opt-in updater, and a CI pipeline that builds and tests on pull requests and
-                    packages on tags.
+                    opt-in updater, a CI pipeline that builds and tests on pull requests and packages
+                    on tags, and Windows NSIS plus Linux AppImage/.deb targets built on their own
+                    runners.
                   </td>
-                  <td>No Windows installer (US-1003) and no Linux packages (US-1004).</td>
+                  <td>
+                    Windows and Linux builds are unsigned, so SmartScreen warns on first run and
+                    there is no Linux repository to update from. Neither has been smoke-tested on
+                    real hardware yet (US-1003, US-1004).
+                  </td>
                 </tr>
                 <tr>
                   <td>Collaboration</td>
@@ -2861,12 +2895,12 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                   </td>
                 </tr>
                 <tr>
-                  <td>Signing, notarization, and updates</td>
+                  <td>Signing, notarization, packaging and updates</td>
                   <td class="mono">
-                    build/notarize.cjs, electron-builder.yml, src/main/updateService.ts,
-                    .github/workflows/ci.yml
+                    build/notarize.cjs, build/icon.png, electron-builder.yml,
+                    src/main/updateService.ts, src/main/vault.ts, .github/workflows/ci.yml
                   </td>
-                  <td class="mono">notarize.test.ts, updateService.test.ts</td>
+                  <td class="mono">notarize.test.ts, packaging.test.ts, updateService.test.ts, vault.test.ts</td>
                 </tr>
                 <tr>
                   <td>Tool policy</td>
@@ -2902,7 +2936,7 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.7.0, updated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.7.1, updated
           2026-08-07. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>

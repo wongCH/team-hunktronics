@@ -1398,13 +1398,14 @@
             'As a Windows user, I want a Windows installer, so that I can run the app on my platform.',
           priority: 'Could',
           points: 8,
-          status: 'Backlog',
-          release: 'Unscheduled',
+          status: 'In Review',
+          release: 'v0.4',
           isNew: true,
           ac: [
-            'NSIS/MSI build target',
-            'Secrets use Windows DPAPI backend',
-            'Smoke test on Windows 11'
+            'DONE — NSIS build target for x64 and arm64, installing per user so no elevation prompt is shown, with a chooseable install directory and app data removed on uninstall',
+            'DONE — Secrets use the Windows DPAPI backend through Electron safeStorage; the vault names it explicitly and fails closed when no backend is available',
+            'DONE — A tag-gated CI job builds the installer on a real windows-latest runner and uploads it; no signing certificate is stored in the repository',
+            'PENDING — Smoke test on Windows 11: install, launch, store a key, restart. Needs a Windows machine (UAT-171 to UAT-173)'
           ],
           traces: ['Future work §12', 'NFR-CMP-02']
         },
@@ -1416,13 +1417,14 @@
             'As a Linux user, I want Linux packages, so that I can install and run the app on my distro.',
           priority: 'Could',
           points: 5,
-          status: 'Backlog',
-          release: 'Unscheduled',
+          status: 'In Review',
+          release: 'v0.4',
           isNew: true,
           ac: [
-            'AppImage and .deb targets',
-            'Secrets use the Linux secret service',
-            'Smoke test on a mainstream distro'
+            'DONE — AppImage and .deb targets for x64 and arm64, with a desktop entry, category, synopsis and StartupWMClass; an AppImage was built and verified from the working tree',
+            'DONE — Secrets use the Linux Secret Service through Electron safeStorage, and the vault reports whichever backend was selected; libsecret and gnome-keyring are recommended rather than required so a minimal system still installs and still fails closed',
+            'DONE — A tag-gated CI job builds both packages on a real ubuntu-latest runner and uploads them',
+            'PENDING — Smoke test on a mainstream distro: run the AppImage, install the .deb, store a key, restart. Needs a Linux machine (UAT-174 to UAT-176)'
           ],
           traces: ['Future work §12', 'NFR-CMP-02']
         },
