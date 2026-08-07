@@ -62,6 +62,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: verify
     runs-on: macos-14
+    # Narrower than a workflow-wide grant: only this job can write, and only a tag can
+    # reach it. `github.token` is the ephemeral run token, not a stored secret.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,3 +101,33 @@ jobs:
             dist/*.zip
           if-no-files-found: error
           retention-days: 14
+
+      # Artifacts above expire in 14 days and are only reachable from the Actions tab.
+      # This step is what puts a downloadable build on the Releases page. It is created as
+      # a DRAFT so a maintainer publishes deliberately, and uses the preinstalled `gh` CLI
+      # rather than a third-party action so no external code handles the write token.
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          # blockmap + latest-mac.yml are what electron-updater's generic provider reads;
+          # they are absent unless electron-builder emitted them, hence nullglob.
+          files=(dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::no installer artifacts found in dist/"
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          > [!WARNING]
+          > These builds are **unsigned and un-notarized**. macOS Gatekeeper blocks them on
+          > first launch. Right-click the app and choose **Open**, or run:
+          >
+          > ```sh
+          > xattr -dr com.apple.quarantine "/Applications/Agent Control Panel.app"
+          > ```
+          EOF
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            --draft
