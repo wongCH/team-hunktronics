@@ -4,8 +4,11 @@ import type { ChatImage, PromptPreset } from '@shared/types';
 import { IMAGE_LIMITS } from '@shared/types';
 import { checkVisionSupport } from '@shared/vision';
 import {
+  HANDS_FREE,
   checkTranscriptionSupport,
   describeAudioDestination,
+  handsFreeGate,
+  type HandsFreeGate,
   type TranscriptionSupport
 } from '@shared/voice';
 import { boundedMessage, useChatStore } from '@/store/useChatStore';
@@ -15,9 +18,13 @@ import { api } from '@/lib/api';
 import {
   MicrophoneCapture,
   NO_MICROPHONE_API_MESSAGE,
+  browserLevelHost,
   browserRecorderHost
 } from '@/lib/microphone';
-import { ImageIcon, MicIcon, SendIcon, StopIcon, XIcon } from './icons';
+import { ActivityIcon, ImageIcon, MicIcon, SendIcon, StopIcon, XIcon } from './icons';
+
+/** How often the hands-free loop re-reads whether a tool is waiting on the user. */
+const APPROVAL_POLL_MS = 2_000;
 
 /** Human-readable size for one attachment chip. */
 function formatBytes(byteLength: number): string {
@@ -171,39 +178,101 @@ export function MicrophoneButton({
 }
 
 /**
- * The spoken half of the composer's status line (US-1501).
+ * The single control that enters and — more importantly — leaves hands-free mode (US-1503).
+ *
+ * While the mode is on this button is never disabled, whatever else is happening: a
+ * continuous microphone loop must always have one visible way out, and the handler it
+ * calls closes the capture as well as the mode.
+ *
+ * Exported prop-driven so the tests can pin that, since zustand serves its *initial*
+ * snapshot under `renderToStaticMarkup`.
+ */
+export function HandsFreeButton({
+  enabled,
+  active,
+  reason,
+  onEnter,
+  onExit
+}: {
+  enabled: boolean;
+  active: boolean;
+  /** Why hands-free cannot start, or null when it can. */
+  reason: string | null;
+  onEnter: () => void;
+  onExit: () => void;
+}) {
+  if (!enabled) return null;
+  const label = active ? 'Exit hands-free conversation' : 'Start hands-free conversation';
+  return (
+    <button
+      type="button"
+      data-testid="composer-hands-free"
+      className={clsx(
+        'btn-ghost !p-2',
+        active && '!text-red-300 !border-red-500/50 !bg-red-500/10'
+      )}
+      title={active ? label : (reason ?? label)}
+      aria-label={label}
+      aria-pressed={active}
+      aria-describedby="acp-dictation-hint"
+      // Leaving is always available; only entering can be refused.
+      disabled={!active && reason !== null}
+      onClick={active ? onExit : onEnter}
+    >
+      {active ? <XIcon className="w-4 h-4" /> : <ActivityIcon className="w-4 h-4" />}
+    </button>
+  );
+}
+
+/**
+ * The spoken half of the composer's status line (US-1501, US-1503).
  *
  * The recording indicator is a live region, so the microphone being open is announced and
  * not merely drawn. Errors are shown verbatim from the main process or from the recorder's
  * own actionable messages, and where the audio goes is stated before anything is recorded.
+ *
+ * In hands-free mode the loop's own state replaces the push-to-talk line: the user is not
+ * pressing anything, so "press stop when you have finished" would be a lie, and whether the
+ * microphone is open right now is the one fact that must always be on screen.
  */
 export function DictationStatus({
   enabled,
   phase,
   reason,
   error,
-  destination
+  destination,
+  handsFree = null
 }: {
   enabled: boolean;
   phase: DictationPhase;
   reason: string | null;
   error: string | null;
   destination: string;
+  handsFree?: HandsFreeGate | null;
 }) {
   if (!enabled) return null;
+  const loop = handsFree && handsFree.state !== 'off' ? handsFree : null;
   return (
     <div data-testid="dictation-status">
       <p role="status" aria-live="polite" className="mt-1.5 px-1 text-[11px]">
-        {phase === 'recording' && (
+        {loop && (
+          <span className={loop.listen ? 'text-red-300' : 'text-content-muted'}>
+            {loop.listen && (
+              <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-400 align-middle animate-pulse" />
+            )}
+            {loop.message}
+          </span>
+        )}
+        {!loop && phase === 'recording' && (
           <span className="text-red-300">
             <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-400 align-middle animate-pulse" />
             Recording — the microphone is open. Press stop when you have finished.
           </span>
         )}
-        {phase === 'transcribing' && (
+        {!loop && phase === 'transcribing' && (
           <span className="text-content-muted">Turning your recording into text…</span>
         )}
-        {phase === 'idle' && <span className="text-content-faint">{destination}</span>}
+        {!loop && phase === 'idle' && <span className="text-content-faint">{destination}</span>}
       </p>
       {error && (
         <p role="alert" className="mt-1 px-1 text-[11px] text-red-300">
@@ -215,7 +284,9 @@ export function DictationStatus({
       )}
       <span id="acp-dictation-hint" className="sr-only">
         {reason ??
-          `${destination} The transcript lands in the message box for you to read and edit; nothing is sent until you send it.`}
+          (loop
+            ? `${destination} Hands-free is on: your turn is sent as soon as you stop speaking, the microphone is muted while the agent replies, and a tool waiting for approval pauses the loop.`
+            : `${destination} The transcript lands in the message box for you to read and edit; nothing is sent until you send it.`)}
       </span>
     </div>
   );
@@ -283,6 +354,17 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const captureRef = useRef<MicrophoneCapture | null>(null);
   const finishRef = useRef<() => Promise<void>>(async () => {});
   const finishingRef = useRef(false);
+  const openingRef = useRef(false);
+
+  // ---- Hands-free conversation (US-1503) ----
+  // Deliberately session-local: a mode that holds the microphone open should not survive a
+  // restart and quietly start listening on launch.
+  const [handsFree, setHandsFree] = useState(false);
+  const [approvalPending, setApprovalPending] = useState(false);
+  const handsFreeRef = useRef(false);
+  handsFreeRef.current = handsFree;
+  const emptyTurnsRef = useRef(0);
+  const speakingKey = useChatStore((s) => s.speakingKey);
 
   const voiceEnabled = settings?.voiceInputEnabled === true;
   const voiceConnection = connections.find((item) => item.id === settings?.voiceConnectionId);
@@ -302,16 +384,67 @@ export function Composer({ compact = false }: { compact?: boolean }) {
       ? null
       : NO_MICROPHONE_API_MESSAGE;
 
+  // The one place that decides whether the microphone may be open, so the two safety rules
+  // — muted while the agent speaks, paused while a tool waits on the user — are a tested
+  // decision rather than a condition scattered through this component.
+  const gate = handsFreeGate({
+    active: handsFree,
+    supported: dictationReason === null,
+    reason: dictationReason,
+    approvalPending,
+    speaking: speakingKey !== null,
+    streaming: isStreaming,
+    busy: phase === 'transcribing'
+  });
+
   function microphone(): MicrophoneCapture {
     if (!captureRef.current) {
-      captureRef.current = new MicrophoneCapture(browserRecorderHost(), (message) => {
-        // The recorder ended the turn on its own at a hard limit; finish it the same way a
-        // deliberate stop would, so the audio captured so far is not thrown away.
-        setDictationError(message);
-        void finishRef.current();
-      });
+      captureRef.current = new MicrophoneCapture(
+        browserRecorderHost(),
+        (message) => {
+          // The recorder ended the turn on its own at a hard limit; finish it the same way a
+          // deliberate stop would, so the audio captured so far is not thrown away.
+          setDictationError(message);
+          void finishRef.current();
+        },
+        {
+          host: browserLevelHost(),
+          // Silence only ends a turn in hands-free mode; in push-to-talk the user decides
+          // when they have finished, and a pause mid-sentence must not send for them.
+          onSilence: () => {
+            if (handsFreeRef.current) void finishRef.current();
+          }
+        }
+      );
     }
     return captureRef.current;
+  }
+
+  /**
+   * Leaves hands-free mode. This is the only exit, and it always closes the microphone:
+   * a mode that could be switched off while capture stayed open is the failure this
+   * control exists to prevent.
+   */
+  function exitHandsFree(): void {
+    handsFreeRef.current = false;
+    setHandsFree(false);
+    emptyTurnsRef.current = 0;
+    captureRef.current?.cancel();
+    setPhase((current) => (current === 'recording' ? 'idle' : current));
+  }
+
+  /**
+   * Counts a turn that produced nothing to send. A microphone that reopens forever on an
+   * empty room is a runaway loop, so a short run of them stops the mode instead.
+   */
+  function noteEmptyTurn(): void {
+    if (!handsFreeRef.current) return;
+    emptyTurnsRef.current += 1;
+    if (emptyTurnsRef.current < HANDS_FREE.maxEmptyTurns) return;
+    exitHandsFree();
+    setDictationError(
+      `Hands-free stopped after ${HANDS_FREE.maxEmptyTurns} turns with nothing to send. Start it again when you are ready.`
+    );
   }
 
   // Leaving the composer must release the microphone; an open capture with no control on
@@ -328,12 +461,16 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     if (finishingRef.current) return;
     finishingRef.current = true;
     setPhase('transcribing');
+    // Read once, up front: the mode can be left while this turn is still in flight, and a
+    // turn that started hands-free must not auto-send after the user has pressed exit.
+    const auto = handsFreeRef.current;
     try {
       const audio = await microphone().stop();
       const connectionId = settings?.voiceConnectionId;
       const model = settings?.voiceModel;
       if (!audio || !connectionId || !model) {
         setDictationError(audio ? dictation.message : 'Nothing was recorded.');
+        noteEmptyTurn();
         return;
       }
       const result = await api.voice.transcribe({
@@ -345,15 +482,26 @@ export function Composer({ compact = false }: { compact?: boolean }) {
       });
       if (!result.ok || !result.text) {
         setDictationError(result.message);
+        noteEmptyTurn();
         return;
       }
-      // Never auto-sent: the transcript is dropped into the box for the user to read,
-      // correct and send themselves.
-      setText((current) => (current.trim() ? `${current.trimEnd()} ${result.text}` : result.text));
       setDictationError(null);
+      if (auto && handsFreeRef.current) {
+        // The point of hands-free: the turn ends and goes without a keystroke. Awaited, so
+        // the phase only returns to idle once the run has started — otherwise the loop
+        // would see an open gate for an instant and reopen the microphone over the reply.
+        emptyTurnsRef.current = 0;
+        setText('');
+        await sendMessage(result.text);
+        return;
+      }
+      // Otherwise never auto-sent: the transcript is dropped into the box for the user to
+      // read, correct and send themselves.
+      setText((current) => (current.trim() ? `${current.trimEnd()} ${result.text}` : result.text));
       taRef.current?.focus();
     } catch (reason) {
       setDictationError(boundedMessage(reason));
+      noteEmptyTurn();
     } finally {
       finishingRef.current = false;
       setPhase('idle');
@@ -365,7 +513,10 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   });
 
   async function startDictation(): Promise<void> {
-    if (phase !== 'idle' || dictationReason) return;
+    // `openingRef` matters for the hands-free loop: `start` is awaited, so without it the
+    // effect could reopen the microphone before the first attempt has set the phase.
+    if (phase !== 'idle' || dictationReason || openingRef.current) return;
+    openingRef.current = true;
     setDictationError(null);
     try {
       // This call is what raises the platform's own permission prompt; a refusal comes back
@@ -375,8 +526,52 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     } catch (reason) {
       setDictationError(boundedMessage(reason));
       setPhase('idle');
+      // A refused microphone must not be retried on a loop.
+      exitHandsFree();
+    } finally {
+      openingRef.current = false;
     }
   }
+
+  // The hands-free loop itself: open the microphone whenever the gate allows it, and close
+  // it the instant it does not. Closing is the half that carries the safety guarantee.
+  useEffect(() => {
+    if (!handsFree) return;
+    if (gate.listen) {
+      if (phase === 'idle') void startDictation();
+      return;
+    }
+    if (phase === 'recording') {
+      captureRef.current?.cancel();
+      setPhase('idle');
+    }
+    // `startDictation` is re-created every render; the gate state is what actually changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handsFree, gate.listen, gate.state, phase]);
+
+  // Whether a tool is waiting on the user. Polled only while hands-free is on, because it
+  // is the only mode where the user may not be looking at the approvals panel.
+  useEffect(() => {
+    if (!handsFree) {
+      setApprovalPending(false);
+      return;
+    }
+    let alive = true;
+    const check = async (): Promise<void> => {
+      try {
+        const approvals = await api.toolPolicy.approvals();
+        if (alive) setApprovalPending(approvals.some((approval) => approval.status === 'pending'));
+      } catch {
+        // A failed poll must never open the gate: the last known answer stands.
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), APPROVAL_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [handsFree]);
 
   useEffect(() => {
     const ta = taRef.current;
@@ -427,9 +622,27 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             <MicrophoneButton
               enabled={voiceEnabled}
               phase={phase}
-              reason={isStreaming ? 'Wait for the current reply to finish.' : dictationReason}
+              reason={
+                handsFree
+                  ? 'Hands-free is on. Use the hands-free control to stop.'
+                  : isStreaming
+                    ? 'Wait for the current reply to finish.'
+                    : dictationReason
+              }
               onStart={() => void startDictation()}
               onStop={() => void finishDictation()}
+            />
+            <HandsFreeButton
+              enabled={voiceEnabled}
+              active={handsFree}
+              reason={dictationReason}
+              onEnter={() => {
+                emptyTurnsRef.current = 0;
+                setDictationError(null);
+                handsFreeRef.current = true;
+                setHandsFree(true);
+              }}
+              onExit={exitHandsFree}
             />
             <textarea
               ref={taRef}
@@ -479,6 +692,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           reason={dictationReason}
           error={dictationError}
           destination={describeAudioDestination(dictation)}
+          handsFree={gate}
         />
         <span id="acp-attach-hint" className="sr-only">
           {attachHint}

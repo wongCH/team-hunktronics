@@ -287,3 +287,100 @@ export function describeAudioDestination(support: TranscriptionSupport): string 
     ? `Audio stays on this machine (${support.host}).`
     : `Audio leaves this machine and is uploaded to ${support.host}.`;
 }
+
+// ---------------------------------------------------------------------------
+// Hands-free conversation (US-1503)
+// ---------------------------------------------------------------------------
+
+/**
+ * Bounds on the hands-free loop.
+ *
+ * Every one of these exists to stop the loop running away: a turn ends itself on silence,
+ * silence only counts after something was actually said, and a run of turns with nothing
+ * to send stops the mode rather than reopening the microphone forever.
+ */
+export const HANDS_FREE = {
+  /** RMS level (0..1) at or below which the microphone counts as silent. */
+  silenceLevel: 0.02,
+  /** Unbroken silence that ends a turn. */
+  silenceHoldMs: 1_500,
+  /** Speech needed before silence may end a turn, so a door slam is not a turn. */
+  minSpeechMs: 400,
+  /** Grace after the microphone opens, before silence counts at all. */
+  leadInMs: 700,
+  /** How often the level is sampled. */
+  sampleMs: 100,
+  /** Consecutive turns with nothing to send before the mode stops itself. */
+  maxEmptyTurns: 3
+} as const;
+
+/** What the hands-free loop is doing, or why it is not listening. */
+export type HandsFreeState =
+  'off' | 'blocked' | 'approval' | 'speaking' | 'transcribing' | 'thinking' | 'listening';
+
+export interface HandsFreeGate {
+  /** Whether the microphone may be open right now. */
+  listen: boolean;
+  state: HandsFreeState;
+  /** Sentence shown in the live region, so the mode is never ambiguous. */
+  message: string;
+}
+
+/**
+ * Default-deny decision for whether the hands-free loop may hold the microphone open
+ * (US-1503).
+ *
+ * This is a pure function rather than a tangle of conditions in the composer because the
+ * two rules that matter most are safety rules, and they have to be pinned by tests: the
+ * microphone is closed while the agent is speaking, so a reply can never be transcribed
+ * back into the next turn; and a tool waiting for approval pauses the loop, so a spoken
+ * "yes" can never stand in for the explicit confirmation the broker is holding out for.
+ */
+export function handsFreeGate(input: {
+  active: boolean;
+  /** Whether dictation could run at all (platform recorder plus a transcription target). */
+  supported: boolean;
+  /** Why dictation is unavailable, when it is. */
+  reason?: string | null;
+  approvalPending: boolean;
+  speaking: boolean;
+  streaming: boolean;
+  /** A turn is already being turned into text and sent. */
+  busy: boolean;
+}): HandsFreeGate {
+  const closed = (state: HandsFreeState, message: string): HandsFreeGate => ({
+    listen: false,
+    state,
+    message
+  });
+
+  if (!input.active) return closed('off', 'Hands-free is off.');
+  if (!input.supported) {
+    return closed(
+      'blocked',
+      input.reason?.trim() ||
+        'Hands-free needs a working microphone and a transcription connection.'
+    );
+  }
+  // Approval outranks everything else: the run is stopped on a decision only the user can
+  // make, and saying it out loud is not that decision.
+  if (input.approvalPending) {
+    return closed(
+      'approval',
+      'A tool is waiting for your approval. Hands-free is paused — approve or reject it to carry on.'
+    );
+  }
+  if (input.speaking) {
+    return closed(
+      'speaking',
+      'The agent is speaking. The microphone is muted so the reply is not recorded back.'
+    );
+  }
+  if (input.busy) return closed('transcribing', 'Turning what you said into text…');
+  if (input.streaming) return closed('thinking', 'Waiting for the reply.');
+  return {
+    listen: true,
+    state: 'listening',
+    message: 'Listening — stop speaking and your turn is sent on its own.'
+  };
+}

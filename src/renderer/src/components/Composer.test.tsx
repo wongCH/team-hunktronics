@@ -3,10 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatImage } from '@shared/types';
 import { IMAGE_LIMITS } from '@shared/types';
 import { checkVisionSupport } from '@shared/vision';
+import { handsFreeGate } from '@shared/voice';
 
 vi.mock('@/lib/api', () => ({ api: {} }));
 
-import { AttachmentList } from './Composer';
+import { AttachmentList, DictationStatus, HandsFreeButton } from './Composer';
 import { MessageAttachments } from './MessageList';
 
 /**
@@ -145,5 +146,121 @@ describe('transcript attachments (US-801)', () => {
   it('renders nothing for a turn with no attachments', () => {
     expect(renderToStaticMarkup(<MessageAttachments images={undefined} compact />)).toBe('');
     expect(renderToStaticMarkup(<MessageAttachments images={[]} compact />)).toBe('');
+  });
+});
+
+/**
+ * Backlog coverage: US-1503 hands-free conversation.
+ *
+ * A mode that holds the microphone open continuously has one absolute requirement: there
+ * is always a visible way out. These pin that the exit control stays enabled whatever the
+ * loop is doing, and that the status line says what the microphone is doing right now
+ * rather than the push-to-talk copy, which would tell the user to press a stop button they
+ * are not using.
+ */
+function handsFreeStatus(patch: Parameters<typeof handsFreeGate>[0]): string {
+  return renderToStaticMarkup(
+    <DictationStatus
+      enabled
+      phase="recording"
+      reason={null}
+      error={null}
+      destination="Audio stays on this machine (localhost)."
+      handsFree={handsFreeGate(patch)}
+    />
+  );
+}
+
+const loop = {
+  active: true,
+  supported: true,
+  approvalPending: false,
+  speaking: false,
+  streaming: false,
+  busy: false
+};
+
+describe('hands-free control (US-1503)', () => {
+  it('offers a single control that enters the mode', () => {
+    const html = renderToStaticMarkup(
+      <HandsFreeButton
+        enabled
+        active={false}
+        reason={null}
+        onEnter={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(html).toContain('Start hands-free conversation');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).not.toContain('disabled');
+  });
+
+  it('never disables the exit, so capture can always be stopped', () => {
+    const html = renderToStaticMarkup(
+      <HandsFreeButton
+        enabled
+        active
+        reason="Microphone access was refused."
+        onEnter={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(html).toContain('Exit hands-free conversation');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).not.toContain('disabled');
+  });
+
+  it('refuses to start, with the reason, when dictation is unavailable', () => {
+    const html = renderToStaticMarkup(
+      <HandsFreeButton
+        enabled
+        active={false}
+        reason="Set a transcription model in Settings."
+        onEnter={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(html).toContain('disabled');
+    expect(html).toContain('Set a transcription model in Settings.');
+  });
+
+  it('is absent entirely when voice input is switched off', () => {
+    expect(
+      renderToStaticMarkup(
+        <HandsFreeButton
+          enabled={false}
+          active
+          reason={null}
+          onEnter={() => undefined}
+          onExit={() => undefined}
+        />
+      )
+    ).toBe('');
+  });
+
+  it('announces that the microphone is muted while the agent speaks', () => {
+    const html = handsFreeStatus({ ...loop, speaking: true });
+
+    expect(html).toContain('muted');
+    expect(html).not.toContain('Press stop when you have finished');
+  });
+
+  it('announces the approval that paused the loop', () => {
+    expect(handsFreeStatus({ ...loop, approvalPending: true })).toContain('approve or reject');
+  });
+
+  it('shows the push-to-talk line again once the mode is off', () => {
+    const html = handsFreeStatus({ ...loop, active: false });
+
+    expect(html).toContain('Press stop when you have finished');
+    expect(html).not.toContain('Hands-free is off.');
+  });
+
+  it('states that a turn is sent on its own while listening', () => {
+    expect(handsFreeStatus(loop)).toContain('sent on its own');
   });
 });

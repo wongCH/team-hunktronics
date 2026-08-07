@@ -1724,14 +1724,14 @@
             'As a user, I want a continuous voice mode, so that I can hold a back-and-forth conversation without touching the keyboard.',
           priority: 'Should',
           points: 5,
-          status: 'Backlog',
-          release: 'Unscheduled',
+          status: 'Done',
+          release: 'v0.4',
           isNew: true,
           ac: [
-            'Silence detection ends a turn and sends it automatically',
-            'The microphone is muted while the agent is speaking so replies are not re-transcribed',
-            'A single visible control exits the mode and always stops capture',
-            'Approval-gated tool calls still interrupt for explicit confirmation'
+            'DONE — Sustained silence ends the turn and sends it automatically, after speech was actually heard',
+            'DONE — The microphone is muted while the agent is speaking so replies are not re-transcribed',
+            'DONE — A single visible control exits the mode and is never disabled while the mode is on, so capture always stops',
+            'DONE — A tool waiting for approval pauses the loop until it is approved or rejected'
           ],
           traces: ['US-1501', 'US-1502', 'US-1403']
         },

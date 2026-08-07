@@ -2207,6 +2207,41 @@ contradictions: [other-page-slug]   # optional
             machine without the second consent, or a platform with no microphone support at all.
           </p>
 
+          <h3>Hands-free conversation</h3>
+          <p style="font-size: 14px">
+            Next to the microphone button is a second control, <b>Start hands-free conversation</b>.
+            It turns the composer into a loop: the microphone opens on its own, and when you stop
+            speaking for about a second and a half the turn ends and is sent without a keystroke.
+            Silence only counts once you have actually said something, so a pause before you begin
+            never sends an empty turn — and a quiet room simply keeps waiting until the ordinary
+            60-second recording limit ends the turn.
+          </p>
+          <p style="font-size: 14px">
+            While the agent is speaking the microphone is closed, not merely ignored, so a spoken
+            reply can never be recorded back into your next turn. The status line always says which
+            of those is happening: <i>Listening — stop speaking and your turn is sent on its own</i>,
+            <i>Turning what you said into text…</i>, <i>Waiting for the reply</i>, or <i>The agent is
+            speaking. The microphone is muted so the reply is not recorded back.</i>
+          </p>
+          <p style="font-size: 14px">
+            The same control reads <b>Exit hands-free conversation</b> while the mode is on, and it
+            is never disabled — pressing it always closes the microphone as well as the mode. If
+            three turns in a row produce nothing to send, the mode stops itself rather than reopening
+            the microphone forever. Hands-free is not remembered between restarts: the app never
+            starts up listening.
+          </p>
+
+          <div class="callout warn">
+            <span>✋</span>
+            <p>
+              <b>A tool waiting for approval pauses the loop.</b> When a tool call needs your
+              confirmation, hands-free stops listening and reads <i>A tool is waiting for your
+              approval. Hands-free is paused — approve or reject it to carry on.</i> Approval is
+              still given by hand in the policy panel; saying "yes" out loud is not a decision the
+              app will act on.
+            </p>
+          </div>
+
           <div class="callout warn">
             <span>⚠️</span>
             <p>

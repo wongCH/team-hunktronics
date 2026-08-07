@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CODE_BLOCK_NOTICE,
+  HANDS_FREE,
   LINK_NOTICE,
   SPEECH_RATE,
   VOICE_AUDIO_TYPES,
@@ -9,6 +10,7 @@ import {
   clampSpeechRate,
   describeAudioDestination,
   endpointHost,
+  handsFreeGate,
   isLoopbackEndpoint,
   normalizeAudioType,
   providerCanTranscribe,
@@ -226,5 +228,90 @@ describe('stripMarkdownForSpeech (US-1502)', () => {
   it('handles empty and whitespace-only input without throwing', () => {
     expect(stripMarkdownForSpeech('')).toBe('');
     expect(stripMarkdownForSpeech('   \n\t ')).toBe('');
+  });
+});
+
+/**
+ * Backlog coverage: US-1503 hands-free conversation.
+ *
+ * The loop holds a microphone open with no hand on it, so its refusals are the whole
+ * safety story. These pin the two that matter: the microphone is shut while the agent is
+ * speaking, so a reply can never be recorded back into the next turn, and a tool waiting
+ * on the user pauses everything, so a spoken word can never stand in for the explicit
+ * confirmation the broker is holding out for.
+ */
+describe('hands-free gate (US-1503)', () => {
+  const gate = (patch: Partial<Parameters<typeof handsFreeGate>[0]> = {}) =>
+    handsFreeGate({
+      active: true,
+      supported: true,
+      approvalPending: false,
+      speaking: false,
+      streaming: false,
+      busy: false,
+      ...patch
+    });
+
+  it('listens only when the mode is on and nothing else is happening', () => {
+    const open = gate();
+
+    expect(open.listen).toBe(true);
+    expect(open.state).toBe('listening');
+    expect(open.message).toMatch(/sent on its own/i);
+  });
+
+  it('is closed and silent about itself when the mode is off', () => {
+    expect(gate({ active: false })).toEqual({
+      listen: false,
+      state: 'off',
+      message: 'Hands-free is off.'
+    });
+  });
+
+  it('mutes the microphone while the agent is speaking', () => {
+    const speaking = gate({ speaking: true });
+
+    expect(speaking.listen).toBe(false);
+    expect(speaking.state).toBe('speaking');
+    expect(speaking.message).toMatch(/not recorded back/i);
+  });
+
+  it('pauses for an approval rather than letting the loop answer it', () => {
+    const waiting = gate({ approvalPending: true });
+
+    expect(waiting.listen).toBe(false);
+    expect(waiting.state).toBe('approval');
+    expect(waiting.message).toMatch(/approve or reject/i);
+  });
+
+  it('reports the approval even when a reply is streaming and being spoken', () => {
+    // The run is blocked on a decision only the user can make; naming anything else here
+    // would leave the user waiting on a reply that is never coming.
+    expect(gate({ approvalPending: true, streaming: true, speaking: true }).state).toBe('approval');
+  });
+
+  it('never listens once dictation itself is unavailable, and repeats the reason', () => {
+    const blocked = gate({ supported: false, reason: 'Microphone access was refused.' });
+
+    expect(blocked.listen).toBe(false);
+    expect(blocked.state).toBe('blocked');
+    expect(blocked.message).toBe('Microphone access was refused.');
+  });
+
+  it('still explains itself when dictation is unavailable for no stated reason', () => {
+    expect(gate({ supported: false, reason: '   ' }).message).toMatch(/transcription connection/i);
+  });
+
+  it('waits while a turn is being transcribed and while the reply is generated', () => {
+    expect(gate({ busy: true }).state).toBe('transcribing');
+    expect(gate({ busy: true }).listen).toBe(false);
+    expect(gate({ streaming: true }).state).toBe('thinking');
+    expect(gate({ streaming: true }).listen).toBe(false);
+  });
+
+  it('bounds the loop so an empty room cannot reopen the microphone forever', () => {
+    expect(HANDS_FREE.maxEmptyTurns).toBeGreaterThan(0);
+    expect(HANDS_FREE.minSpeechMs).toBeGreaterThan(0);
+    expect(HANDS_FREE.silenceHoldMs).toBeGreaterThan(HANDS_FREE.sampleMs);
   });
 });

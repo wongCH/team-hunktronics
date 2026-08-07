@@ -7,7 +7,7 @@
 // itself at a hard time limit, every track is stopped when capture ends (so the OS
 // recording indicator goes out), and the chunks are dropped the moment they have been
 // encoded — or immediately, without being encoded at all, if the turn is cancelled.
-import { VOICE_LIMITS, normalizeAudioType, type VoiceAudioType } from '@shared/voice';
+import { HANDS_FREE, VOICE_LIMITS, normalizeAudioType, type VoiceAudioType } from '@shared/voice';
 
 export interface MediaTrackLike {
   stop(): void;
@@ -121,6 +121,142 @@ export interface CapturedAudio {
   byteLength: number;
 }
 
+/** Reads how loud the microphone is right now, without keeping any audio (US-1503). */
+export interface AudioLevelMeter {
+  /** Root-mean-square amplitude of the latest frame, 0..1. */
+  level(): number;
+  close(): void;
+}
+
+export interface LevelHost {
+  /** Returns a meter for this stream, or null when the platform cannot measure one. */
+  meter(stream: MediaStreamLike): AudioLevelMeter | null;
+}
+
+/**
+ * The renderer's real level meter, or `null` when the platform has no `AudioContext`.
+ *
+ * Only an amplitude is ever read: `getByteTimeDomainData` fills a scratch frame that is
+ * reused and never copied, so hands-free listening adds no second buffer of audio and
+ * nothing here can be replayed, stored or sent.
+ */
+export function browserLevelHost(): LevelHost | null {
+  type AudioGraph = {
+    createMediaStreamSource(stream: unknown): { connect(node: unknown): void; disconnect(): void };
+    createAnalyser(): { fftSize: number; getByteTimeDomainData(target: Uint8Array): void };
+    close(): unknown;
+  };
+  const scope = globalThis as unknown as { AudioContext?: new () => AudioGraph };
+  const Context = scope.AudioContext;
+  if (typeof Context !== 'function') return null;
+  return {
+    meter(stream) {
+      let context: AudioGraph;
+      try {
+        context = new Context();
+      } catch {
+        return null;
+      }
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      const source = context.createMediaStreamSource(stream);
+      source.connect(analyser);
+      const frame = new Uint8Array(analyser.fftSize);
+      let closed = false;
+      return {
+        level: () => {
+          if (closed) return 0;
+          analyser.getByteTimeDomainData(frame);
+          let sum = 0;
+          for (const sample of frame) {
+            const centred = (sample - 128) / 128;
+            sum += centred * centred;
+          }
+          return Math.sqrt(sum / frame.length);
+        },
+        close: () => {
+          if (closed) return;
+          closed = true;
+          try {
+            source.disconnect();
+            context.close();
+          } catch {
+            // The graph is already gone; releasing it twice is not an error worth raising.
+          }
+        }
+      };
+    }
+  };
+}
+
+/**
+ * Decides when a spoken turn has ended (US-1503).
+ *
+ * Deliberately a pure state machine fed one level and one timestamp at a time: silence
+ * detection that lives inside an audio callback cannot be tested, and this one has to be,
+ * because getting it wrong either cuts a user off mid-sentence or never ends the turn.
+ *
+ * A turn ends only after speech was actually heard, so an open microphone in a quiet room
+ * keeps waiting instead of sending an empty turn — the recorder's own hard time limit is
+ * what ends that case.
+ */
+export class SilenceWatcher {
+  private startedAt: number | null = null;
+  private last = 0;
+  private speechMs = 0;
+  private silentMs = 0;
+  private ended = false;
+
+  constructor(
+    private readonly limits: {
+      silenceLevel: number;
+      silenceHoldMs: number;
+      minSpeechMs: number;
+      leadInMs: number;
+    } = HANDS_FREE
+  ) {}
+
+  /** True once enough speech has been heard for silence to be able to end the turn. */
+  get heardSpeech(): boolean {
+    return this.speechMs >= this.limits.minSpeechMs;
+  }
+
+  /** Feeds one sample. Returns true exactly once: on the sample that ends the turn. */
+  observe(level: number, atMs: number): boolean {
+    if (this.ended) return false;
+    if (this.startedAt === null) {
+      this.startedAt = atMs;
+      this.last = atMs;
+      return false;
+    }
+    const elapsed = Math.max(0, atMs - this.last);
+    this.last = atMs;
+
+    if (level > this.limits.silenceLevel) {
+      this.speechMs += elapsed;
+      this.silentMs = 0;
+      return false;
+    }
+    // The first moments after the microphone opens are ignored: the stream has not settled
+    // and the user has not started yet.
+    if (atMs - this.startedAt < this.limits.leadInMs) return false;
+    if (!this.heardSpeech) return false;
+
+    this.silentMs += elapsed;
+    if (this.silentMs < this.limits.silenceHoldMs) return false;
+    this.ended = true;
+    return true;
+  }
+}
+
+/** Ends a turn on sustained silence. Absent means push-to-talk: the user ends the turn. */
+export interface SilenceListener {
+  host: LevelHost | null;
+  onSilence: () => void;
+  /** Injected by tests so the state machine can be driven without real time. */
+  now?: () => number;
+}
+
 /**
  * One push-to-talk capture.
  *
@@ -143,11 +279,15 @@ export class MicrophoneCapture {
    */
   private stopped: Promise<void> | null = null;
   private stopRequested = false;
+  private meter: AudioLevelMeter | null = null;
+  private poll: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly host: RecorderHost | null,
     /** Called when the hard time or size limit ends the turn on its own. */
-    private readonly onAutoStop?: (reason: string) => void
+    private readonly onAutoStop?: (reason: string) => void,
+    /** Ends the turn on sustained silence (US-1503). Omitted leaves push-to-talk alone. */
+    private readonly silence?: SilenceListener
   ) {}
 
   get supported(): boolean {
@@ -202,6 +342,28 @@ export class MicrophoneCapture {
       this.onAutoStop?.(RECORDING_TOO_LONG_MESSAGE);
       this.requestStop();
     }, VOICE_LIMITS.maxRecordingMs);
+    this.watchForSilence(stream);
+  }
+
+  /**
+   * Starts sampling the level so the turn can end itself (US-1503).
+   *
+   * A platform with no meter simply keeps push-to-talk: the caller still has a control, and
+   * the hard time limit still ends the turn, so a missing `AudioContext` degrades rather
+   * than leaving the microphone open with nothing able to close it.
+   */
+  private watchForSilence(stream: MediaStreamLike): void {
+    const silence = this.silence;
+    const meter = silence?.host?.meter(stream) ?? null;
+    if (!silence || !meter) return;
+    const now = silence.now ?? (() => Date.now());
+    const watcher = new SilenceWatcher();
+    this.meter = meter;
+    this.poll = setInterval(() => {
+      // Teardown can win the race with an in-flight tick; a stopped recorder is not a turn.
+      if (!this.recorder) return;
+      if (watcher.observe(meter.level(), now())) silence.onSilence();
+    }, HANDS_FREE.sampleMs);
   }
 
   /** Asks the platform recorder to stop exactly once, whoever asked first. */
@@ -258,6 +420,10 @@ export class MicrophoneCapture {
   private teardown(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.poll) clearInterval(this.poll);
+    this.poll = null;
+    this.meter?.close();
+    this.meter = null;
     this.stopped = null;
     if (this.recorder) {
       this.recorder.ondataavailable = null;
