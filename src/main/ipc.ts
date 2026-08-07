@@ -28,6 +28,7 @@ import type {
   Project,
   ProviderType,
   ProvenanceRef,
+  SchedulePreview,
   SkillDefinition,
   StartRunCommand,
   Swimlane,
@@ -46,7 +47,14 @@ import { getProvider, type ProviderContext } from './providers';
 import { startDeviceFlow, type DeviceFlowHandle } from './github/deviceFlow';
 import { RunService } from './runService';
 import type { MemoryService } from './memoryService';
-import { nextScheduleRun, type ScheduleService } from './scheduleService';
+import { nextScheduleRuns, type ScheduleService } from './scheduleService';
+import { MAX_DIGEST_CHARS } from './teamHeartbeat';
+import {
+  describeCron,
+  isBuildableCron,
+  isValidTimeZone,
+  MAX_CRON_LENGTH
+} from '@shared/cronRecurrence';
 import { validatePipeline, type PipelineService } from './pipelineService';
 import {
   extractLegacyCredential,
@@ -156,20 +164,27 @@ export function registerScheduleIpc(store: Store, scheduler: ScheduleService): v
     const cron = typeof value.cron === 'string' ? value.cron.trim() : '';
     const timeZone =
       typeof value.timeZone === 'string' && value.timeZone.trim() ? value.timeZone.trim() : 'UTC';
+    const target = value.target === 'team' ? 'team' : 'agent';
     if (!name || name.length > 240) throw new Error('A schedule name is required.');
     if (!agentId || agentId.length > 200) throw new Error('A scheduled agent is required.');
-    if (!prompt || prompt.length > 100_000)
-      throw new Error('A focused schedule prompt is required.');
-    if (!cron || cron.length > 200) throw new Error('A cron expression is required.');
-    const nextRunAt = nextScheduleRun(cron, timeZone, now);
+    // A team heartbeat builds its own prompt from the sweep digest, so it needs none.
+    if (prompt.length > 100_000) throw new Error('A focused schedule prompt is required.');
+    if (target === 'agent' && !prompt) throw new Error('A focused schedule prompt is required.');
+    if (!cron || cron.length > MAX_CRON_LENGTH) throw new Error('A cron expression is required.');
+    if (!isValidTimeZone(timeZone)) throw new Error(`Unknown time zone ${timeZone}.`);
+    // `nextScheduleRun` swallows a parse failure and falls forward a minute, which would let
+    // an unparseable expression be stored and then fire on a schedule nobody asked for. The
+    // preview form throws instead, so a bad expression is rejected here at save time.
+    const nextRunAt = nextScheduleRuns(cron, timeZone, now, 1)[0];
     return {
       id,
       name,
+      target,
       agentId,
       prompt,
       cron,
       timeZone,
-      toolMode: value.toolMode === 'read-only' ? value.toolMode : undefined,
+      toolMode: target === 'team' || value.toolMode === 'read-only' ? 'read-only' : undefined,
       enabled: value.enabled !== false,
       maxAttempts: Math.max(1, Math.min(Math.trunc(value.maxAttempts ?? 1), 3)),
       nextRunAt,
@@ -182,17 +197,56 @@ export function registerScheduleIpc(store: Store, scheduler: ScheduleService): v
         typeof value.currentAttempt === 'number'
           ? Math.max(0, Math.min(Math.trunc(value.currentAttempt), 3))
           : 0,
+      lastSweepAt: typeof value.lastSweepAt === 'number' ? value.lastSweepAt : null,
+      lastDigestFingerprint:
+        typeof value.lastDigestFingerprint === 'string'
+          ? value.lastDigestFingerprint.slice(0, 64)
+          : null,
+      lastDigestSummary:
+        typeof value.lastDigestSummary === 'string'
+          ? value.lastDigestSummary.slice(0, MAX_DIGEST_CHARS)
+          : null,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
       updatedAt: now
     };
   }
 
+  /** Bounds the preview request the same way a saved schedule is bounded. */
+  function validatePreviewRequest(input: unknown): { cron: string; timeZone: string } {
+    if (!input || typeof input !== 'object') throw new Error('Invalid schedule preview payload.');
+    const value = input as { cron?: unknown; timeZone?: unknown };
+    const cron = typeof value.cron === 'string' ? value.cron.trim() : '';
+    const timeZone =
+      typeof value.timeZone === 'string' && value.timeZone.trim() ? value.timeZone.trim() : 'UTC';
+    if (!cron || cron.length > MAX_CRON_LENGTH) throw new Error('A cron expression is required.');
+    if (!isValidTimeZone(timeZone)) throw new Error(`Unknown time zone ${timeZone}.`);
+    return { cron, timeZone };
+  }
+
   ipcMain.handle(IPC.schedulesList, () => store.listSchedules());
-  ipcMain.handle(IPC.schedulesSave, (_event, input: unknown) =>
-    store.saveSchedule(validateSchedule(input))
-  );
+  ipcMain.handle(IPC.schedulesSave, async (_event, input: unknown) => {
+    const schedule = validateSchedule(input);
+    if (schedule.target === 'team') {
+      const active = (await store.listAgents()).filter((agent) => !agent.archived);
+      const orchestrator = active.find((agent) => agent.role === 'orchestrator');
+      if (!orchestrator) throw new Error('A team heartbeat needs an active orchestrator.');
+      if (schedule.agentId !== orchestrator.id)
+        throw new Error('A team heartbeat must be owned by the active orchestrator.');
+    }
+    return store.saveSchedule(schedule);
+  });
   ipcMain.handle(IPC.schedulesDelete, (_event, id: string) => store.deleteSchedule(id));
   ipcMain.handle(IPC.schedulesRunNow, (_event, id: string) => scheduler.runNow(id));
+  ipcMain.handle(IPC.schedulesPreview, (_event, input: unknown): SchedulePreview => {
+    const { cron, timeZone } = validatePreviewRequest(input);
+    return {
+      cron,
+      timeZone,
+      description: describeCron(cron),
+      occurrences: nextScheduleRuns(cron, timeZone, Date.now()),
+      buildable: isBuildableCron(cron)
+    };
+  });
 }
 
 export function registerPipelineIpc(store: Store, pipelines: PipelineService): void {
@@ -915,7 +969,10 @@ export function registerIpc({
     return {
       id,
       title: typeof value.title === 'string' ? value.title.slice(0, 240) : '',
-      threadType: value.threadType === 'delegated' ? 'delegated' : 'direct',
+      threadType:
+        value.threadType === 'delegated' || value.threadType === 'heartbeat'
+          ? value.threadType
+          : 'direct',
       agentId: typeof value.agentId === 'string' && value.agentId ? value.agentId : null,
       connectionId:
         typeof value.connectionId === 'string' && value.connectionId ? value.connectionId : null,

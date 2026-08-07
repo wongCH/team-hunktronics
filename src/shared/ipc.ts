@@ -79,6 +79,8 @@ export const IPC = {
   schedulesSave: 'schedules:save',
   schedulesDelete: 'schedules:delete',
   schedulesRunNow: 'schedules:runNow',
+  /** Validates a cron expression and returns its next occurrences for the UI (US-1601). */
+  schedulesPreview: 'schedules:preview',
   pipelinesList: 'pipelines:list',
   pipelinesSave: 'pipelines:save',
   pipelinesDelete: 'pipelines:delete',

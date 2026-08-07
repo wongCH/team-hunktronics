@@ -5,6 +5,7 @@ import { Vault } from './vault';
 import { registerIpc, registerPipelineIpc, registerScheduleIpc } from './ipc';
 import { MemoryService } from './memoryService';
 import { ScheduleService } from './scheduleService';
+import { sweepTeam } from './teamHeartbeat';
 import { PipelineService } from './pipelineService';
 import { LlmWikiService } from './llmWikiService';
 import type { McpHub } from './mcpService';
@@ -80,7 +81,16 @@ app.whenReady().then(() => {
     getAgent: (id) => store.getAgent(id),
     getConversation: (id) => store.getConversation(id),
     saveConversation: (conversation) => store.saveConversation(conversation),
-    startRun: (command) => runService.start(command)
+    startRun: (command) => runService.start(command),
+    // Reads durable state only. No provider or model dependency is reachable from here,
+    // which is what keeps a heartbeat sweep free of per-agent model calls (US-1602).
+    sweepTeam: async () =>
+      sweepTeam({
+        agents: await store.listAgents(),
+        tasks: await store.listTasks(),
+        runs: store.listRuns(200),
+        now: Date.now()
+      })
   });
   const pipelineService = new PipelineService({
     getPipeline: (id) => store.getPipeline(id),

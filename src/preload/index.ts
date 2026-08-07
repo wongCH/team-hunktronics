@@ -44,6 +44,7 @@ import type {
   RunView,
   PipelineExecution,
   RunArtifact,
+  SchedulePreview,
   SkillDefinition,
   Swimlane,
   ToolAction,
@@ -233,7 +234,10 @@ const api = {
     save: (schedule: AgentSchedule): Promise<AgentSchedule[]> =>
       ipcRenderer.invoke(IPC.schedulesSave, schedule),
     delete: (id: string): Promise<AgentSchedule[]> => ipcRenderer.invoke(IPC.schedulesDelete, id),
-    runNow: (id: string): Promise<RunView> => ipcRenderer.invoke(IPC.schedulesRunNow, id)
+    /** Resolves to null when a team heartbeat sweep found nothing worth escalating. */
+    runNow: (id: string): Promise<RunView | null> => ipcRenderer.invoke(IPC.schedulesRunNow, id),
+    preview: (request: { cron: string; timeZone: string }): Promise<SchedulePreview> =>
+      ipcRenderer.invoke(IPC.schedulesPreview, request)
   },
   pipelines: {
     list: (): Promise<AgentPipeline[]> => ipcRenderer.invoke(IPC.pipelinesList),

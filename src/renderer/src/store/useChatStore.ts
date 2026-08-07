@@ -151,6 +151,8 @@ export function findDirectAgentConversation(
       (conversation) =>
         conversation.agentId === agentId &&
         conversation.threadType !== 'delegated' &&
+        // A team heartbeat thread is machine traffic, not a person's conversation.
+        conversation.threadType !== 'heartbeat' &&
         !conversation.title.startsWith('Delegated: ')
     )
   );

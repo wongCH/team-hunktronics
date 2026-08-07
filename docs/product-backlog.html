@@ -1743,14 +1743,14 @@
             'As an operator, I want to pick a recurrence like every 30 minutes from presets, so that I can automate work without learning cron syntax.',
           priority: 'Should',
           points: 3,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.4',
           isNew: true,
           ac: [
-            'Interval presets covering 15/30/60 minutes, hourly, daily and weekly',
-            'A custom cron expression remains available and is validated before save',
-            'The next three run times are previewed in the selected time zone before saving',
-            'Existing cron-based schedules keep working unchanged'
+            'DONE — Interval presets covering 15/30/60 minutes, hourly, daily and weekly',
+            'DONE — A custom cron expression remains available and is validated before save',
+            'DONE — The next three run times are previewed in the selected time zone before saving',
+            'DONE — Existing cron-based schedules keep working unchanged'
           ],
           traces: ['Spec §10 work automation', 'US-1602']
         },
@@ -1762,17 +1762,17 @@
             'As an operator, I want a recurring orchestrator heartbeat that checks delegated work across every downstream agent, so that stalled or unassigned work surfaces without me polling each agent.',
           priority: 'Must',
           points: 8,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.4',
           isNew: true,
           ac: [
-            'A schedule can target the whole team from the orchestrator rather than one agent id',
-            'The status sweep is deterministic: the main process walks the active team graph and reads durable task and run state, with no model call per agent',
-            'The orchestrator model is invoked only when the sweep finds stalled, failed or unassigned work, so a healthy cycle costs no tokens',
-            'The sweep is bounded: it respects delegation depth, concurrency and admission limits and never fans out unbounded on large teams',
-            'One digest per sweep records stalled, failed and idle agents; an unchanged result does not create noise',
-            'An overrunning sweep is skipped rather than overlapped, and a failure retries within the existing attempt budget',
-            'Heartbeat runs are attributable in traces and are excluded from ordinary conversation history'
+            'DONE — A schedule can target the whole team from the orchestrator rather than one agent id',
+            'DONE — The status sweep is deterministic: the main process walks the active team graph and reads durable task and run state, with no model call per agent',
+            'DONE — The orchestrator model is invoked only when the sweep finds stalled, failed or unassigned work, so a healthy cycle costs no tokens',
+            'DONE — The sweep is bounded: it respects delegation depth, concurrency and admission limits and never fans out unbounded on large teams',
+            'DONE — One digest per sweep records stalled, failed and idle agents; an unchanged result does not create noise',
+            'DONE — An overrunning sweep is skipped rather than overlapped, and a failure retries within the existing attempt budget',
+            'DONE — Heartbeat runs are attributable in traces and are excluded from ordinary conversation history'
           ],
           traces: ['Spec §4 team and routing', 'Spec §10 work automation', 'US-1601', 'US-1603']
         },

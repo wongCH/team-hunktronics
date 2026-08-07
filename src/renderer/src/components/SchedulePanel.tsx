@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import type { AgentConfig, AgentSchedule } from '@shared/types';
+import type { AgentConfig, AgentSchedule, SchedulePreview } from '@shared/types';
 import {
   createJenniferHeartbeatSchedule,
   createWorkIqMcpServer,
@@ -10,6 +10,8 @@ import {
 import { api } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
 import { Modal } from './Modal';
+import { HeartbeatDigest } from './HeartbeatDigest';
+import { RecurrenceEditor } from './RecurrenceEditor';
 import { ActivityIcon, PlusIcon, RefreshIcon, TrashIcon } from './icons';
 
 function emptySchedule(agents: AgentConfig[]): AgentSchedule {
@@ -17,6 +19,7 @@ function emptySchedule(agents: AgentConfig[]): AgentSchedule {
   return {
     id: crypto.randomUUID(),
     name: '',
+    target: 'agent',
     agentId: agents[0]?.id ?? '',
     prompt: '',
     cron: '0 9 * * *',
@@ -271,7 +274,10 @@ export function SchedulePanel() {
                         </button>
                       </td>
                       <td className="px-4 py-3 text-content-muted">
-                        {agent?.name ?? 'Missing agent'}
+                        {schedule.target === 'team'
+                          ? `Whole team · ${agent?.name ?? 'Missing agent'}`
+                          : (agent?.name ?? 'Missing agent')}
+                        <HeartbeatDigest schedule={schedule} />
                       </td>
                       <td className="px-4 py-3 font-mono text-content-muted">
                         {schedule.cron}
@@ -365,6 +371,35 @@ function ScheduleModal({
   onDelete?: (id: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(schedule);
+  const [preview, setPreview] = useState<SchedulePreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const isTeam = draft.target === 'team';
+  const orchestrator = agents.find((candidate) => candidate.role === 'orchestrator');
+
+  /**
+   * The next occurrences are computed in the main process, which owns cron parsing and the
+   * same bounds `schedules:save` enforces, so the preview can never disagree with what will
+   * actually be stored.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    void api.schedules
+      .preview({ cron: draft.cron, timeZone: draft.timeZone })
+      .then((next) => {
+        if (cancelled) return;
+        setPreview(next);
+        setPreviewError(null);
+      })
+      .catch((reason: Error) => {
+        if (cancelled) return;
+        setPreview(null);
+        setPreviewError(reason.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draft.cron, draft.timeZone]);
+
   return (
     <Modal
       title={onDelete ? 'Edit schedule' : 'New schedule'}
@@ -384,7 +419,12 @@ function ScheduleModal({
           <button
             className="btn-primary"
             disabled={
-              !draft.name.trim() || !draft.agentId || !draft.prompt.trim() || !draft.cron.trim()
+              !draft.name.trim() ||
+              !draft.agentId ||
+              // A team heartbeat builds its own prompt from the sweep digest.
+              (!isTeam && !draft.prompt.trim()) ||
+              !draft.cron.trim() ||
+              Boolean(previewError)
             }
             onClick={() => void onSave(draft)}
           >
@@ -405,48 +445,70 @@ function ScheduleModal({
           />
         </div>
         <div>
-          <label className="label">Agent</label>
+          <label className="label">Target</label>
+          <select
+            className="field cursor-pointer"
+            value={draft.target ?? 'agent'}
+            onChange={(event) =>
+              setDraft({
+                ...draft,
+                target: event.target.value === 'team' ? 'team' : 'agent',
+                // A team heartbeat is always owned by the active orchestrator.
+                agentId:
+                  event.target.value === 'team'
+                    ? (orchestrator?.id ?? draft.agentId)
+                    : draft.agentId
+              })
+            }
+          >
+            <option value="agent">One agent</option>
+            <option value="team">Whole team · orchestrator heartbeat</option>
+          </select>
+          {isTeam && (
+            <p className="text-[11px] text-content-faint mt-1">
+              The main process sweeps the active team graph and durable task and run state with no
+              model call per agent, then asks the orchestrator to act only when the sweep finds
+              stalled, failed or unassigned work.
+            </p>
+          )}
+        </div>
+        <div>
+          <label className="label">{isTeam ? 'Orchestrator' : 'Agent'}</label>
           <select
             className="field cursor-pointer"
             value={draft.agentId}
+            disabled={isTeam}
             onChange={(event) => setDraft({ ...draft, agentId: event.target.value })}
           >
-            {agents.map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.name} · {agent.role}
-              </option>
-            ))}
+            {(isTeam ? agents.filter((agent) => agent.role === 'orchestrator') : agents).map(
+              (agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name} · {agent.role}
+                </option>
+              )
+            )}
           </select>
         </div>
-        <div>
-          <label className="label">Focused prompt</label>
-          <textarea
-            className="field min-h-28"
-            value={draft.prompt}
-            onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
-            placeholder="Fetch one input, make one decision, and write one review-ready result."
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
+        {!isTeam && (
           <div>
-            <label className="label">Cron expression</label>
-            <input
-              className="field font-mono"
-              value={draft.cron}
-              onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
-              placeholder="0 9 * * *"
+            <label className="label">Focused prompt</label>
+            <textarea
+              className="field min-h-28"
+              value={draft.prompt}
+              onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+              placeholder="Fetch one input, make one decision, and write one review-ready result."
             />
           </div>
-          <div>
-            <label className="label">Timezone</label>
-            <input
-              className="field"
-              value={draft.timeZone}
-              onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })}
-              placeholder="UTC"
-            />
-          </div>
-        </div>
+        )}
+        <RecurrenceEditor
+          cron={draft.cron}
+          timeZone={draft.timeZone}
+          onCronChange={(cron) => setDraft({ ...draft, cron })}
+          onTimeZoneChange={(timeZone) => setDraft({ ...draft, timeZone })}
+          preview={preview}
+          previewError={previewError}
+          now={Date.now()}
+        />
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -460,7 +522,9 @@ function ScheduleModal({
           <input
             type="checkbox"
             className="accent-neon"
-            checked={draft.toolMode === 'read-only'}
+            // A heartbeat only reports and delegates, so read-only is not optional for it.
+            disabled={isTeam}
+            checked={isTeam || draft.toolMode === 'read-only'}
             onChange={(event) =>
               setDraft({ ...draft, toolMode: event.target.checked ? 'read-only' : undefined })
             }

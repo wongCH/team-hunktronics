@@ -592,9 +592,21 @@ export interface AgentTask {
 
 export type ScheduleRunStatus = 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
+/**
+ * What a schedule fires against (US-1602).
+ *
+ * `agent` sends the schedule prompt to one agent. `team` instead runs the deterministic
+ * orchestrator heartbeat sweep across the active team graph and only escalates to the
+ * orchestrator model when that sweep finds something wrong.
+ */
+export type ScheduleTarget = 'agent' | 'team';
+
 export interface AgentSchedule {
   id: string;
   name: string;
+  /** Defaults to `agent` so every pre-existing schedule keeps its current behaviour. */
+  target?: ScheduleTarget;
+  /** For a `team` schedule this must be the active orchestrator. */
   agentId: string;
   prompt: string;
   cron: string;
@@ -610,8 +622,27 @@ export interface AgentSchedule {
   conversationId: string | null;
   currentRunId: string | null;
   currentAttempt?: number;
+  /** Epoch millis of the most recent heartbeat sweep, whether or not it escalated. */
+  lastSweepAt?: number | null;
+  /** Stable hash of the last sweep; an identical result does not escalate again. */
+  lastDigestFingerprint?: string | null;
+  /** Bounded digest text from the last sweep. Untrusted report data, never authority. */
+  lastDigestSummary?: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Main-process answer to "what does this recurrence actually do?" (US-1601). */
+export interface SchedulePreview {
+  /** The cron the scheduler will store, echoed back after validation. */
+  cron: string;
+  timeZone: string;
+  /** Plain-language description of the recurrence. */
+  description: string;
+  /** Upcoming occurrence timestamps in epoch millis, ascending. */
+  occurrences: number[];
+  /** False when the expression cannot be represented by the no-cron builder. */
+  buildable: boolean;
 }
 
 export interface PipelineStage {
@@ -757,7 +788,12 @@ export interface TestResult {
 export interface Conversation {
   id: string;
   title: string;
-  threadType?: 'direct' | 'delegated';
+  /**
+   * `heartbeat` marks the private thread a team heartbeat writes to (US-1602). It is
+   * excluded from the ordinary conversation list so an every-30-minutes sweep does not
+   * bury a person's real threads.
+   */
+  threadType?: 'direct' | 'delegated' | 'heartbeat';
   agentId?: string | null;
   connectionId: string | null;
   model: string | null;

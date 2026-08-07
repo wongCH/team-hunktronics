@@ -97,8 +97,10 @@ describe('tool activity rendering (US-901)', () => {
   });
 
   it('never uses dangerouslySetInnerHTML anywhere in the renderer', () => {
+    // Match the JSX attribute or an object property, not the bare word: several files
+    // legitimately name it in a comment to record that they deliberately avoid it.
     const offenders = rendererSources().filter((path) =>
-      /dangerouslySetInnerHTML/.test(readFileSync(path, 'utf8'))
+      /dangerouslySetInnerHTML\s*[=:]/.test(readFileSync(path, 'utf8'))
     );
     expect(offenders).toEqual([]);
   });

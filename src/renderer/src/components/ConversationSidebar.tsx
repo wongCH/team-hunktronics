@@ -109,6 +109,8 @@ export function ConversationSidebar() {
   const directConversations = conversations.filter(
     (conversation) =>
       !conversation.agentId &&
+      // Heartbeat sweeps write to their own thread and stay out of the message list.
+      conversation.threadType !== 'heartbeat' &&
       (!normalizedQuery ||
         hitIds.has(conversation.id) ||
         (conversation.title || '').toLowerCase().includes(normalizedQuery))
