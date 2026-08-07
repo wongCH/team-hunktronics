@@ -27,6 +27,7 @@ import type {
   LlmWikiStatus,
   McpServer,
   McpTestResult,
+  McpToolCatalog,
   MemoryDocument,
   MemoryCompressionProposal,
   MemoryHealth,
@@ -74,7 +75,13 @@ const api = {
       ipcRenderer.invoke(IPC.mcpServersSave, server),
     delete: (id: string): Promise<McpServer[]> => ipcRenderer.invoke(IPC.mcpServersDelete, id),
     test: (server: McpServer): Promise<McpTestResult> =>
-      ipcRenderer.invoke(IPC.mcpServersTest, server)
+      ipcRenderer.invoke(IPC.mcpServersTest, server),
+    setSecret: (id: string, secret: string): Promise<McpServer[]> =>
+      ipcRenderer.invoke(IPC.mcpServersSetSecret, id, secret),
+    clearSecret: (id: string): Promise<McpServer[]> =>
+      ipcRenderer.invoke(IPC.mcpServersClearSecret, id),
+    catalog: (id?: string): Promise<McpToolCatalog[]> =>
+      ipcRenderer.invoke(IPC.mcpServersCatalog, id)
   },
   secrets: {
     set: (id: string, secret: string): Promise<{ ok: boolean }> =>

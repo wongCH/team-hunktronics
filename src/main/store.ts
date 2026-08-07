@@ -15,6 +15,7 @@ import type {
   ConversationSearchHit,
   ConversationSearchMatch,
   McpServer,
+  McpToolCatalog,
   PipelineExecution,
   Project,
   PromptPreset,
@@ -190,6 +191,7 @@ export class Store {
   private readonly connectionsFile: string;
   private readonly conversationsFile: string;
   private readonly mcpServersFile: string;
+  private readonly mcpToolCatalogsFile: string;
   private readonly agentsFile: string;
   private readonly tasksFile: string;
   private readonly schedulesFile: string;
@@ -213,6 +215,7 @@ export class Store {
     this.connectionsFile = join(dir, 'connections.json');
     this.conversationsFile = join(dir, 'conversations.json');
     this.mcpServersFile = join(dir, 'mcp-servers.json');
+    this.mcpToolCatalogsFile = join(dir, 'mcp-tool-catalogs.json');
     this.agentsFile = join(dir, 'agents.json');
     this.tasksFile = join(dir, 'tasks.json');
     this.schedulesFile = join(dir, 'schedules.json');
@@ -358,9 +361,33 @@ export class Store {
   }
 
   async deleteMcpServer(id: string): Promise<McpServer[]> {
+    await updateJson<McpToolCatalog[]>(this.mcpToolCatalogsFile, [], (current) =>
+      current.filter((entry) => entry.serverId !== id)
+    );
     return updateJson<McpServer[]>(this.mcpServersFile, [], (current) =>
       current.filter((s) => s.id !== id)
     );
+  }
+
+  /**
+   * Discovered tool catalogs (US-1402). Persisted so descriptions and input schemas survive
+   * a restart; each entry carries its own `expiresAt` so a stale snapshot is visibly stale
+   * rather than silently trusted.
+   */
+  listMcpToolCatalogs(): Promise<McpToolCatalog[]> {
+    return readJson<McpToolCatalog[]>(this.mcpToolCatalogsFile, []);
+  }
+
+  async getMcpToolCatalog(serverId: string): Promise<McpToolCatalog | undefined> {
+    return (await this.listMcpToolCatalogs()).find((entry) => entry.serverId === serverId);
+  }
+
+  async saveMcpToolCatalog(catalog: McpToolCatalog): Promise<McpToolCatalog[]> {
+    return updateJson<McpToolCatalog[]>(this.mcpToolCatalogsFile, [], (current) => {
+      const list = current.filter((entry) => entry.serverId !== catalog.serverId);
+      list.push(catalog);
+      return list;
+    });
   }
 
   // ---- Conversations, messages, and runs (SQLite; US-1201 / US-1202) ----

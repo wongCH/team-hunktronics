@@ -15,8 +15,11 @@ import type {
   ConversationExportResult,
   LocalDataQuery,
   LocalDataResult,
+  McpAuth,
   McpServer,
   McpToolCallResult,
+  McpToolCatalog,
+  McpTransport,
   ToolSideEffect,
   MemoryWriteCommand,
   ModelInfo,
@@ -41,7 +44,13 @@ import { RunService } from './runService';
 import type { MemoryService } from './memoryService';
 import { nextScheduleRun, type ScheduleService } from './scheduleService';
 import { validatePipeline, type PipelineService } from './pipelineService';
-import { testMcpServer, McpHub } from './mcpService';
+import {
+  extractLegacyCredential,
+  isCatalogExpired,
+  toToolCatalog,
+  testMcpServer,
+  McpHub
+} from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
 import { clampChatParams, validatePromptPreset } from './promptPresets';
 import {
@@ -248,7 +257,16 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     saveApproval: (approval) => store.saveApproval(approval)
   });
 
-  const mcpHub = new McpHub(() => store.listMcpServers());
+  /**
+   * Vault key for an MCP server credential. Namespaced so a server id can never collide
+   * with a connection id and read back someone else's API key.
+   */
+  const mcpSecretKey = (serverId: string): string => `mcp:${serverId}`;
+
+  const mcpHub = new McpHub(() => store.listMcpServers(), {
+    getSecret: (serverId) => vault.getSecret(mcpSecretKey(serverId)),
+    saveCatalog: (catalog) => store.saveMcpToolCatalog(catalog)
+  });
 
   /**
    * Classify an MCP tool. The tool name is chosen by the remote server, so it is never
@@ -396,30 +414,23 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       send(IPC.traceUpdate, { trace });
 
       try {
-        await provider.streamChat(
-          await buildContext(connection),
-          model,
-          messages,
-          params,
-          signal,
-          {
-            onChunk: (delta) => {
-              trace = {
-                ...trace,
-                response: {
-                  ...trace.response,
-                  preview: (trace.response.preview + delta).slice(0, 2_000),
-                  characterCount: trace.response.characterCount + delta.length,
-                  truncated: trace.response.characterCount + delta.length > 2_000,
-                  chunks: trace.response.chunks + 1
-                },
-                updatedAt: Date.now()
-              };
-              onChunk(delta);
-              send(IPC.traceUpdate, { trace });
-            }
+        await provider.streamChat(await buildContext(connection), model, messages, params, signal, {
+          onChunk: (delta) => {
+            trace = {
+              ...trace,
+              response: {
+                ...trace.response,
+                preview: (trace.response.preview + delta).slice(0, 2_000),
+                characterCount: trace.response.characterCount + delta.length,
+                truncated: trace.response.characterCount + delta.length > 2_000,
+                chunks: trace.response.chunks + 1
+              },
+              updatedAt: Date.now()
+            };
+            onChunk(delta);
+            send(IPC.traceUpdate, { trace });
           }
-        );
+        });
         const doneAt = Date.now();
         trace = {
           ...trace,
@@ -549,6 +560,43 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     };
   }
 
+  /** Token characters permitted in an HTTP field name (RFC 9110 `token`). */
+  const SAFE_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/;
+  /** POSIX-shaped environment variable name for a stdio child. */
+  const SAFE_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+  /** Anything a server record could use to forge a header line or a log entry. */
+  const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+  /**
+   * Validate the credential *shape* only. `hasSecret` is always reset here: the renderer
+   * cannot assert that a secret exists, the handler recomputes it from the vault.
+   */
+  function validateMcpAuth(input: unknown, transport: McpTransport): McpAuth | undefined {
+    if (!input || typeof input !== 'object') return undefined;
+    const value = input as Partial<McpAuth>;
+    const type = value.type;
+    if (type === undefined || type === 'none') return undefined;
+    if (type !== 'bearer' && type !== 'header' && type !== 'env') {
+      throw new Error('Invalid MCP authentication type.');
+    }
+    if (transport === 'http' && type === 'env') {
+      throw new Error('Environment-variable authentication applies to stdio servers only.');
+    }
+    if (transport === 'stdio' && type !== 'env') {
+      throw new Error('stdio servers authenticate with an environment variable.');
+    }
+    const name = typeof value.name === 'string' ? value.name.trim() : '';
+    if (type === 'header') {
+      if (!SAFE_HEADER_NAME.test(name)) throw new Error('Invalid authentication header name.');
+      return { type, name, hasSecret: false };
+    }
+    if (type === 'env') {
+      if (!SAFE_ENV_NAME.test(name)) throw new Error('Invalid authentication variable name.');
+      return { type, name, hasSecret: false };
+    }
+    return { type, hasSecret: false };
+  }
+
   function validateMcpServer(input: unknown): McpServer {
     if (!input || typeof input !== 'object') throw new Error('Invalid MCP server payload.');
     const value = input as Partial<McpServer>;
@@ -565,12 +613,29 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       if (!map || typeof map !== 'object') return undefined;
       const out: Record<string, string> = {};
       for (const [key, val] of Object.entries(map as Record<string, unknown>)) {
-        if (typeof key === 'string' && key.trim() && typeof val === 'string') {
-          out[key.trim().slice(0, 200)] = val.slice(0, 2000);
+        if (typeof key !== 'string' || typeof val !== 'string') continue;
+        const name = key.trim().slice(0, 200);
+        if (!name) continue;
+        // A newline in a header name or value would let a saved record inject additional
+        // request headers; a control character would let it forge structure in a log line.
+        if (CONTROL_CHARS.test(name) || CONTROL_CHARS.test(val)) {
+          throw new Error(`Invalid characters in "${name}".`);
         }
+        if (transport === 'http' && !SAFE_HEADER_NAME.test(name)) {
+          throw new Error(`"${name}" is not a valid HTTP header name.`);
+        }
+        if (transport === 'stdio' && !SAFE_ENV_NAME.test(name)) {
+          throw new Error(`"${name}" is not a valid environment variable name.`);
+        }
+        out[name] = val.slice(0, 2000);
       }
       return Object.keys(out).length ? out : undefined;
     };
+
+    const auth = validateMcpAuth(value.auth, transport);
+    // Opt-in only, and never inferred: leaving this off keeps every tool behind the
+    // approval gate regardless of what the remote server claims about itself.
+    const trustAnnotations = value.trustAnnotations === true;
 
     const now = Date.now();
     if (transport === 'http') {
@@ -582,7 +647,9 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
         transport,
         url: url.slice(0, 2000),
         env: sanitizeMap(value.env),
+        auth,
         tools,
+        trustAnnotations,
         enabled: value.enabled !== false,
         createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
         updatedAt: now
@@ -591,16 +658,21 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
 
     const command = typeof value.command === 'string' ? value.command.trim() : '';
     if (!command) throw new Error('A launch command is required for stdio servers.');
+    if (CONTROL_CHARS.test(command)) throw new Error('Invalid characters in the launch command.');
     return {
       id,
       label,
       transport,
       command: command.slice(0, 1000),
       args: Array.isArray(value.args)
-        ? value.args.filter((item): item is string => typeof item === 'string').slice(0, 100)
+        ? value.args
+            .filter((item): item is string => typeof item === 'string' && !CONTROL_CHARS.test(item))
+            .slice(0, 100)
         : [],
       env: sanitizeMap(value.env),
+      auth,
       tools,
+      trustAnnotations,
       enabled: value.enabled !== false,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
       updatedAt: now
@@ -1056,14 +1128,102 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
   });
 
   // ---- MCP servers ----
+  function mcpServerId(input: unknown): string {
+    const id = typeof input === 'string' ? input.trim() : '';
+    if (!id || id.length > 200) throw new Error('Invalid MCP server id.');
+    return id;
+  }
+
+  /** Reflect the vault's actual state onto the record; the renderer never asserts it. */
+  async function withVaultState(server: McpServer): Promise<McpServer> {
+    if (!server.auth) return server;
+    return {
+      ...server,
+      auth: { ...server.auth, hasSecret: await vault.hasSecret(mcpSecretKey(server.id)) }
+    };
+  }
+
+  /**
+   * Mirror a credential change onto the persisted record and drop any pooled session. The
+   * secret value is deliberately absent from the session fingerprint, so rotating it would
+   * otherwise keep serving the old connection until the idle timer fired.
+   */
+  async function persistMcpSecretState(serverId: string, hasSecret: boolean): Promise<McpServer[]> {
+    mcpHub.invalidate(serverId);
+    const servers = await store.listMcpServers();
+    const server = servers.find((candidate) => candidate.id === serverId);
+    if (!server?.auth) return servers;
+    return store.saveMcpServer({
+      ...server,
+      auth: { ...server.auth, hasSecret },
+      updatedAt: Date.now()
+    });
+  }
+
   ipcMain.handle(IPC.mcpServersList, () => store.listMcpServers());
-  ipcMain.handle(IPC.mcpServersSave, (_e, input: unknown) =>
-    store.saveMcpServer(validateMcpServer(input))
-  );
-  ipcMain.handle(IPC.mcpServersDelete, (_e, id: string) => store.deleteMcpServer(id));
-  ipcMain.handle(IPC.mcpServersTest, (_e, input: unknown) =>
-    testMcpServer(validateMcpServer(input))
-  );
+
+  ipcMain.handle(IPC.mcpServersSave, async (_e, input: unknown) => {
+    const validated = validateMcpServer(input);
+    // Older builds kept a bearer token or API key in the plaintext header map. Move it into
+    // the encrypted vault on the next save so no credential value stays in mcp-servers.json.
+    const legacy = extractLegacyCredential(validated);
+    if (legacy) await vault.setSecret(mcpSecretKey(validated.id), legacy.secret);
+    const server = await withVaultState(legacy?.server ?? validated);
+    mcpHub.invalidate(server.id);
+    return store.saveMcpServer(server);
+  });
+
+  ipcMain.handle(IPC.mcpServersDelete, async (_e, input: unknown) => {
+    const id = mcpServerId(input);
+    await vault.clearSecret(mcpSecretKey(id));
+    mcpHub.invalidate(id);
+    return store.deleteMcpServer(id);
+  });
+
+  ipcMain.handle(IPC.mcpServersTest, async (_e, input: unknown) => {
+    const server = validateMcpServer(input);
+    // The credential is read here and handed straight to the transport; it is never echoed
+    // back in the result and never written to the server record.
+    const result = await testMcpServer(server, await vault.getSecret(mcpSecretKey(server.id)));
+    // Persist the discovery snapshot with an explicit expiry so descriptions and schemas
+    // survive a restart. Best effort: a failed write must not fail the connectivity report.
+    if (result.ok && result.toolDetails?.length) {
+      await store
+        .saveMcpToolCatalog(toToolCatalog(server, result.toolDetails))
+        .catch(() => undefined);
+    }
+    return result;
+  });
+
+  ipcMain.handle(IPC.mcpServersSetSecret, async (_e, input: unknown, secret: unknown) => {
+    const id = mcpServerId(input);
+    const value = typeof secret === 'string' ? secret.trim() : '';
+    if (!value) throw new Error('Secret cannot be empty.');
+    if (value.length > 8_000) throw new Error('Secret is too long.');
+    await vault.setSecret(mcpSecretKey(id), value);
+    return persistMcpSecretState(id, true);
+  });
+
+  ipcMain.handle(IPC.mcpServersClearSecret, async (_e, input: unknown) => {
+    const id = mcpServerId(input);
+    await vault.clearSecret(mcpSecretKey(id));
+    return persistMcpSecretState(id, false);
+  });
+
+  /**
+   * Persisted discovery snapshots (US-1402). An expired snapshot is withheld rather than
+   * served, so the page can never present a stale schema as the server's current contract.
+   */
+  ipcMain.handle(IPC.mcpServersCatalog, async (_e, input: unknown): Promise<McpToolCatalog[]> => {
+    const now = Date.now();
+    if (input === undefined || input === null || input === '') {
+      return (await store.listMcpToolCatalogs()).filter(
+        (catalog) => !isCatalogExpired(catalog, now)
+      );
+    }
+    const catalog = await store.getMcpToolCatalog(mcpServerId(input));
+    return catalog && !isCatalogExpired(catalog, now) ? [catalog] : [];
+  });
 
   // ---- Agents ----
   ipcMain.handle(IPC.agentsList, () => store.listAgents());

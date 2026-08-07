@@ -31,6 +31,31 @@ export interface ConnectionConfig {
 /** How the app talks to an MCP (Model Context Protocol) server. */
 export type McpTransport = 'stdio' | 'http';
 
+/**
+ * How the app authenticates to an MCP server.
+ * - `none`: no credential.
+ * - `bearer`: `Authorization: Bearer <secret>` (http only).
+ * - `header`: a custom request header named `name` (http only).
+ * - `env`: an environment variable named `name` on the spawned child (stdio only).
+ *
+ * Interactive OAuth 2.1 is not implemented yet; a server that demands it fails the
+ * connection test with an actionable message instead of silently degrading.
+ */
+export type McpAuthType = 'none' | 'bearer' | 'header' | 'env';
+
+/**
+ * Auth configuration for an MCP server. This record is persisted in plaintext and crosses
+ * IPC, so it deliberately carries no credential value — only whether one is held in the
+ * encrypted vault under the key `mcp:<serverId>`.
+ */
+export interface McpAuth {
+  type: McpAuthType;
+  /** Header name (`header`) or environment variable name (`env`). */
+  name?: string;
+  /** True when a secret exists in the vault for this server. Never the secret itself. */
+  hasSecret: boolean;
+}
+
 export interface McpServer {
   id: string;
   label: string;
@@ -41,10 +66,17 @@ export interface McpServer {
   args?: string[];
   /** http transport: streamable-HTTP endpoint URL (e.g. the Microsoft Learn MCP server). */
   url?: string;
-  /** stdio env vars, or http request headers, as key/value pairs. */
+  /** Non-secret stdio env vars, or non-secret http request headers, as key/value pairs. */
   env?: Record<string, string>;
+  /** Credential configuration. The value itself lives only in the encrypted vault. */
+  auth?: McpAuth;
   /** Tool name allow-list; ['*'] (or empty) means all tools are exposed. */
   tools?: string[];
+  /**
+   * Opt-in: honour the server's own `annotations.readOnlyHint`. Off by default because a
+   * remote server could otherwise declare a destructive tool read-only and skip approval.
+   */
+  trustAnnotations?: boolean;
   /** Whether this server is active. */
   enabled: boolean;
   createdAt: number;
@@ -60,8 +92,20 @@ export interface McpTestResult {
   toolCount?: number;
   /** A sample of discovered tool names (capped). */
   tools?: string[];
+  /** Sanitized descriptors for the discovered tools (capped). */
+  toolDetails?: McpToolDescriptor[];
   /** Tail of the server's stderr, with token-shaped strings redacted. */
   logs?: string;
+}
+
+/** A persisted snapshot of one server's advertised tools, with explicit expiry. */
+export interface McpToolCatalog {
+  serverId: string;
+  serverLabel: string;
+  discoveredAt: number;
+  /** Epoch ms after which the snapshot must be re-discovered before it is relied on. */
+  expiresAt: number;
+  tools: McpToolDescriptor[];
 }
 
 /** One tool advertised by a connected MCP server. */

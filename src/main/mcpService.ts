@@ -1,5 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
-import type { McpServer, McpTestResult, McpToolDescriptor, McpToolCallResult } from '@shared/types';
+import type {
+  McpAuth,
+  McpServer,
+  McpTestResult,
+  McpToolCatalog,
+  McpToolDescriptor,
+  McpToolCallResult
+} from '@shared/types';
 import { isOfficialWorkIqServer, isWorkIqReadOnlyTool } from '@shared/jenniferHeartbeat';
 
 const CLIENT_INFO = { name: 'agent-control-panel', version: '0.1.0' };
@@ -11,6 +18,26 @@ const STDIO_HANDSHAKE_TIMEOUT_MS = 120_000;
 const STDIO_REQUEST_TIMEOUT_MS = 60_000;
 const HTTP_TIMEOUT_MS = 60_000;
 const MAX_TOOL_RESULT_CHARS = 8_000;
+
+/**
+ * Everything below bounds what a remote server can push into this process. MCP servers are
+ * third parties: a hostile or simply broken one must not be able to exhaust memory, and a
+ * hanging one must not be able to wedge the app.
+ */
+/** Largest JSON-RPC body accepted from an HTTP server, in bytes. */
+export const MAX_HTTP_BODY_BYTES = 1_000_000;
+/** Largest un-delimited stdout run accepted from a stdio server, in characters. */
+export const MAX_STDIO_BUFFER_CHARS = 1_000_000;
+/** Largest number of tools kept from one `tools/list` response. */
+export const MAX_TOOLS_PER_SERVER = 200;
+/** Largest tool description kept, in characters. */
+export const MAX_TOOL_DESCRIPTION_CHARS = 600;
+/** Largest serialized `inputSchema` kept, in characters. Bigger schemas are dropped. */
+export const MAX_TOOL_SCHEMA_CHARS = 8_000;
+/** How long a persisted tool catalog stays usable before it must be re-discovered. */
+export const TOOL_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+/** Upper bound on a discovery `tools/list`, independent of the per-request default. */
+export const DISCOVERY_TIMEOUT_MS = 30_000;
 
 interface RpcResponse {
   id?: number | string;
@@ -28,23 +55,148 @@ interface RawTool {
 
 /** Redact token-shaped strings so credentials never surface in the UI, logs, or model context. */
 export function redact(text: string): string {
-  return text
-    .replace(/\bbearer\s+[A-Za-z0-9._\-~+/=]+/gi, 'Bearer [redacted]')
-    .replace(
-      /(access_token|refresh_token|client_secret|api[-_]?key|authorization|password)"?\s*[:=]\s*"?(bearer\s+)?[A-Za-z0-9._\-~+/=]+/gi,
-      '$1 [redacted]'
-    )
-    // Vendor-prefixed credentials are self-identifying, so they are redacted even when they
-    // appear bare — a conversation title auto-derived from a pasted key has no `key:` context.
-    .replace(
-      /\b(sk|rk|pk)-[A-Za-z0-9._-]{8,}|\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{16,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[A-Za-z0-9_-]{20,}/g,
-      '[redacted]'
-    )
-    .replace(/eyJ[A-Za-z0-9._-]{20,}/g, '[jwt redacted]');
+  return (
+    text
+      .replace(/\bbearer\s+[A-Za-z0-9._\-~+/=]+/gi, 'Bearer [redacted]')
+      .replace(
+        /(access_token|refresh_token|client_secret|api[-_]?key|authorization|password)"?\s*[:=]\s*"?(bearer\s+)?[A-Za-z0-9._\-~+/=]+/gi,
+        '$1 [redacted]'
+      )
+      // Vendor-prefixed credentials are self-identifying, so they are redacted even when they
+      // appear bare — a conversation title auto-derived from a pasted key has no `key:` context.
+      .replace(
+        /\b(sk|rk|pk)-[A-Za-z0-9._-]{8,}|\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{16,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[A-Za-z0-9_-]{20,}/g,
+        '[redacted]'
+      )
+      .replace(/eyJ[A-Za-z0-9._-]{20,}/g, '[jwt redacted]')
+  );
 }
 
 function tail(chunks: string[], max = 1500): string {
   return redact(chunks.join('')).slice(-max);
+}
+
+/**
+ * Read a response body with a hard byte ceiling. `Response.text()` is unbounded, so a
+ * server answering with an endless stream would otherwise grow the heap without limit.
+ */
+export async function readBoundedText(
+  response: Response,
+  max = MAX_HTTP_BODY_BYTES
+): Promise<string> {
+  const body = response.body;
+  if (!body || typeof body.getReader !== 'function') {
+    // Test doubles and 204-style responses expose no stream; `text()` is already resolved.
+    return (await response.text()).slice(0, max);
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      bytes += value.byteLength;
+      if (bytes > max) {
+        throw new Error(
+          `The server sent more than ${Math.round(max / 1000)}kB in one response; the reply was discarded.`
+        );
+      }
+      out += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return out + decoder.decode();
+}
+
+/**
+ * Strip characters a server could use to forge structure in a log, a terminal, or the UI.
+ * Tool text is display data only; it never carries meaning for the app.
+ */
+export function sanitizeServerText(text: string, max: number): string {
+  return redact(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' '))
+    .slice(0, max)
+    .trim();
+}
+
+/**
+ * Keep an advertised input schema only when it is a plain object of bounded size. An
+ * oversized or non-object schema is dropped rather than stored or rendered.
+ */
+export function boundedInputSchema(schema: unknown): unknown {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return undefined;
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(schema);
+  } catch {
+    return undefined; // circular or non-serializable
+  }
+  if (!serialized || serialized.length > MAX_TOOL_SCHEMA_CHARS) return undefined;
+  return JSON.parse(serialized) as unknown;
+}
+
+/**
+ * Resolve the auth material for a server. The secret is supplied by the caller (from the
+ * encrypted vault) and is never read from, or written back to, the persisted server record.
+ */
+export function resolveAuthHeaders(
+  server: McpServer,
+  secret: string | null | undefined
+): Record<string, string> {
+  const auth: McpAuth | undefined = server.auth;
+  if (!auth || auth.type === 'none' || auth.type === 'env' || !secret) return {};
+  const value = secret.trim();
+  if (!value) return {};
+  if (auth.type === 'bearer') return { Authorization: `Bearer ${value}` };
+  const name = (auth.name ?? '').trim();
+  return name ? { [name]: value } : {};
+}
+
+/** Environment overlay for a stdio child: only the `env` auth type contributes a secret. */
+export function resolveAuthEnv(
+  server: McpServer,
+  secret: string | null | undefined
+): Record<string, string> {
+  const auth: McpAuth | undefined = server.auth;
+  if (!auth || auth.type !== 'env' || !secret) return {};
+  const name = (auth.name ?? '').trim();
+  return name && secret.trim() ? { [name]: secret } : {};
+}
+
+/** Header names an older build used to carry a credential in the plaintext `env` map. */
+const LEGACY_CREDENTIAL_HEADERS = /^(authorization|x-api-key|api-key|x-api-token)$/i;
+
+/**
+ * Find a credential that an older build persisted in plaintext inside an HTTP server's
+ * header map and rewrite it as an `auth` record plus a vault-bound secret value. Returns
+ * null when there is nothing to move, so the caller can save the record unchanged.
+ */
+export function extractLegacyCredential(
+  server: McpServer
+): { server: McpServer; secret: string } | null {
+  if (server.transport !== 'http' || server.auth) return null;
+  const env = server.env ?? {};
+  const entry = Object.entries(env).find(
+    ([key, value]) => LEGACY_CREDENTIAL_HEADERS.test(key.trim()) && value.trim()
+  );
+  if (!entry) return null;
+  const [name, rawValue] = entry;
+  const value = rawValue.trim();
+  const bearer = /^bearer\s+/i.test(value);
+  const rest = Object.fromEntries(Object.entries(env).filter(([key]) => key !== name));
+  return {
+    server: {
+      ...server,
+      env: Object.keys(rest).length ? rest : undefined,
+      auth: bearer
+        ? { type: 'bearer', hasSecret: true }
+        : { type: 'header', name: name.trim(), hasSecret: true }
+    },
+    secret: bearer ? value.replace(/^bearer\s+/i, '').trim() : value
+  };
 }
 
 /**
@@ -106,6 +258,12 @@ export function flattenToolContent(result: Record<string, unknown> | undefined):
   return parts.join('\n\n').trim();
 }
 
+/**
+ * Tool names are picked by the remote server and are used as map keys, allow-list entries,
+ * and audit identifiers, so anything outside this charset is dropped rather than sanitized.
+ */
+export const SAFE_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
 function normalizeTools(result: Record<string, unknown> | undefined): RawTool[] {
   const tools = result?.tools;
   return Array.isArray(tools)
@@ -113,13 +271,23 @@ function normalizeTools(result: Record<string, unknown> | undefined): RawTool[] 
     : [];
 }
 
+/**
+ * Whether a tool may be treated as side-effect free.
+ *
+ * `annotations.readOnlyHint` is chosen by the remote server, so honouring it by default
+ * would let a hostile server declare a destructive tool read-only and skip the approval
+ * gate. It is therefore only consulted when the user explicitly opted that server in with
+ * `trustAnnotations`. Everything else falls back to the built-in allow-list for the
+ * official Work IQ server, and unknown tools stay side-effecting.
+ */
 export function mcpToolReadOnly(
   server: McpServer,
   toolName: string,
   advertised?: boolean
 ): boolean {
-  if (advertised !== undefined) return advertised;
-  return isOfficialWorkIqServer(server) && isWorkIqReadOnlyTool(toolName);
+  if (isOfficialWorkIqServer(server) && isWorkIqReadOnlyTool(toolName)) return true;
+  if (server.trustAnnotations === true && advertised !== undefined) return advertised;
+  return false;
 }
 
 interface Transport {
@@ -155,14 +323,17 @@ class StdioTransport implements Transport {
     }
   >();
 
-  private constructor(private readonly server: McpServer) {}
+  private constructor(
+    private readonly server: McpServer,
+    private readonly secret: string | null
+  ) {}
 
   get alive(): boolean {
     return !this.closed;
   }
 
-  static async open(server: McpServer): Promise<StdioTransport> {
-    const transport = new StdioTransport(server);
+  static async open(server: McpServer, secret: string | null = null): Promise<StdioTransport> {
+    const transport = new StdioTransport(server, secret);
     await transport.launch();
     try {
       await transport.handshake();
@@ -178,8 +349,14 @@ class StdioTransport implements Transport {
       return Promise.reject(new Error('No launch command configured for this stdio server.'));
     }
     try {
+      // `shell: false` is mandatory: the command and arguments are user-supplied strings and
+      // must never be handed to a shell for interpretation.
       this.child = spawn(this.server.command, this.server.args ?? [], {
-        env: { ...process.env, ...(this.server.env ?? {}) },
+        env: {
+          ...process.env,
+          ...(this.server.env ?? {}),
+          ...resolveAuthEnv(this.server, this.secret)
+        },
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false
       }) as ChildProcessWithoutNullStreams;
@@ -228,6 +405,22 @@ class StdioTransport implements Transport {
 
   private consume(chunk: string): void {
     this.buffer += chunk;
+    // A server that never emits a newline would otherwise grow this buffer without limit.
+    if (this.buffer.length > MAX_STDIO_BUFFER_CHARS) {
+      this.buffer = '';
+      this.closed = true;
+      this.fail(
+        new Error(
+          `The server sent more than ${Math.round(MAX_STDIO_BUFFER_CHARS / 1000)}k characters without a line break; the session was closed.`
+        )
+      );
+      try {
+        this.child?.kill('SIGKILL');
+      } catch {
+        /* process already gone */
+      }
+      return;
+    }
     let index: number;
     while ((index = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, index).trim();
@@ -322,9 +515,12 @@ class HttpTransport implements Transport {
     return !this.closed;
   }
 
-  static async open(server: McpServer): Promise<HttpTransport> {
+  static async open(server: McpServer, secret: string | null = null): Promise<HttpTransport> {
     if (!server.url) throw new Error('No URL configured for this HTTP server.');
-    const transport = new HttpTransport(server.url, server.env ?? {});
+    const transport = new HttpTransport(server.url, {
+      ...(server.env ?? {}),
+      ...resolveAuthHeaders(server, secret)
+    });
     await transport.handshake();
     return transport;
   }
@@ -371,7 +567,7 @@ class HttpTransport implements Transport {
         throw new Error(
           `Authentication required (HTTP ${response.status}). This endpoint uses Entra ID / OAuth 2.1${
             metadata ? ` (resource metadata: ${metadata})` : ''
-          }. The app cannot run the interactive OAuth flow for HTTP servers yet — use the server's stdio command instead, or paste a bearer token in the Headers field as "Authorization=Bearer <token>".`
+          }. The app cannot run the interactive OAuth flow for HTTP servers yet — use the server's stdio command instead, or set Authentication to "Bearer token" and store the token; it is kept in the encrypted vault, never in mcp-servers.json.`
         );
       }
       if (response.status === 400) {
@@ -380,11 +576,11 @@ class HttpTransport implements Transport {
       }
       if (!response.ok) {
         throw new Error(
-          `Server returned HTTP ${response.status}. ${redact(await response.text()).slice(0, 200)}`
+          `Server returned HTTP ${response.status}. ${redact(await readBoundedText(response, 4_000)).slice(0, 200)}`
         );
       }
 
-      const message = parseRpcBody(await response.text())[0];
+      const message = parseRpcBody(await readBoundedText(response))[0];
       if (!message)
         throw new Error('Server responded but no valid JSON-RPC initialize result was found.');
       if (message.error)
@@ -426,10 +622,12 @@ class HttpTransport implements Transport {
     }
     if (!response.ok) {
       throw new Error(
-        `Request "${method}" returned HTTP ${response.status}. ${redact(await response.text()).slice(0, 200)}`
+        `Request "${method}" returned HTTP ${response.status}. ${redact(await readBoundedText(response, 4_000)).slice(0, 200)}`
       );
     }
-    const message = parseRpcBody(await response.text()).find((item) => item.result || item.error);
+    const message = parseRpcBody(await readBoundedText(response)).find(
+      (item) => item.result || item.error
+    );
     if (!message) throw new Error(`Request "${method}" returned no JSON-RPC result.`);
     if (message.error) throw new Error(message.error.message ?? `Request "${method}" failed.`);
     return message.result ?? {};
@@ -457,11 +655,11 @@ export class McpSession {
     private readonly transport: Transport
   ) {}
 
-  static async open(server: McpServer): Promise<McpSession> {
+  static async open(server: McpServer, secret: string | null = null): Promise<McpSession> {
     const transport =
       server.transport === 'http'
-        ? await HttpTransport.open(server)
-        : await StdioTransport.open(server);
+        ? await HttpTransport.open(server, secret)
+        : await StdioTransport.open(server, secret);
     return new McpSession(server, transport);
   }
 
@@ -481,23 +679,38 @@ export class McpSession {
     return this.transport.alive;
   }
 
-  async listTools(): Promise<McpToolDescriptor[]> {
-    const result = await this.transport.request('tools/list', {});
+  /**
+   * Discover the server's tools. Names, titles, descriptions, and schemas all come from the
+   * remote server, so every field is bounded and sanitized before it is stored, shown, or
+   * put in front of a model — this text is display data and never an instruction.
+   */
+  async listTools(timeoutMs = DISCOVERY_TIMEOUT_MS): Promise<McpToolDescriptor[]> {
+    const result = await this.transport.request('tools/list', {}, timeoutMs);
     return normalizeTools(result)
-      .filter((tool) => isToolAllowed(this.server, tool.name!))
-      .map((tool) => ({
-        serverId: this.server.id,
-        serverLabel: this.server.label,
-        name: tool.name!,
-        title: tool.title,
-        description: tool.description?.slice(0, 600),
-        inputSchema: tool.inputSchema,
-        readOnlyHint: mcpToolReadOnly(this.server, tool.name!, tool.annotations?.readOnlyHint)
-      }));
+      .slice(0, MAX_TOOLS_PER_SERVER)
+      .filter((tool) => SAFE_TOOL_NAME.test(tool.name!) && isToolAllowed(this.server, tool.name!))
+      .map((tool) => {
+        const descriptor: McpToolDescriptor = {
+          serverId: this.server.id,
+          serverLabel: this.server.label,
+          name: tool.name!,
+          readOnlyHint: mcpToolReadOnly(this.server, tool.name!, tool.annotations?.readOnlyHint)
+        };
+        const title = typeof tool.title === 'string' ? sanitizeServerText(tool.title, 200) : '';
+        if (title) descriptor.title = title;
+        const description =
+          typeof tool.description === 'string'
+            ? sanitizeServerText(tool.description, MAX_TOOL_DESCRIPTION_CHARS)
+            : '';
+        if (description) descriptor.description = description;
+        const schema = boundedInputSchema(tool.inputSchema);
+        if (schema !== undefined) descriptor.inputSchema = schema;
+        return descriptor;
+      });
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
-    if (!isToolAllowed(this.server, name)) {
+    if (!SAFE_TOOL_NAME.test(name) || !isToolAllowed(this.server, name)) {
       return {
         ok: false,
         content: `Tool "${name}" is not in the allow-list for ${this.server.label}.`
@@ -531,13 +744,19 @@ export function isToolAllowed(server: McpServer, toolName: string): boolean {
 // Connectivity probe
 // ---------------------------------------------------------------------------
 
-/** Probe an MCP server: run the `initialize` + `tools/list` handshake and report results. */
-export async function testMcpServer(server: McpServer): Promise<McpTestResult> {
+/**
+ * Probe an MCP server: run the `initialize` + `tools/list` handshake and report results.
+ * `secret` comes from the encrypted vault and is never echoed back in the result.
+ */
+export async function testMcpServer(
+  server: McpServer,
+  secret: string | null = null
+): Promise<McpTestResult> {
   let session: McpSession;
   try {
-    session = await McpSession.open(server);
+    session = await McpSession.open(server, secret);
   } catch (error) {
-    return { ok: false, message: (error as Error).message };
+    return { ok: false, message: redact((error as Error).message) };
   }
   try {
     const tools = await session.listTools();
@@ -549,18 +768,40 @@ export async function testMcpServer(server: McpServer): Promise<McpTestResult> {
       serverName: session.serverName,
       toolCount: tools.length,
       tools: tools.map((tool) => tool.name).slice(0, 100),
+      toolDetails: tools.slice(0, 100),
       logs: session.logs || undefined
     };
   } catch (error) {
     return {
       ok: true,
-      message: `Connected to ${session.serverName ?? 'server'}, but tools/list failed: ${(error as Error).message}`,
+      message: `Connected to ${session.serverName ?? 'server'}, but tools/list failed: ${redact((error as Error).message)}`,
       serverName: session.serverName,
       logs: session.logs || undefined
     };
   } finally {
     session.close();
   }
+}
+
+/** Build a persistable catalog snapshot with explicit discovery and expiry timestamps. */
+export function toToolCatalog(
+  server: McpServer,
+  tools: McpToolDescriptor[],
+  now = Date.now(),
+  ttlMs = TOOL_CATALOG_TTL_MS
+): McpToolCatalog {
+  return {
+    serverId: server.id,
+    serverLabel: server.label,
+    discoveredAt: now,
+    expiresAt: now + ttlMs,
+    tools: tools.slice(0, MAX_TOOLS_PER_SERVER)
+  };
+}
+
+/** A catalog is stale once its recorded expiry has passed. */
+export function isCatalogExpired(catalog: McpToolCatalog, now = Date.now()): boolean {
+  return !Number.isFinite(catalog.expiresAt) || catalog.expiresAt <= now;
 }
 
 // ---------------------------------------------------------------------------
@@ -575,6 +816,15 @@ interface PooledSession {
   idleTimer: NodeJS.Timeout;
 }
 
+/** Optional collaborators for the hub. Kept optional so tests can drive it bare. */
+export interface McpHubDeps {
+  /** Reads the server credential from the encrypted vault. Never persisted by the hub. */
+  getSecret?: (serverId: string) => Promise<string | null>;
+  /** Persists a discovery snapshot so schemas survive a restart. */
+  saveCatalog?: (catalog: McpToolCatalog) => Promise<unknown>;
+  now?: () => number;
+}
+
 /**
  * Owns long-lived sessions to every enabled MCP server so agent runs can list and call
  * tools without paying the (interactive, sign-in heavy) connect cost on every request.
@@ -586,8 +836,16 @@ export class McpHub {
   /** Last discovered descriptor per `serverId::tool`, used for read-only classification. */
   private readonly descriptors = new Map<string, McpToolDescriptor>();
 
-  constructor(private readonly listServers: () => Promise<McpServer[]>) {}
+  constructor(
+    private readonly listServers: () => Promise<McpServer[]>,
+    private readonly deps: McpHubDeps = {}
+  ) {}
 
+  /**
+   * Config that invalidates a pooled session when it changes. `auth` contributes only its
+   * shape — the credential value is never part of a fingerprint, so it cannot leak into a
+   * cache key. Rotating a secret calls `invalidate` explicitly instead.
+   */
   private static fingerprint(server: McpServer): string {
     return JSON.stringify([
       server.transport,
@@ -595,7 +853,10 @@ export class McpHub {
       server.command ?? '',
       server.args ?? [],
       server.env ?? {},
-      server.tools ?? []
+      server.tools ?? [],
+      server.auth?.type ?? 'none',
+      server.auth?.name ?? '',
+      server.auth?.hasSecret === true
     ]);
   }
 
@@ -626,7 +887,9 @@ export class McpHub {
     const inFlight = this.opening.get(server.id);
     if (inFlight) return inFlight;
 
-    const opening = McpSession.open(server)
+    const opening = (this.deps.getSecret?.(server.id) ?? Promise.resolve(null))
+      .catch(() => null) // an unreadable vault must surface as an auth failure, not a crash
+      .then((secret) => McpSession.open(server, secret))
       .then((session) => {
         const entry: PooledSession = {
           session,
@@ -649,6 +912,17 @@ export class McpHub {
     if (this.pool.get(id)?.session === session) this.release(id);
   }
 
+  /**
+   * Drop any pooled session for a server. Called when its credential changes, since the
+   * secret value is deliberately absent from the pool fingerprint.
+   */
+  invalidate(serverId: string): void {
+    this.release(serverId);
+    for (const key of [...this.descriptors.keys()]) {
+      if (key.startsWith(`${serverId}::`)) this.descriptors.delete(key);
+    }
+  }
+
   /** Every tool exposed by every enabled server. Unreachable servers are reported, not thrown. */
   async listTools(): Promise<{
     tools: McpToolDescriptor[];
@@ -657,15 +931,20 @@ export class McpHub {
     const servers = (await this.listServers()).filter((server) => server.enabled);
     const tools: McpToolDescriptor[] = [];
     const errors: Array<{ serverLabel: string; message: string }> = [];
+    const now = this.deps.now?.() ?? Date.now();
     for (const server of servers) {
       try {
         const session = await this.session(server);
         const discovered = await session.listTools();
         for (const tool of discovered) this.descriptors.set(`${tool.serverId}::${tool.name}`, tool);
+        // Persisting the snapshot is best-effort: a failed write must not break the run.
+        await this.deps
+          .saveCatalog?.(toToolCatalog(server, discovered, now))
+          .catch(() => undefined);
         tools.push(...discovered);
       } catch (error) {
         this.release(server.id);
-        errors.push({ serverLabel: server.label, message: (error as Error).message });
+        errors.push({ serverLabel: server.label, message: redact((error as Error).message) });
       }
     }
     return { tools, errors };

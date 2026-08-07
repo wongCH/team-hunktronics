@@ -1627,13 +1627,13 @@
             'As an agent builder, I want to register MCP servers securely, so that agents can connect to remote HTTP or local stdio tools.',
           priority: 'Must',
           points: 8,
-          status: 'In Progress',
+          status: 'In Review',
           release: 'v0.3',
           isNew: true,
           ac: [
             'DONE — Support Streamable HTTP and stdio transports',
-            'PARTIAL — none, bearer token and API-key headers ship; interactive OAuth 2.1 does not',
-            'OPEN — Credentials live in mcp-servers.json headers/env, not the encrypted vault',
+            'PARTIAL — none, bearer token, API-key header and stdio environment-variable credentials ship; interactive OAuth 2.1 does not',
+            'DONE — Credentials live only in the OS-encrypted vault under mcp:&lt;serverId&gt;; the saved record carries hasSecret and never a value',
             'DONE — Agents reference shared server IDs rather than duplicate credentials'
           ],
           traces: ['MCP design', 'SEC-03', 'SEC-04']
@@ -1646,13 +1646,13 @@
             'As an agent builder, I want to test an MCP server and inspect its tools, so that I can verify access before assigning it to an agent.',
           priority: 'Must',
           points: 5,
-          status: 'In Progress',
+          status: 'Done',
           release: 'v0.3',
           isNew: true,
           ac: [
             'DONE — Test reports transport and authentication failures clearly, including OAuth-gated 401s',
-            'PARTIAL — Sessions are pooled for ten idle minutes; schemas are not persisted with expiry metadata',
-            'PARTIAL — The UI lists tool names; descriptions and input schemas reach runs but not the page',
+            'DONE — Sessions are pooled for ten idle minutes and every discovery persists a tool snapshot stamped with a 24-hour expiry',
+            'DONE — The page lists every discovered tool with its sanitized description and input schema, live and from the persisted snapshot',
             'DONE — Discovery redacts token-shaped strings and never records credential values'
           ],
           traces: ['MCP tools/list', 'Context plan: Evidence']

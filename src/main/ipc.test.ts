@@ -8,6 +8,9 @@ import type {
   ConnectionConfig,
   Conversation,
   LocalDataQuery,
+  McpServer,
+  McpTestResult,
+  McpToolCatalog,
   SkillDefinition
 } from '@shared/types';
 import type { Store } from './store';
@@ -129,6 +132,36 @@ class FakeStore {
   async setSettings(patch: Partial<AppSettings>) {
     this.settings = { ...this.settings, ...patch };
     return this.settings;
+  }
+
+  mcpServers: McpServer[] = [];
+  mcpCatalogs: McpToolCatalog[] = [];
+  async listMcpServers() {
+    return this.mcpServers;
+  }
+  async saveMcpServer(server: McpServer) {
+    const i = this.mcpServers.findIndex((s) => s.id === server.id);
+    if (i >= 0) this.mcpServers[i] = server;
+    else this.mcpServers.push(server);
+    return this.mcpServers;
+  }
+  async deleteMcpServer(id: string) {
+    this.mcpCatalogs = this.mcpCatalogs.filter((c) => c.serverId !== id);
+    this.mcpServers = this.mcpServers.filter((s) => s.id !== id);
+    return this.mcpServers;
+  }
+  async listMcpToolCatalogs() {
+    return this.mcpCatalogs;
+  }
+  async getMcpToolCatalog(serverId: string) {
+    return this.mcpCatalogs.find((c) => c.serverId === serverId);
+  }
+  async saveMcpToolCatalog(catalog: McpToolCatalog) {
+    this.mcpCatalogs = [
+      ...this.mcpCatalogs.filter((c) => c.serverId !== catalog.serverId),
+      catalog
+    ];
+    return this.mcpCatalogs;
   }
 }
 
@@ -512,5 +545,203 @@ describe('external links (SEC-05 / SEC-07)', () => {
     const res = await invoke(IPC.openExternal, 'file:///etc/passwd');
     expect(res).toEqual({ ok: true });
     expect(openExternalMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * MCP server configuration (US-1401) and discovery persistence (US-1402). Every handler
+ * validates its own payload, and no credential value is ever written to the server record.
+ */
+describe('MCP servers (US-1401 / US-1402)', () => {
+  const mcpServer = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 'm1',
+    label: 'Microsoft Learn',
+    transport: 'http',
+    url: 'https://learn.microsoft.com/api/mcp',
+    tools: ['*'],
+    enabled: true,
+    ...over
+  });
+
+  const save = (over: Record<string, unknown> = {}): Promise<McpServer[]> =>
+    invoke(IPC.mcpServersSave, mcpServer(over)) as Promise<McpServer[]>;
+
+  describe('payload validation', () => {
+    it.each([
+      ['a non-object payload', 'nope', /invalid mcp server payload/i],
+      ['a missing name', { transport: 'http', url: 'https://x.test' }, /name is required/i],
+      ['a non-http url', mcpServer({ url: 'file:///etc/passwd' }), /valid http\(s\) url/i],
+      [
+        'a stdio server with no command',
+        mcpServer({ transport: 'stdio', command: '' }),
+        /launch command is required/i
+      ],
+      [
+        'a header name with a newline',
+        mcpServer({ env: { 'X-Bad\nInjected': 'v' } }),
+        /invalid characters/i
+      ],
+      [
+        'a header value with a newline',
+        mcpServer({ env: { 'X-Ok': 'v\r\nX-Evil: 1' } }),
+        /invalid characters/i
+      ],
+      [
+        'a header name that is not a token',
+        mcpServer({ env: { 'bad header': 'v' } }),
+        /not a valid http header name/i
+      ],
+      [
+        'a bogus auth type',
+        mcpServer({ auth: { type: 'oauth2' } }),
+        /invalid mcp authentication type/i
+      ],
+      [
+        'env auth on an http server',
+        mcpServer({ auth: { type: 'env', name: 'K' } }),
+        /stdio servers only/i
+      ],
+      [
+        'bearer auth on a stdio server',
+        mcpServer({ transport: 'stdio', command: 'npx', auth: { type: 'bearer' } }),
+        /environment variable/i
+      ],
+      [
+        'an unusable header name for auth',
+        mcpServer({ auth: { type: 'header', name: 'bad name' } }),
+        /invalid authentication header name/i
+      ]
+    ])('rejects %s', async (_label, payload, message) => {
+      await expect(invoke(IPC.mcpServersSave, payload)).rejects.toThrow(message as RegExp);
+    });
+
+    it.each([IPC.mcpServersDelete, IPC.mcpServersClearSecret, IPC.mcpServersCatalog])(
+      'rejects a malformed id on %s',
+      async (channel) => {
+        await expect(invoke(channel, { id: 'm1' })).rejects.toThrow(/invalid mcp server id/i);
+      }
+    );
+
+    it('rejects an empty or oversized secret', async () => {
+      await expect(invoke(IPC.mcpServersSetSecret, 'm1', '   ')).rejects.toThrow(
+        /cannot be empty/i
+      );
+      await expect(invoke(IPC.mcpServersSetSecret, 'm1', 'x'.repeat(8_001))).rejects.toThrow(
+        /too long/i
+      );
+    });
+  });
+
+  it('defaults trustAnnotations off and only accepts an explicit opt-in', async () => {
+    expect((await save())[0].trustAnnotations).toBe(false);
+    expect((await save({ trustAnnotations: 'yes' }))[0].trustAnnotations).toBe(false);
+    expect((await save({ trustAnnotations: true }))[0].trustAnnotations).toBe(true);
+  });
+
+  it('never lets the renderer assert that a credential exists', async () => {
+    const [server] = await save({ auth: { type: 'bearer', hasSecret: true } });
+    // The vault is empty, so the persisted record must say so regardless of the payload.
+    expect(server.auth).toEqual({ type: 'bearer', hasSecret: false });
+  });
+
+  it('stores a credential in the vault under a namespaced key and mirrors the flag', async () => {
+    await save({ auth: { type: 'bearer' } });
+
+    const withSecret = (await invoke(IPC.mcpServersSetSecret, 'm1', ' tok-123 ')) as McpServer[];
+
+    expect(vault.secrets.get('mcp:m1')).toBe('tok-123');
+    // Namespaced so an MCP server id can never read back a connection's API key.
+    expect(vault.secrets.has('m1')).toBe(false);
+    expect(withSecret[0].auth).toEqual({ type: 'bearer', hasSecret: true });
+    expect(JSON.stringify(store.mcpServers)).not.toContain('tok-123');
+
+    const cleared = (await invoke(IPC.mcpServersClearSecret, 'm1')) as McpServer[];
+    expect(vault.secrets.has('mcp:m1')).toBe(false);
+    expect(cleared[0].auth).toEqual({ type: 'bearer', hasSecret: false });
+  });
+
+  it('moves a legacy plaintext header credential into the vault on the next save', async () => {
+    const [server] = await save({ env: { Authorization: 'Bearer legacy-token', 'X-R': 'westus' } });
+
+    expect(vault.secrets.get('mcp:m1')).toBe('legacy-token');
+    expect(server.auth).toEqual({ type: 'bearer', hasSecret: true });
+    expect(server.env).toEqual({ 'X-R': 'westus' });
+    expect(JSON.stringify(store.mcpServers)).not.toContain('legacy-token');
+  });
+
+  it('clears the stored credential when the server is deleted', async () => {
+    await save({ auth: { type: 'bearer' } });
+    await invoke(IPC.mcpServersSetSecret, 'm1', 'tok-123');
+
+    await invoke(IPC.mcpServersDelete, 'm1');
+
+    expect(vault.secrets.has('mcp:m1')).toBe(false);
+    expect(store.mcpServers).toHaveLength(0);
+  });
+
+  it('sends the vault credential on test and persists the discovered catalog', async () => {
+    const headers: Headers[] = [];
+    const frame = (payload: unknown): Response =>
+      new Response(`event: message\ndata: ${JSON.stringify(payload)}\n\n`, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' }
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        headers.push(new Headers(init.headers as HeadersInit));
+        const body = String(init.body ?? '');
+        if (body.includes('"initialize"')) {
+          return frame({
+            jsonrpc: '2.0',
+            id: 1,
+            result: { protocolVersion: '2025-06-18', serverInfo: { name: 'Learn' } }
+          });
+        }
+        if (body.includes('notifications/initialized')) return new Response(null, { status: 202 });
+        return frame({
+          jsonrpc: '2.0',
+          id: 2,
+          result: { tools: [{ name: 'search', description: 'Find docs' }] }
+        });
+      })
+    );
+    await save({ auth: { type: 'bearer' } });
+    await invoke(IPC.mcpServersSetSecret, 'm1', 'tok-123');
+
+    const result = (await invoke(
+      IPC.mcpServersTest,
+      mcpServer({ auth: { type: 'bearer' } })
+    )) as McpTestResult;
+
+    expect(result.ok).toBe(true);
+    expect(headers[0].get('authorization')).toBe('Bearer tok-123');
+    expect(JSON.stringify(result)).not.toContain('tok-123');
+    // The snapshot survives a restart, carries the schema text, and records its own expiry.
+    const [catalog] = store.mcpCatalogs;
+    expect(catalog.serverId).toBe('m1');
+    expect(catalog.tools[0]).toMatchObject({ name: 'search', description: 'Find docs' });
+    expect(catalog.expiresAt).toBeGreaterThan(catalog.discoveredAt);
+    vi.unstubAllGlobals();
+  });
+
+  it('withholds an expired snapshot instead of presenting it as current', async () => {
+    const now = Date.now();
+    store.mcpCatalogs = [
+      {
+        serverId: 'm1',
+        serverLabel: 'Fresh',
+        discoveredAt: now,
+        expiresAt: now + 60_000,
+        tools: []
+      },
+      { serverId: 'm2', serverLabel: 'Stale', discoveredAt: 0, expiresAt: now - 1, tools: [] }
+    ];
+
+    const all = (await invoke(IPC.mcpServersCatalog)) as McpToolCatalog[];
+    expect(all.map((entry) => entry.serverId)).toEqual(['m1']);
+
+    expect(await invoke(IPC.mcpServersCatalog, 'm1')).toHaveLength(1);
+    expect(await invoke(IPC.mcpServersCatalog, 'm2')).toEqual([]);
   });
 });

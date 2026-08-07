@@ -1,6 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import type { McpServer, McpTestResult, McpTransport } from '@shared/types';
+import type {
+  McpAuthType,
+  McpServer,
+  McpTestResult,
+  McpToolCatalog,
+  McpToolDescriptor,
+  McpTransport
+} from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { api } from '@/lib/api';
 import { PlusIcon, PlugIcon, TrashIcon } from '@/components/icons';
@@ -15,6 +22,13 @@ interface DraftServer {
   args: string;
   tools: string;
   env: string;
+  authType: McpAuthType;
+  authName: string;
+  /** True when the vault already holds a credential for this server. Never the value. */
+  hasSecret: boolean;
+  /** Newly typed credential, held only until save hands it to the main process. */
+  secret: string;
+  trustAnnotations: boolean;
   enabled: boolean;
 }
 
@@ -28,6 +42,13 @@ const EMPTY_DRAFT: DraftServer = {
   args: '',
   tools: '*',
   env: '',
+  authType: 'none',
+  authName: '',
+  hasSecret: false,
+  secret: '',
+  // Off by default, and never turned on by a preset: trusting a server's own read-only
+  // claim is a decision only the person configuring it can make.
+  trustAnnotations: false,
   enabled: true
 };
 
@@ -129,12 +150,40 @@ function toDraft(server: McpServer): DraftServer {
     args: (server.args ?? []).join(' '),
     tools: (server.tools ?? ['*']).join(' '),
     env: mapToLines(server.env),
+    authType: server.auth?.type ?? 'none',
+    authName: server.auth?.name ?? '',
+    hasSecret: server.auth?.hasSecret === true,
+    secret: '',
+    trustAnnotations: server.trustAnnotations === true,
     enabled: server.enabled
   };
 }
 
-/** Assemble a persisted McpServer shape from the current draft. */
+/** The credential types each transport can carry. stdio has no request headers. */
+function authOptions(transport: McpTransport): Array<{ value: McpAuthType; label: string }> {
+  return transport === 'http'
+    ? [
+        { value: 'none', label: 'None' },
+        { value: 'bearer', label: 'Bearer token (Authorization header)' },
+        { value: 'header', label: 'API key in a custom header' }
+      ]
+    : [
+        { value: 'none', label: 'None' },
+        { value: 'env', label: 'Secret in an environment variable' }
+      ];
+}
+
+/**
+ * Assemble a persisted McpServer shape from the current draft. `auth.hasSecret` is only a
+ * hint here — the main process overwrites it with the vault's real state — and the secret
+ * value itself is never part of this record.
+ */
 function draftToServer(draft: DraftServer): McpServer {
+  const authType: McpAuthType = authOptions(draft.transport).some(
+    (option) => option.value === draft.authType
+  )
+    ? draft.authType
+    : 'none';
   return {
     id: draft.id ?? crypto.randomUUID(),
     label: draft.label.trim(),
@@ -142,6 +191,16 @@ function draftToServer(draft: DraftServer): McpServer {
     enabled: draft.enabled,
     env: linesToMap(draft.env),
     tools: draft.tools.trim() ? draft.tools.trim().split(/\s+/) : ['*'],
+    trustAnnotations: draft.trustAnnotations,
+    ...(authType === 'none'
+      ? {}
+      : {
+          auth: {
+            type: authType,
+            ...(authType === 'bearer' ? {} : { name: draft.authName.trim() }),
+            hasSecret: draft.hasSecret || Boolean(draft.secret.trim())
+          }
+        }),
     createdAt: draft.createdAt ?? Date.now(),
     updatedAt: Date.now(),
     ...(draft.transport === 'http'
@@ -164,8 +223,23 @@ export function McpPage() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, McpTestResult>>({});
+  const [catalogs, setCatalogs] = useState<McpToolCatalog[]>([]);
 
   const editing = useMemo(() => Boolean(draft?.id), [draft]);
+
+  // Persisted discovery snapshots. The main process withholds expired entries, so anything
+  // shown here is still inside its recorded TTL.
+  async function refreshCatalogs() {
+    try {
+      setCatalogs(await api.mcpServers.catalog());
+    } catch {
+      setCatalogs([]);
+    }
+  }
+
+  useEffect(() => {
+    void refreshCatalogs();
+  }, []);
 
   function openNew(preset?: Partial<DraftServer>) {
     setError(null);
@@ -189,6 +263,7 @@ export function McpPage() {
     try {
       const result = await api.mcpServers.test(server);
       setResults((r) => ({ ...r, [key]: result }));
+      await refreshCatalogs();
     } catch (err) {
       setResults((r) => ({ ...r, [key]: { ok: false, message: (err as Error).message } }));
     } finally {
@@ -201,12 +276,28 @@ export function McpPage() {
     setError(null);
     setSaving(true);
     try {
-      await saveMcpServer(draftToServer(draft));
+      const server = draftToServer(draft);
+      await saveMcpServer(server);
+      // The credential is handed to the main process separately so it lands in the
+      // encrypted vault; it is never part of the record written to mcp-servers.json.
+      const secret = draft.secret.trim();
+      if (secret && server.auth) await api.mcpServers.setSecret(server.id, secret);
       setDraft(null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function clearSecret() {
+    if (!draft?.id) return;
+    setError(null);
+    try {
+      await api.mcpServers.clearSecret(draft.id);
+      setDraft({ ...draft, hasSecret: false, secret: '' });
+    } catch (err) {
+      setError((err as Error).message);
     }
   }
 
@@ -222,8 +313,8 @@ export function McpPage() {
                 Connect Model Context Protocol servers — Microsoft MSX for CRM pipeline and account
                 data, Work IQ for Microsoft 365, or Microsoft Learn for documentation. Grant an
                 agent the <span className="font-mono text-xs">MCP server</span> tool and it can call
-                these tools during a run. Calls a server does not declare read-only need approval
-                in Operations unless the agent is set to autonomous.
+                these tools during a run. Calls a server does not declare read-only need approval in
+                Operations unless the agent is set to autonomous.
               </p>
             </div>
             {!draft && (
@@ -337,11 +428,15 @@ export function McpPage() {
                   id="mcp-env"
                   className="field font-mono text-xs min-h-[76px]"
                   placeholder={
-                    draft.transport === 'http' ? 'Authorization=Bearer <token>' : 'API_KEY=your-key'
+                    draft.transport === 'http' ? 'X-Client-Region=westus' : 'LOG_LEVEL=info'
                   }
                   value={draft.env}
                   onChange={(e) => setDraft({ ...draft, env: e.currentTarget.value })}
                 />
+                <p className="text-[11px] text-content-faint mt-1">
+                  Non-secret values only — these are stored in plain text. Put tokens and API keys
+                  under Authentication above.
+                </p>
               </div>
 
               <div>
@@ -356,6 +451,97 @@ export function McpPage() {
                   onChange={(e) => setDraft({ ...draft, tools: e.currentTarget.value })}
                 />
               </div>
+
+              <div>
+                <label className="label" htmlFor="mcp-auth-type">
+                  Authentication
+                </label>
+                <select
+                  id="mcp-auth-type"
+                  className="field cursor-pointer"
+                  value={draft.authType}
+                  onChange={(e) =>
+                    setDraft({ ...draft, authType: e.currentTarget.value as McpAuthType })
+                  }
+                >
+                  {authOptions(draft.transport).map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-content-faint mt-1">
+                  The credential is stored in the OS-encrypted vault, never in
+                  <span className="font-mono"> mcp-servers.json</span>. Servers that require an
+                  interactive Entra ID / OAuth 2.1 sign-in are not supported over HTTP yet — use
+                  their stdio command instead.
+                </p>
+              </div>
+
+              {draft.authType !== 'none' && (
+                <>
+                  {draft.authType !== 'bearer' && (
+                    <div>
+                      <label className="label" htmlFor="mcp-auth-name">
+                        {draft.authType === 'header' ? 'Header name' : 'Variable name'}
+                      </label>
+                      <input
+                        id="mcp-auth-name"
+                        className="field font-mono text-xs"
+                        placeholder={draft.authType === 'header' ? 'X-Api-Key' : 'API_KEY'}
+                        value={draft.authName}
+                        onChange={(e) => setDraft({ ...draft, authName: e.currentTarget.value })}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="label" htmlFor="mcp-secret">
+                      {draft.hasSecret ? 'Replace stored credential' : 'Credential'}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="mcp-secret"
+                        type="password"
+                        autoComplete="off"
+                        className="field font-mono text-xs"
+                        placeholder={draft.hasSecret ? '•••••••• stored' : 'Paste the token or key'}
+                        value={draft.secret}
+                        onChange={(e) => setDraft({ ...draft, secret: e.currentTarget.value })}
+                      />
+                      {draft.hasSecret && draft.id && (
+                        <button className="btn-ghost shrink-0" onClick={() => void clearSecret()}>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-content-faint mt-1">
+                      {draft.hasSecret
+                        ? 'A credential is stored for this server. It is never displayed or sent back to this page.'
+                        : 'Write-only: once saved, the value cannot be read back out of the app.'}
+                    </p>
+                  </div>
+                </>
+              )}
+
+              <label className="flex items-start gap-2 text-sm text-content-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1 shrink-0"
+                  checked={draft.trustAnnotations}
+                  onChange={(e) =>
+                    setDraft({ ...draft, trustAnnotations: e.currentTarget.checked })
+                  }
+                />
+                <span>
+                  Trust this server&apos;s read-only claims
+                  <span className="block text-[11px] text-amber-300/90">
+                    Risk: when this is on, any tool the server labels read-only skips the approval
+                    gate and runs without asking you. The label is chosen by the server, not
+                    verified by this app, so a compromised or careless server can run a destructive
+                    tool unattended. Leave this off unless you operate the server.
+                  </span>
+                </span>
+              </label>
 
               <label className="flex items-center gap-2 text-sm text-content-muted cursor-pointer">
                 <input
@@ -418,6 +604,26 @@ export function McpPage() {
                       </div>
                     </div>
                     <span className="chip">{server.transport}</span>
+                    {server.auth && server.auth.type !== 'none' && (
+                      <span
+                        className="chip"
+                        title={
+                          server.auth.hasSecret
+                            ? 'Credential stored in the encrypted vault'
+                            : 'No credential stored yet'
+                        }
+                      >
+                        {server.auth.hasSecret ? '🔒 vault' : '⚠ no key'}
+                      </span>
+                    )}
+                    {server.trustAnnotations && (
+                      <span
+                        className="chip !border-amber-500/40 !text-amber-300"
+                        title="This server's read-only claims are trusted, so those tools skip the approval gate."
+                      >
+                        trusts hints
+                      </span>
+                    )}
                     <button
                       className="btn-outline !py-1.5 !px-2.5"
                       title={`Test ${server.label}`}
@@ -454,6 +660,9 @@ export function McpPage() {
                       <TestResultCard result={results[server.id]} />
                     </div>
                   )}
+                  {!results[server.id] && (
+                    <CatalogCard catalog={catalogs.find((entry) => entry.serverId === server.id)} />
+                  )}
                 </div>
               ))}
               {mcpServers.length === 0 && (
@@ -483,14 +692,19 @@ function TestResultCard({ result }: { result: McpTestResult }) {
         {typeof result.toolCount === 'number' && ` · ${result.toolCount} tool(s)`}
       </div>
       <p className="text-content-muted">{result.message}</p>
-      {result.tools && result.tools.length > 0 && (
-        <div className="flex flex-wrap gap-1 pt-0.5">
-          {result.tools.slice(0, 24).map((tool) => (
-            <span key={tool} className="chip !py-0.5 !text-[10px]">
-              {tool}
-            </span>
-          ))}
-        </div>
+      {result.toolDetails && result.toolDetails.length > 0 ? (
+        <ToolList tools={result.toolDetails} />
+      ) : (
+        result.tools &&
+        result.tools.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {result.tools.slice(0, 24).map((tool) => (
+              <span key={tool} className="chip !py-0.5 !text-[10px]">
+                {tool}
+              </span>
+            ))}
+          </div>
+        )
       )}
       {result.logs && (
         <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/30 p-2 text-[10px] leading-snug text-content-faint whitespace-pre-wrap">
@@ -498,5 +712,59 @@ function TestResultCard({ result }: { result: McpTestResult }) {
         </pre>
       )}
     </div>
+  );
+}
+
+/** A persisted discovery snapshot, shown when there is no fresher live test result. */
+function CatalogCard({ catalog }: { catalog?: McpToolCatalog }) {
+  const [open, setOpen] = useState(false);
+  if (!catalog || catalog.tools.length === 0) return null;
+  return (
+    <div className="pl-5 space-y-1.5">
+      <button
+        className="text-[11px] text-content-faint hover:text-content-muted transition-colors"
+        onClick={() => setOpen((value) => !value)}
+      >
+        {open ? '▾' : '▸'} {catalog.tools.length} tool(s) discovered{' '}
+        {new Date(catalog.discoveredAt).toLocaleString()} · refreshes after{' '}
+        {new Date(catalog.expiresAt).toLocaleString()}
+      </button>
+      {open && <ToolList tools={catalog.tools} />}
+    </div>
+  );
+}
+
+/**
+ * Tool names, titles, descriptions, and schemas are supplied by the remote server. They are
+ * bounded and sanitized in the main process and rendered here as plain text only — never as
+ * markup, and never as instructions to an agent.
+ */
+function ToolList({ tools }: { tools: McpToolDescriptor[] }) {
+  return (
+    <ul className="space-y-1.5 pt-0.5">
+      {tools.slice(0, 50).map((tool) => (
+        <li key={`${tool.serverId}:${tool.name}`} className="rounded border border-border p-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-mono text-[11px]">{tool.name}</span>
+            {tool.title && <span className="text-[11px] text-content-muted">{tool.title}</span>}
+            {tool.readOnlyHint && (
+              <span className="chip !py-0 !text-[10px]" title="Treated as side-effect free">
+                read-only
+              </span>
+            )}
+          </div>
+          {tool.description && (
+            <p className="text-[11px] text-content-faint mt-1 whitespace-pre-wrap">
+              {tool.description}
+            </p>
+          )}
+          {tool.inputSchema !== undefined && (
+            <pre className="mt-1 max-h-32 overflow-auto rounded bg-black/30 p-2 text-[10px] leading-snug text-content-faint whitespace-pre-wrap">
+              {JSON.stringify(tool.inputSchema, null, 2)}
+            </pre>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
