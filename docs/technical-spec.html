@@ -642,7 +642,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.7.2</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.7.3</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -783,6 +783,17 @@
                     <em>Typecheck, format, test and build</em> check to pass before a pull request
                     merges; the auto-update signature-verification guarantee is confirmed by the
                     dedicated test suite asserting that no verification flag is ever overridden.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="mono">0.7.3</td>
+                  <td>2026-08-07</td>
+                  <td>
+                    Documented the four-level admission control applied to every provider call and
+                    the related fan-out ceilings, and recorded explicitly that this is concurrency
+                    control rather than rate limiting: there is no <code>429</code> or
+                    <code>Retry-After</code> handling, no backoff and no retry, and every bound is
+                    per process. Added &sect;3.3 and a boundaries row.
                   </td>
                 </tr>
               </tbody>
@@ -1084,7 +1095,81 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
             <li>Parent cancellation recursively aborts active delegated children.</li>
           </ul>
 
-          <h3>3.3 Lower-level direct chat path</h3>
+          <h3>3.3 Admission control and the absence of rate limiting</h3>
+          <p>
+            Every provider call acquires a slot from a four-level in-process semaphore before it
+            runs, and releases it when the stream ends. A call that cannot acquire all four waits;
+            it is not rejected, and the wait is cancellable through the run's abort signal.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Level</th>
+                  <th>Default</th>
+                  <th>Keyed on</th>
+                  <th>What it prevents</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono">agent</td>
+                  <td class="mono">1</td>
+                  <td>Agent id, or the conversation for direct chat</td>
+                  <td>
+                    One agent issuing two provider calls at once. Delegation and tool rounds would
+                    otherwise interleave an agent's own context with itself.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="mono">team</td>
+                  <td class="mono">3</td>
+                  <td>Root run id</td>
+                  <td>One team's fan-out starving every other team in the process.</td>
+                </tr>
+                <tr>
+                  <td class="mono">provider</td>
+                  <td class="mono">4</td>
+                  <td>Connection id</td>
+                  <td>
+                    Enough simultaneous streams against one endpoint to trigger the provider's own
+                    limits.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="mono">global</td>
+                  <td class="mono">8</td>
+                  <td>—</td>
+                  <td>Unbounded sockets and memory across the whole process.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            The same bounding appears wherever work can fan out: <code>4</code> MCP tool rounds per
+            run, <code>3</code> concurrent delegated children to depth <code>2</code>,
+            <code>4</code> schedules admitted per poll, <code>25</code> agents per heartbeat sweep
+            to depth <code>3</code>, <code>8</code> pipeline stages, and a <code>500</code>-occurrence
+            ceiling on the launch reconciliation walk. All are constants, all are process-local, and
+            all exist for one reason: this application runs agents that spend money and act while
+            nobody is watching, so a runaway must terminate at a knowable bound rather than at the
+            limit of the machine or the account.
+          </p>
+
+          <div class="callout">
+            <strong>This is concurrency control, not rate limiting.</strong> Admission bounds what
+            is in flight at once; rate limiting bounds how often over time. There is no token
+            bucket, no requests-per-second ceiling, no <code>429</code> or
+            <code>Retry-After</code> handling, and no backoff or retry anywhere in the provider
+            layer. A non-OK response is turned into
+            <code>${status} ${detail}</code> and fails the run; the only status-specific branch is a
+            <code>400</code> fallback for models that reject tool parameters. Capping concurrency
+            makes a provider limit less likely to be reached — it does not respond to one when it
+            is. Bounds are also per process: two copies of the app, or another client using the same
+            key, are counted separately.
+          </div>
+
+          <h3>3.4 Lower-level direct chat path</h3>
           <p>
             <code>chat:send</code> remains a one-shot provider transport with streaming events and
             traces. It is used by AI-assisted persona generation. It does not load authoritative
@@ -2785,6 +2870,22 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                   <td>No bulk or scripted export, and no import path.</td>
                 </tr>
                 <tr>
+                  <td>Concurrency and provider limits</td>
+                  <td>
+                    Four-level admission control on every provider call (agent 1, team 3, provider
+                    4, global 8), plus fixed ceilings on tool rounds, delegation depth and breadth,
+                    schedule bursts, heartbeat sweeps, pipeline stages and the missed-occurrence
+                    walk.
+                  </td>
+                  <td>
+                    No rate limiting: no token bucket, no requests-per-second ceiling, and no
+                    <code>429</code> or <code>Retry-After</code> handling, backoff or retry. A
+                    provider limit surfaces as a failed run with the status in the message. All
+                    bounds are per process and are not shared with another copy of the app or
+                    another client using the same key (US-1701 tracks the retry work).
+                  </td>
+                </tr>
+                <tr>
                   <td>Input validation</td>
                   <td>Focused runtime validation on privileged/domain boundaries.</td>
                   <td>No universal schema validator across every IPC payload.</td>
@@ -2949,7 +3050,7 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.7.2, updated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.7.3, updated
           2026-08-07. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>

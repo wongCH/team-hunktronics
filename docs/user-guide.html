@@ -1877,6 +1877,62 @@ contradictions: [other-page-slug]   # optional
               a leaner <code class="inl">MEMORY.md</code> buy back far more history than raising the window.
             </p>
           </div>
+
+          <h3>How much runs at once <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            The app does not fire every request the moment it is asked to. Each call to a model
+            waits for a free slot at four levels at once, and only then starts:
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Limit</th><th>At once</th><th>Why</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>Per agent</b></td>
+                  <td>1</td>
+                  <td>An agent never talks to a model twice at the same time, so its own delegation and tool work cannot overlap with itself.</td>
+                </tr>
+                <tr>
+                  <td><b>Per team</b></td>
+                  <td>3</td>
+                  <td>One busy team cannot crowd out everything else you are running.</td>
+                </tr>
+                <tr>
+                  <td><b>Per connection</b></td>
+                  <td>4</td>
+                  <td>Providers limit how much you may send at once. Staying under that is cheaper than being cut off.</td>
+                </tr>
+                <tr>
+                  <td><b>Whole app</b></td>
+                  <td>8</td>
+                  <td>A ceiling on memory and network connections for the process.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="font-size: 14px">
+            So a run can sit and wait even though nothing is wrong. This is why a big team
+            answers steadily rather than all at once, and why pressing <b>Stop</b> still works on
+            something that has not started — waiting runs are cancellable. The same idea caps tool
+            rounds, delegation depth, how many schedules fire per tick and how many agents a
+            heartbeat sweeps: agents here spend money and act unattended, so everything that can
+            fan out has a ceiling.
+          </p>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              <b>There is no automatic retry when a provider rate-limits you.</b> The limits above
+              make it less likely, but they do not handle it: a
+              <code class="inl">429 Too Many Requests</code> ends the run with that message
+              instead of waiting and trying again, and any partial answer is what you keep. If you
+              hit it often, run fewer agents at once or spread schedules apart. The limits are also
+              per copy of the app — a second copy, or another tool using the same API key, is
+              counted separately.
+            </p>
+          </div>
         </section>
 
         <!-- ============ SETTINGS ============ -->

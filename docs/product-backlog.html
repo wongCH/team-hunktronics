@@ -949,7 +949,8 @@
         { id: 'E13', name: 'Context & Memory' },
         { id: 'E14', name: 'MCP Integration' },
         { id: 'E15', name: 'Voice Interaction' },
-        { id: 'E16', name: 'Autonomous Operations' }
+        { id: 'E16', name: 'Autonomous Operations' },
+        { id: 'E17', name: 'Resilience & Throughput' }
       ];
 
       // ---------- Backlog (user stories) ----------
@@ -1796,6 +1797,46 @@
             'DONE — Settings → Background execution states what the mode does in both positions and turns it off; the tray menu also opens the window, stops background execution and quits'
           ],
           traces: ['Spec §13 boundaries', 'US-1602']
+        },
+        {
+          id: 'US-1701',
+          epic: 'E17',
+          title: 'Survive a provider rate limit instead of failing the run',
+          story:
+            'As a user, I want a run that hits a provider rate limit to wait and retry rather than fail, so that a burst of agent work does not lose results I have already paid for.',
+          priority: 'Should',
+          points: 5,
+          status: 'Backlog',
+          release: 'Unscheduled',
+          isNew: true,
+          ac: [
+            'A 429 is recognised as a rate limit rather than surfaced as a generic HTTP failure',
+            'Retry-After is honoured when the provider sends one; otherwise exponential backoff with jitter is used',
+            'Retries are bounded and the run reports that it is waiting, so a stalled run is never silent',
+            'A non-streaming 429 is retried transparently; a 429 partway through a stream reports what was already received rather than discarding it',
+            'Backoff is per connection, so one rate-limited provider does not slow work on another',
+            'Nothing is retried that is not safe to retry: a 4xx that is not 429 still fails immediately'
+          ],
+          traces: ['Spec §3.3 admission control', 'Spec §13 boundaries']
+        },
+        {
+          id: 'US-1702',
+          epic: 'E17',
+          title: 'See why a run is waiting rather than working',
+          story:
+            'As an operator, I want to see when a run is queued behind admission limits, so that a slow-looking app is explainable instead of suspicious.',
+          priority: 'Could',
+          points: 3,
+          status: 'Backlog',
+          release: 'Unscheduled',
+          isNew: true,
+          ac: [
+            'A run held by admission control is visibly queued rather than indistinguishable from a slow one',
+            'The reason names which limit is holding it — the agent, the team, the provider or the process',
+            'The limits are discoverable in the UI rather than only in the source',
+            'Cancelling a queued run still works and never leaves a slot held'
+          ],
+          traces: ['Spec §3.3 admission control']
         }
       ];
 

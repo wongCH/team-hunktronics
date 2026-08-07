@@ -548,6 +548,22 @@
               pre: ['A conversation with many long turns, or a small-window model selected'],
               steps: ['Keep a conversation going until it is clearly long.', 'Ask a question whose answer depends on your most recent message.', 'Open <b>Ops</b> and look at the run detail for context information.'],
               expect: ['The reply addresses your most recent message.', 'The run does not fail with a window error.', 'Any dropped context is recorded rather than hidden.']
+            },
+            {
+              id: 'UAT-017', title: 'Concurrent work queues rather than flooding the provider', priority: 'high', story: 'Spec §3.3',
+              purpose: 'Nothing in the app fires every request at once. Work waits for a slot — per agent, per team, per connection and for the process. A tester needs to know that a run sitting still is usually being throttled by design, not stuck.',
+              pre: ['A team with several agents that share one connection'],
+              steps: ['Start work that fans out to several agents at once — a delegation, or several schedules run together.', 'Watch <b>Ops</b> as they progress.', 'While something is still waiting, press <b>Stop</b> on it.'],
+              expect: ['Replies arrive steadily rather than all at once.', 'At most four calls are in flight against one connection, and one agent never has two at once.', 'A run that has not started yet still cancels cleanly.'],
+              watch: 'A run stuck for minutes with no other work in flight is a real fault, not admission control. Note which agent and connection it was on.'
+            },
+            {
+              id: 'UAT-018', title: 'A provider rate limit fails honestly', priority: 'medium', story: 'Spec §13, US-1701',
+              purpose: 'This documents a known limitation rather than a feature. There is no retry or backoff, so the tester should confirm the failure is at least legible — and that partial output is not thrown away.',
+              pre: ['A provider you can push into a rate limit, or a key with a low quota'],
+              steps: ['Drive enough work to trigger a 429 from the provider.', 'Read the error on the run.', 'Check whether any partial reply survived.'],
+              expect: ['The run fails with a message naming the status, not a silent hang.', 'The app stays usable and other connections keep working.', 'No retry storm follows — the app does not hammer the provider.'],
+              watch: 'Expected today: the run fails rather than waiting and retrying. That is tracked as US-1701, so record it as a note, not a defect.'
             }
           ]
         },
