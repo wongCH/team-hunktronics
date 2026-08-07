@@ -643,7 +643,7 @@
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
             <div class="meta-item"><span>Spec revision</span><strong>0.7.3</strong></div>
-            <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
+            <div class="meta-item"><span>Package version</span><strong>0.2.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
           </div>
@@ -2728,11 +2728,92 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
             </li>
             <li>
               CI runs typecheck, formatting, tests and a build on pull requests, and produces a
-              packaged build on tagged releases with auto-discovery and notarization disabled, so no
-              job needs a secret. Windows and Linux are packaged on their own runners rather than
+              packaged build on tagged releases. Signing is optional and additive: the tag-gated
+              macOS job derives both switches from whether the credentials exist, so the same job
+              produces a signed, notarized build when they are configured and an unsigned one when
+              they are not. Windows and Linux are packaged on their own runners rather than
               cross-compiled, because an installer that has never been produced on the target is not
               evidence that it works there.
             </li>
+          </ul>
+
+          <h4>Producing a signed and notarized macOS release</h4>
+          <p>
+            Nothing in the repository needs to change; the configuration and the
+            <code>afterSign</code> hook are already in place and inert until credentials appear.
+            What is required is an Apple Developer Program membership and five values.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Secret</th>
+                  <th>What it is</th>
+                  <th>Where it comes from</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono">MACOS_CERTIFICATE_P12</td>
+                  <td>Base64 of the exported <em>Developer ID Application</em> certificate</td>
+                  <td>
+                    Create the certificate in the Apple Developer portal, install it, export it from
+                    Keychain Access as <code>.p12</code>, then
+                    <code>base64 -i cert.p12 | pbcopy</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="mono">MACOS_CERTIFICATE_PASSWORD</td>
+                  <td>The password set while exporting that <code>.p12</code></td>
+                  <td>Chosen at export time</td>
+                </tr>
+                <tr>
+                  <td class="mono">APPLE_ID</td>
+                  <td>The Apple account email used for notarization</td>
+                  <td>The developer account</td>
+                </tr>
+                <tr>
+                  <td class="mono">APPLE_APP_SPECIFIC_PASSWORD</td>
+                  <td>
+                    An app-specific password — <strong>not</strong> the account password, which
+                    notarytool rejects
+                  </td>
+                  <td><code>appleid.apple.com</code> → Sign-In and Security</td>
+                </tr>
+                <tr>
+                  <td class="mono">APPLE_TEAM_ID</td>
+                  <td>The ten-character team identifier</td>
+                  <td>
+                    Apple Developer → Membership, or
+                    <code>security find-identity -v -p codesigning</code>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Add all five under <em>Settings → Secrets and variables → Actions</em> and push a
+            <code>v*</code> tag. The job imports the certificate into a temporary keychain,
+            signs with the hardened runtime, notarizes, staples, and then verifies the result on the
+            bundle itself with <code>codesign --verify --deep --strict</code> and
+            <code>xcrun stapler validate</code>. The release notes are written from that
+            verification rather than from intent, so a build that silently fell back to unsigned is
+            never published as signed. Building locally is the same thing without the certificate
+            secrets: export <code>APPLE_ID</code>, <code>APPLE_APP_SPECIFIC_PASSWORD</code> and
+            <code>APPLE_TEAM_ID</code>, keep the certificate in the login keychain, and run
+            <code>npm run package</code>.
+          </p>
+          <div class="callout">
+            <strong>Secrets are reachable only from a tag.</strong> The packaging jobs carry
+            <code>if: startsWith(github.ref, 'refs/tags/v')</code>, and tags are pushed by
+            maintainers rather than produced by a pull request. <code>verify</code> — the only job a
+            <code>pull_request</code> event runs, including from a fork — references no secret at
+            all, which is asserted by a test rather than left to review. Windows and Linux builds
+            remain unsigned: an Authenticode certificate is a separate purchase, and Linux packages
+            are conventionally verified by repository signature rather than by binary signing.
+          </div>
+
+          <ul>
             <li>
               Windows: NSIS for x64 and arm64. Per-user by default, so no elevation prompt appears
               and the app writes only to the installing user's profile; the installation directory
