@@ -642,7 +642,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.7.1</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.7.2</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -772,6 +772,17 @@
                     Added interactive OAuth 2.1 for HTTP MCP servers, a read-only surface for
                     captured tool evidence, a per-agent synthesiser voice, and Windows NSIS plus
                     Linux AppImage/.deb packaging with per-platform CI jobs and a shared icon set.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="mono">0.7.2</td>
+                  <td>2026-08-07</td>
+                  <td>
+                    Completed US-1102 and US-1002: branch protection on
+                    <code>main</code> now requires the
+                    <em>Typecheck, format, test and build</em> check to pass before a pull request
+                    merges; the auto-update signature-verification guarantee is confirmed by the
+                    dedicated test suite asserting that no verification flag is ever overridden.
                   </td>
                 </tr>
               </tbody>
@@ -2723,10 +2734,12 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 <tr>
                   <td>Release</td>
                   <td>
-                    Signed and notarized macOS arm64 DMG/ZIP packaging with hardened runtime, an
-                    opt-in updater, a CI pipeline that builds and tests on pull requests and packages
-                    on tags, and Windows NSIS plus Linux AppImage/.deb targets built on their own
-                    runners.
+                    Signed and notarized macOS arm64 DMG/ZIP packaging with hardened runtime; an
+                    opt-in updater whose signature-verification behaviour is never overridden;
+                    a CI pipeline that builds and tests on pull requests, packages on tags, and is
+                    enforced by branch protection requiring the verify check to pass before a pull
+                    request merges; and Windows NSIS plus Linux AppImage/.deb targets built on
+                    their own runners.
                   </td>
                   <td>
                     Windows and Linux builds are unsigned, so SmartScreen warns on first run and
@@ -2936,7 +2949,7 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.7.1, updated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.7.2, updated
           2026-08-07. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>
