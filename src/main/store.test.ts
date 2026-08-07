@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import type { DatabaseSync } from 'node:sqlite';
 import { Store } from './store';
 import { APP_THEMES, DEFAULT_APP_THEME, DEFAULT_GITHUB_CLIENT_ID } from '@shared/types';
 import type {
@@ -75,7 +76,8 @@ function snapshot(runId: string): RunContextSnapshot {
       { id: 'identity', kind: 'identity', tokens: 20 },
       { id: 'history:4', kind: 'history', tokens: 15 },
       { id: 'input', kind: 'input', tokens: 7 }
-    ]
+    ],
+    dropped: []
   };
 }
 
@@ -101,6 +103,54 @@ function messageRows(
   } finally {
     db.close();
   }
+}
+
+/** Opens the database directly so tests can assert migration state the API does not expose. */
+function readDb<T>(root: string, read: (db: DatabaseSync) => T): T {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(join(root, 'app.db'));
+  try {
+    return read(db);
+  } finally {
+    db.close();
+  }
+}
+
+function metaValue(root: string, key: string): string | undefined {
+  return readDb(root, (db) => {
+    const [row] = db.prepare('SELECT value FROM meta WHERE key = ?').all(key) as Array<{
+      value: string;
+    }>;
+    return row?.value;
+  });
+}
+
+function conversationIds(root: string): string[] {
+  return readDb(root, (db) =>
+    (
+      db.prepare('SELECT id FROM conversations ORDER BY sort_order').all() as Array<{ id: string }>
+    ).map((row) => row.id)
+  );
+}
+
+function taskIds(root: string): string[] {
+  return readDb(root, (db) =>
+    (db.prepare('SELECT id FROM tasks ORDER BY sort_order').all() as Array<{ id: string }>).map(
+      (row) => row.id
+    )
+  );
+}
+
+/** Drops an import marker to simulate a database that lost its migration bookkeeping. */
+function clearMeta(root: string, key: string): void {
+  readDb(root, (db) => db.prepare('DELETE FROM meta WHERE key = ?').run(key));
+}
+
+/** The timestamped copies written alongside the stable `.pre-sqlite.bak` alias. */
+async function timestampedBackups(root: string, file: string): Promise<string[]> {
+  const entries = await fs.readdir(root);
+  const pattern = new RegExp(`^${file.replace(/\./g, '\\.')}\\.pre-sqlite\\..+\\.bak$`);
+  return entries.filter((name) => pattern.test(name));
 }
 
 function agent(overrides: Partial<AgentConfig>): AgentConfig {
@@ -156,10 +206,10 @@ function trace(id: string, content = 'ok'): ApiTrace {
   };
 }
 
-function task(id: string, title = `Task ${id}`): AgentTask {
+function task(id: string, overrides: Partial<AgentTask> = {}): AgentTask {
   return {
     id,
-    title,
+    title: `Task ${id}`,
     description: '',
     status: 'backlog',
     priority: 'medium',
@@ -171,7 +221,8 @@ function task(id: string, title = `Task ${id}`): AgentTask {
     lastError: null,
     sortOrder: Number.NaN,
     createdAt: 1,
-    updatedAt: 1
+    updatedAt: 1,
+    ...overrides
   };
 }
 
@@ -572,7 +623,8 @@ describe('Store — SQLite persistence (US-1201 / US-1202)', () => {
 
     expect(store.getContextSnapshot('r1')).toEqual(snapshot('r1'));
 
-    // Re-assembly for the same run replaces the previous item set rather than appending.
+    // Each assembly pass of a run is its own auditable record: a later pass adds to the
+    // history instead of overwriting what the earlier pass selected.
     store.recordContextSnapshot({
       ...snapshot('r1'),
       stage: 'tool-round',
@@ -581,6 +633,62 @@ describe('Store — SQLite persistence (US-1201 / US-1202)', () => {
     const updated = store.getContextSnapshot('r1');
     expect(updated?.stage).toBe('tool-round');
     expect(updated?.items).toEqual([{ id: 'input', kind: 'input', tokens: 7 }]);
+
+    const history = store.listContextSnapshots('r1');
+    expect(history.map((entry) => entry.stage)).toEqual(['initial', 'tool-round']);
+    expect(history[0].items).toEqual(snapshot('r1').items);
+  });
+
+  it('records which context items the token budget dropped, separately from what was sent', async () => {
+    await store.saveConversation(convo('c1'));
+    store.recordRun(run('r1', 'c1'));
+    store.recordContextSnapshot({
+      ...snapshot('r1'),
+      dropped: [
+        { id: 'wiki', kind: 'wiki', tokens: 609 },
+        { id: 'skills', kind: 'skills', tokens: 611 }
+      ]
+    });
+
+    const stored = store.getContextSnapshot('r1');
+    // Dropped items never leak into the record of what was actually sent.
+    expect(stored?.items).toEqual(snapshot('r1').items);
+    expect(stored?.dropped).toEqual([
+      { id: 'wiki', kind: 'wiki', tokens: 609 },
+      { id: 'skills', kind: 'skills', tokens: 611 }
+    ]);
+  });
+
+  it('keeps every assembly pass of a run and cascades them all on delete', async () => {
+    await store.saveConversation(convo('c1'));
+    store.recordRun(run('r1', 'c1'));
+    store.recordContextSnapshot({ ...snapshot('r1'), stage: 'initial' });
+    store.recordContextSnapshot({
+      ...snapshot('r1'),
+      stage: 'tool-round',
+      items: [{ id: 'history', kind: 'history', tokens: 4 }]
+    });
+    store.recordContextSnapshot({
+      ...snapshot('r1'),
+      stage: 'synthesis',
+      estimatedTokens: 12,
+      items: [
+        { id: 'identity', kind: 'identity', tokens: 2 },
+        { id: 'input', kind: 'input', tokens: 3 }
+      ]
+    });
+
+    const history = store.listContextSnapshots('r1');
+    expect(history).toHaveLength(3);
+    expect(history.map((entry) => entry.stage)).toEqual(['initial', 'tool-round', 'synthesis']);
+    // Item sets stay bound to the pass that selected them.
+    expect(history[1].items).toEqual([{ id: 'history', kind: 'history', tokens: 4 }]);
+    expect(history[2].items.map((entry) => entry.id)).toEqual(['identity', 'input']);
+    expect(history[2].estimatedTokens).toBe(12);
+
+    await store.deleteConversation('c1');
+    expect(store.listContextSnapshots('r1')).toEqual([]);
+    expect(store.getContextSnapshot('r1')).toBeUndefined();
   });
 
   it('reports conversations as SQLite-backed in the local data explorer', async () => {
@@ -589,6 +697,216 @@ describe('Store — SQLite persistence (US-1201 / US-1202)', () => {
     expect(conversations.source).toBe('sqlite');
     const connections = await store.queryLocalData({ collection: 'connections' });
     expect(connections.source).toBe('json');
+  });
+
+  it('verifies imported row counts and records them on the idempotency marker', async () => {
+    await fs.writeFile(join(dir, 'conversations.json'), JSON.stringify(legacy), 'utf8');
+    await store.listConversations();
+
+    expect(messageRows(dir, 'legacy-1')).toHaveLength(2);
+    expect(messageRows(dir, 'legacy-2')).toHaveLength(0);
+    expect(JSON.parse(metaValue(dir, 'import:conversations.json') ?? '{}')).toMatchObject({
+      conversations: 2,
+      skipped: 0
+    });
+  });
+
+  it('fails the import closed and leaves the JSON authoritative when counts do not match', async () => {
+    const file = join(dir, 'conversations.json');
+    // Two entries sharing one id can only ever produce a single row: the import must abort
+    // rather than silently persist fewer conversations than the file holds.
+    const duplicated = [legacy[0], { ...legacy[1], id: 'legacy-1' }];
+    await fs.writeFile(file, JSON.stringify(duplicated), 'utf8');
+
+    await expect(store.listConversations()).rejects.toThrow(/duplicate conversation ids/i);
+
+    // Nothing was written, no marker was set, and the source file is byte-identical.
+    expect(conversationIds(dir)).toEqual([]);
+    expect(metaValue(dir, 'import:conversations.json')).toBeUndefined();
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(JSON.stringify(duplicated));
+    await expect(fs.readFile(`${file}.pre-sqlite.bak`, 'utf8')).resolves.toBe(
+      JSON.stringify(duplicated)
+    );
+
+    // Retryable: repairing the file and reopening completes the import.
+    await fs.writeFile(file, JSON.stringify(legacy), 'utf8');
+    const reopened = new Store(dir);
+    expect((await reopened.listConversations()).map((item) => item.id)).toEqual([
+      'legacy-1',
+      'legacy-2'
+    ]);
+    reopened.close();
+  });
+
+  it('rejects rewriting a finalized message but still allows appends and truncation', async () => {
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [
+        { role: 'user', content: 'question' },
+        { role: 'assistant', content: 'answer' },
+        { role: 'user', content: 'follow-up' }
+      ]
+    });
+
+    await expect(
+      store.saveConversation({
+        ...convo('c1'),
+        messages: [
+          { role: 'user', content: 'tampered' },
+          { role: 'assistant', content: 'answer' },
+          { role: 'user', content: 'follow-up' }
+        ]
+      })
+    ).rejects.toThrow(/already finalized/i);
+    expect(messageRows(dir, 'c1').map((row) => row.content)).toEqual([
+      'question',
+      'answer',
+      'follow-up'
+    ]);
+
+    // Appending a new turn and finalizing the trailing draft are both still allowed.
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [
+        { role: 'user', content: 'question' },
+        { role: 'assistant', content: 'answer' },
+        { role: 'user', content: 'follow-up' },
+        { role: 'assistant', content: '' }
+      ]
+    });
+    await store.saveConversation({
+      ...convo('c1'),
+      messages: [
+        { role: 'user', content: 'question' },
+        { role: 'assistant', content: 'answer' },
+        { role: 'user', content: 'follow-up' },
+        { role: 'assistant', content: 'second answer' }
+      ]
+    });
+    expect(messageRows(dir, 'c1').map((row) => row.content)).toEqual([
+      'question',
+      'answer',
+      'follow-up',
+      'second answer'
+    ]);
+  });
+
+  it('keeps a timestamped pre-migration copy in addition to the stable backup alias', async () => {
+    const file = join(dir, 'conversations.json');
+    await fs.writeFile(file, JSON.stringify(legacy), 'utf8');
+    await store.listConversations();
+
+    const stamped = await timestampedBackups(dir, 'conversations.json');
+    expect(stamped).toHaveLength(1);
+    await expect(fs.readFile(join(dir, stamped[0]), 'utf8')).resolves.toBe(JSON.stringify(legacy));
+    // The source file is never rewritten or removed by the migration.
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(JSON.stringify(legacy));
+  });
+
+  it('rolls back when the row-count delta disagrees with the source file', async () => {
+    // A database that already holds one of the legacy rows but has lost its marker: the
+    // upsert produces fewer *new* rows than the file describes, so the import must abort.
+    await store.saveConversation({ ...convo('legacy-1', 'Pre-existing'), updatedAt: 999 });
+    clearMeta(dir, 'import:conversations.json');
+    const file = join(dir, 'conversations.json');
+    await fs.writeFile(file, JSON.stringify(legacy), 'utf8');
+
+    const reopened = new Store(dir);
+    await expect(reopened.listConversations()).rejects.toThrow(
+      /expected 2 new conversation row\(s\), found 1/i
+    );
+
+    // The pre-existing row is untouched, legacy-2 was not created, and no marker was written.
+    expect(conversationIds(dir)).toEqual(['legacy-1']);
+    expect(readDb(dir, (db) => db.prepare('SELECT title FROM conversations').all())).toEqual([
+      { title: 'Pre-existing' }
+    ]);
+    expect(metaValue(dir, 'import:conversations.json')).toBeUndefined();
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(JSON.stringify(legacy));
+    reopened.close();
+  });
+});
+
+/** Backlog coverage: US-1201 — the one-time tasks.json migration. */
+describe('Store — legacy tasks.json migration (US-1201)', () => {
+  const legacyTasks: AgentTask[] = [
+    task('t1', { title: 'Write the spec', status: 'in-progress', priority: 'high' }),
+    task('t2', { title: 'Ship it', status: 'backlog', priority: 'low' })
+  ];
+
+  it('imports tasks.json once, backs it up, and never re-imports', async () => {
+    const file = join(dir, 'tasks.json');
+    await fs.writeFile(file, JSON.stringify(legacyTasks), 'utf8');
+
+    const imported = await store.listTasks();
+    expect(imported.map((item) => item.id)).toEqual(['t1', 't2']);
+    expect(imported[0]).toMatchObject({
+      title: 'Write the spec',
+      status: 'in-progress',
+      priority: 'high'
+    });
+    await expect(fs.readFile(`${file}.pre-sqlite.bak`, 'utf8')).resolves.toBe(
+      JSON.stringify(legacyTasks)
+    );
+    expect(await timestampedBackups(dir, 'tasks.json')).toHaveLength(1);
+    expect(JSON.parse(metaValue(dir, 'import:tasks.json') ?? '{}')).toMatchObject({
+      tasks: 2,
+      skipped: 0,
+      unfiled: 0
+    });
+
+    // Re-running against the still-present source file must not duplicate or resurrect rows.
+    await store.deleteTask('t1');
+    const reopened = new Store(dir);
+    expect((await reopened.listTasks()).map((item) => item.id)).toEqual(['t2']);
+    reopened.close();
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(JSON.stringify(legacyTasks));
+  });
+
+  it('recovers the import from the backup when the primary tasks.json is corrupt', async () => {
+    const file = join(dir, 'tasks.json');
+    await fs.writeFile(file, '{ not json', 'utf8');
+    await fs.writeFile(`${file}.bak`, JSON.stringify(legacyTasks), 'utf8');
+
+    expect((await store.listTasks()).map((item) => item.id)).toEqual(['t1', 't2']);
+  });
+
+  it('fails loudly when neither tasks.json nor its backup can be read', async () => {
+    await fs.writeFile(join(dir, 'tasks.json'), '{ not json', 'utf8');
+    await expect(store.listTasks()).rejects.toThrow(/corrupt/i);
+    // Retryable rather than permanently cached.
+    await fs.writeFile(join(dir, 'tasks.json'), '[]', 'utf8');
+    await expect(store.listTasks()).resolves.toEqual([]);
+  });
+
+  it('fails closed and leaves tasks.json authoritative when ids collide', async () => {
+    const file = join(dir, 'tasks.json');
+    const duplicated = [legacyTasks[0], { ...legacyTasks[1], id: 't1' }];
+    await fs.writeFile(file, JSON.stringify(duplicated), 'utf8');
+
+    await expect(store.listTasks()).rejects.toThrow(/duplicate task ids/i);
+    expect(taskIds(dir)).toEqual([]);
+    expect(metaValue(dir, 'import:tasks.json')).toBeUndefined();
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(JSON.stringify(duplicated));
+
+    // Repairing the source file lets the migration complete on the next attempt.
+    await fs.writeFile(file, JSON.stringify(legacyTasks), 'utf8');
+    const reopened = new Store(dir);
+    expect((await reopened.listTasks()).map((item) => item.id)).toEqual(['t1', 't2']);
+    reopened.close();
+  });
+
+  it('unfiles cards whose project or swimlane never reached SQLite instead of failing', async () => {
+    await fs.writeFile(
+      join(dir, 'tasks.json'),
+      JSON.stringify([task('t1', { projectId: 'gone', swimlaneId: 'also-gone' })]),
+      'utf8'
+    );
+
+    const imported = await store.listTasks();
+    expect(imported).toHaveLength(1);
+    expect(imported[0]).toMatchObject({ id: 't1', projectId: null, swimlaneId: null });
+    expect(JSON.parse(metaValue(dir, 'import:tasks.json') ?? '{}')).toMatchObject({ unfiled: 1 });
   });
 });
 
@@ -756,7 +1074,7 @@ describe('Store — API traces', () => {
 describe('Store — tasks', () => {
   it('creates, updates, reloads, and deletes durable tasks', async () => {
     await store.saveTask(task('a'));
-    await store.saveTask(task('a', 'Updated'));
+    await store.saveTask(task('a', { title: 'Updated' }));
     expect(await store.listTasks()).toEqual([
       expect.objectContaining({ id: 'a', title: 'Updated' })
     ]);

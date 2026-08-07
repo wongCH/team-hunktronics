@@ -61,6 +61,20 @@ describe('context budget resolution (US-1302)', () => {
     ).toBe(2_000_000);
   });
 
+  it('falls back conservatively for an unknown model instead of throwing or assuming no limit', () => {
+    for (const model of ['some-unreleased-model', '', null, undefined]) {
+      const budget = resolveContextBudget({ model });
+      expect(budget.source).toBe('provider-default');
+      expect(budget.contextWindow).toBe(MIN_CONTEXT_WINDOW * 4);
+      expect(Number.isFinite(budget.contextWindow)).toBe(true);
+      expect(budget.completionReserve).toBeLessThan(budget.contextWindow);
+    }
+    // An unrecognised provider is treated the same way rather than trusted.
+    expect(
+      resolveContextBudget({ providerType: 'unknown-vendor' as never, model: 'mystery' })
+    ).toMatchObject({ contextWindow: MIN_CONTEXT_WINDOW * 4, source: 'provider-default' });
+  });
+
   it('scales the completion reserve with the window and clamps both ends', () => {
     expect(completionReserveFor(8_192)).toBe(1_024);
     expect(completionReserveFor(32_768)).toBe(4_096);

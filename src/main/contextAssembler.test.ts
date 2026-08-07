@@ -144,3 +144,97 @@ describe('assembleContext', () => {
     expect(result.budget).toBeGreaterThan(0);
   });
 });
+
+describe('assembleContext budget enforcement (US-1302)', () => {
+  /** Optional sections large enough that the required set overflows a 1,536-token budget. */
+  function overflowing() {
+    return {
+      identity: 'Agent',
+      runtimeInstructions: 'r'.repeat(2_400),
+      llmWikiContext: 'w'.repeat(2_400),
+      skills: [{ name: 'S', instructions: 's'.repeat(2_400) }],
+      teamMemory: 'm'.repeat(2_400),
+      history: [] as ChatMessage[],
+      userContent: 'Current',
+      contextWindow: 2_048,
+      completionReserve: 512
+    };
+  }
+
+  it('sheds the lowest-priority optional sections until the required set fits', () => {
+    const result = assembleContext(overflowing());
+
+    // Wiki first, then skills; curated memory and the policy text survive.
+    expect(result.dropped.map((item) => item.id)).toEqual(['wiki', 'skills']);
+    expect(result.items.map((item) => item.id)).toEqual(['identity', 'runtime', 'memory', 'input']);
+    expect(result.estimatedTokens).toBeLessThanOrEqual(result.budget);
+    expect(result.dropped.every((item) => item.tokens > 0)).toBe(true);
+  });
+
+  it('sheds by fixed priority rather than by size, and does so deterministically', () => {
+    // A tiny wiki still goes before a huge skills block: the order never depends on size.
+    const input = {
+      ...overflowing(),
+      llmWikiContext: 'w',
+      skills: [{ name: 'S', instructions: 's'.repeat(9_000) }]
+    };
+    const first = assembleContext(input);
+    const second = assembleContext(input);
+
+    expect(first.dropped.map((item) => item.id)).toEqual(['wiki', 'skills']);
+    expect(second.dropped).toEqual(first.dropped);
+    expect(second.items).toEqual(first.items);
+    expect(second.messages).toEqual(first.messages);
+  });
+
+  it('never sheds identity or the current input, failing closed instead', () => {
+    expect(() =>
+      assembleContext({
+        ...overflowing(),
+        identity: 'i'.repeat(20_000)
+      })
+    ).toThrow(/required identity/i);
+  });
+
+  it('keeps everything when the budget is met exactly, and sheds at one token over', () => {
+    // 'Agent' (6) + 'Current' (6) = 12 fixed tokens, leaving 1,524 of the 1,536 budget.
+    const base = {
+      identity: 'Agent',
+      userContent: 'Current',
+      contextWindow: 2_048,
+      completionReserve: 512
+    };
+    const exact = assembleContext({
+      ...base,
+      history: [{ role: 'user', content: 'x'.repeat(6_080) }]
+    });
+    expect(exact.budget).toBe(1_536);
+    expect(exact.estimatedTokens).toBe(exact.budget);
+    expect(exact.droppedMessages).toBe(0);
+    expect(exact.dropped).toEqual([]);
+
+    const over = assembleContext({
+      ...base,
+      history: [{ role: 'user', content: 'x'.repeat(6_081) }]
+    });
+    expect(over.droppedMessages).toBe(1);
+    expect(over.estimatedTokens).toBeLessThan(over.budget);
+  });
+
+  it('accepts required context that exactly fills the budget and rejects one token more', () => {
+    const base = {
+      userContent: 'Current',
+      history: [] as ChatMessage[],
+      contextWindow: 2_048,
+      completionReserve: 512
+    };
+    // identity 1,530 tokens + input 6 = 1,536, exactly the budget.
+    const exact = assembleContext({ ...base, identity: 'i'.repeat(6_104) });
+    expect(exact.estimatedTokens).toBe(1_536);
+    expect(exact.dropped).toEqual([]);
+
+    expect(() => assembleContext({ ...base, identity: 'i'.repeat(6_105) })).toThrow(
+      /required identity/i
+    );
+  });
+});

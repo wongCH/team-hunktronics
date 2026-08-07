@@ -2025,6 +2025,8 @@ describe('RunService — durable run records and context budgets', () => {
     expect(snapshots[0].items.at(-1)).toMatchObject({ id: 'input', kind: 'input' });
     // The snapshot describes exactly what was sent.
     expect(snapshots[0].items).toHaveLength(execution!.messages.length);
+    // Nothing optional had to be shed here, and the field is recorded either way (US-1302).
+    expect(snapshots[0].dropped).toEqual([]);
   });
 
   it('honours a per-connection context window override', async () => {

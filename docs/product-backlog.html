@@ -1472,14 +1472,14 @@
             'As a user, I want application state stored transactionally, so that conversations and agent work survive crashes and scale beyond whole-file JSON rewrites.',
           priority: 'Must',
           points: 8,
-          status: 'Ready',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'SQLite runs only in the Electron main process',
-            'Numbered migrations execute transactionally',
-            'Existing JSON imports once with fixture-tested backups',
-            'Secrets remain in the encrypted vault'
+            'DONE — SQLite runs only in the Electron main process',
+            'DONE — Numbered migrations execute transactionally',
+            'DONE — Existing JSON imports once with fixture-tested backups',
+            'DONE — Secrets remain in the encrypted vault'
           ],
           traces: ['Context plan: Storage boundaries', 'NFR-004']
         },
@@ -1491,14 +1491,14 @@
             'As a maintainer, I want durable records for messages and model runs, so that context can be assembled, audited, and recovered without rewriting full conversations.',
           priority: 'Must',
           points: 8,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Messages are immutable and ordered per conversation',
-            'Every model turn has a run lifecycle record',
-            'Each run stores selected context item IDs and token counts',
-            'Conversation deletion cascades through owned context'
+            'DONE — Messages are immutable and ordered per conversation',
+            'DONE — Every model turn has a run lifecycle record',
+            'DONE — Each run stores selected context item IDs and token counts',
+            'DONE — Conversation deletion cascades through owned context'
           ],
           traces: ['Context plan: Core database records', 'FR-001', 'NFR-002']
         },
@@ -1531,14 +1531,14 @@
             'As a user, I want chat and agent requests to use one trusted context policy, so that the renderer cannot accidentally omit, duplicate, or leak context.',
           priority: 'Must',
           points: 8,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
             'DONE — StartRunCommand carries conversationId and userContent only; main loads authoritative history',
             'DONE — Trusted runs, delegation synthesis and MCP rounds all call assembleContext',
             'DONE — Memory retrieval is scoped to team and selected agent before lexical ranking',
-            'OPEN — Assembled context is not persisted as a snapshot; traces record counts only'
+            'DONE — Assembled context is persisted as a per-pass snapshot; traces record counts only'
           ],
           traces: ['Context plan: Context assembly pipeline', 'FR-002', 'FR-005']
         },
@@ -1550,14 +1550,14 @@
             'As a long-conversation user, I want prompts bounded to the selected model, so that requests avoid token overflow while preserving the most important context.',
           priority: 'Must',
           points: 5,
-          status: 'Ready',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Provider and model limits use conservative defaults with overrides',
-            'Completion capacity is reserved before prompt packing',
-            'Current user message and required identity are never silently removed',
-            'Complete turns are selected deterministically'
+            'DONE — Provider and model limits use conservative defaults with overrides',
+            'DONE — Completion capacity is reserved before prompt packing',
+            'DONE — Current user message and required identity are never silently removed',
+            'DONE — Complete turns are selected deterministically'
           ],
           traces: ['Context plan: Token budget policy', 'FR-002', 'FR-003', 'FR-006']
         },

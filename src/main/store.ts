@@ -115,6 +115,19 @@ async function atomicWriteText(file: string, content: string): Promise<void> {
   }
 }
 
+/**
+ * Copies a legacy JSON file to its pre-migration backups *before* any row is written (US-1201).
+ *
+ * Two copies are kept: a timestamped snapshot, so a retried migration can never overwrite the
+ * evidence left by an earlier attempt, and a stable `.pre-sqlite.bak` alias that is easy to
+ * find by hand. The source file itself is never modified, truncated, or deleted.
+ */
+async function writePreMigrationBackup(file: string, raw: string): Promise<void> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  await atomicWriteText(`${file}.pre-sqlite.${stamp}.bak`, raw);
+  await atomicWriteText(`${file}.pre-sqlite.bak`, raw);
+}
+
 async function writeJsonNow(file: string, data: unknown): Promise<void> {
   try {
     const current = await fs.readFile(file, 'utf8');
@@ -258,9 +271,20 @@ export class Store {
   // ---- Conversations, messages, and runs (SQLite; US-1201 / US-1202) ----
 
   /**
-   * Imports a pre-SQLite `conversations.json` exactly once. The source file is copied to
-   * `conversations.json.pre-sqlite.bak` before the rows are written, and a `meta` marker
-   * makes the import idempotent so a later app start never re-imports or duplicates.
+   * Imports a pre-SQLite `conversations.json` exactly once (US-1201).
+   *
+   * Safety contract, in order:
+   * 1. The source file is copied to `conversations.json.pre-sqlite.bak` *before* any row is
+   *    written, and the original `conversations.json` is never modified or deleted.
+   * 2. All rows are written inside one transaction.
+   * 3. Row counts are verified against the source *inside* that transaction. Any mismatch
+   *    throws, so the transaction rolls back and the `meta` marker is never written — the
+   *    database is left exactly as it was and the JSON remains authoritative.
+   * 4. The `meta` marker makes a successful import idempotent: a later start never
+   *    re-imports or duplicates, even though the source file is still on disk.
+   *
+   * The migration is therefore reversible: delete `app.db` (and its `-wal`/`-shm` peers) and
+   * the untouched `conversations.json` is imported again from scratch.
    */
   private importLegacyConversations(): Promise<void> {
     if (!this.conversationImport) {
@@ -299,21 +323,133 @@ export class Store {
         legacy = JSON.parse(backup) as Conversation[];
       }
       if (!Array.isArray(legacy)) legacy = [];
-      await atomicWriteText(`${this.conversationsFile}.pre-sqlite.bak`, raw);
+      await writePreMigrationBackup(this.conversationsFile, raw);
     }
 
+    const valid = legacy.filter(
+      (conversation): conversation is Conversation =>
+        Boolean(conversation) && typeof conversation?.id === 'string' && conversation.id.length > 0
+    );
+
     transaction(this.db, () => {
-      legacy.forEach((conversation, index) => {
-        if (!conversation || typeof conversation.id !== 'string' || !conversation.id) return;
+      const baseline = {
+        conversations: this.countRows('conversations'),
+        messages: this.countRows('messages')
+      };
+      valid.forEach((conversation, index) => {
         this.writeConversation(conversation, index);
       });
-      this.db
-        .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
-        .run(
-          CONVERSATIONS_IMPORT_KEY,
-          JSON.stringify({ at: Date.now(), conversations: legacy.length })
-        );
+      // Verified inside the transaction: a mismatch rolls the whole import back.
+      this.verifyConversationImport(valid, baseline);
+      this.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+        CONVERSATIONS_IMPORT_KEY,
+        JSON.stringify({
+          at: Date.now(),
+          conversations: valid.length,
+          messages: valid.reduce(
+            (total, conversation) =>
+              total + (Array.isArray(conversation.messages) ? conversation.messages.length : 0),
+            0
+          ),
+          skipped: legacy.length - valid.length
+        })
+      );
     });
+  }
+
+  /** Total rows in a fixed, non-user-supplied table name. Used for migration verification. */
+  private countRows(table: 'conversations' | 'messages' | 'tasks'): number {
+    const [row] = this.db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).all() as [
+      { total: number }
+    ];
+    return Number(row?.total ?? 0);
+  }
+
+  /**
+   * Post-migration verification for {@link importLegacyConversations}. Row counts are compared
+   * as a delta against the pre-import baseline (so a partially populated database is detected
+   * rather than silently absorbed), and every conversation's key fields plus its full ordered
+   * message list are compared against the source entry.
+   *
+   * Throwing here aborts the enclosing transaction, which is the fail-closed path: no rows,
+   * no marker, original JSON intact, import retried on the next call.
+   */
+  private verifyConversationImport(
+    expected: Conversation[],
+    baseline: { conversations: number; messages: number }
+  ): void {
+    const ids = expected.map((conversation) => conversation.id);
+    if (new Set(ids).size !== ids.length) {
+      throw new Error(
+        'conversations.json contains duplicate conversation ids; nothing was imported and the file is unchanged.'
+      );
+    }
+
+    const addedConversations = this.countRows('conversations') - baseline.conversations;
+    if (addedConversations !== expected.length) {
+      throw new Error(
+        `Migration verification failed: expected ${expected.length} new conversation row(s), found ${addedConversations}; nothing was imported.`
+      );
+    }
+
+    const header = this.db.prepare('SELECT title, created_at FROM conversations WHERE id = ?');
+    const bodies = this.db.prepare(
+      'SELECT seq, role, content FROM messages WHERE conversation_id = ? ORDER BY seq'
+    );
+    let expectedMessages = 0;
+
+    for (const conversation of expected) {
+      const stored = header.get(conversation.id) as
+        { title: string; created_at: number } | undefined;
+      if (!stored) {
+        throw new Error(
+          `Migration verification failed: conversation ${conversation.id} was not written; nothing was imported.`
+        );
+      }
+      // Key fields, compared against the same normalisation writeConversation() applies. A
+      // missing/zero source timestamp is stamped with now(), so only real values are checked.
+      const createdAt = Number(conversation.createdAt) || 0;
+      if (
+        String(stored.title) !== (conversation.title ?? '') ||
+        (createdAt > 0 && Number(stored.created_at) !== createdAt)
+      ) {
+        throw new Error(
+          `Migration verification failed: conversation ${conversation.id} was stored with different key fields; nothing was imported.`
+        );
+      }
+
+      const wanted = Array.isArray(conversation.messages) ? conversation.messages : [];
+      const got = bodies.all(conversation.id) as Array<{
+        seq: number;
+        role: string;
+        content: string;
+      }>;
+      if (got.length !== wanted.length) {
+        throw new Error(
+          `Migration verification failed: conversation ${conversation.id} imported ${got.length} of ${wanted.length} message(s); nothing was imported.`
+        );
+      }
+      wanted.forEach((message, seq) => {
+        const row = got[seq];
+        if (
+          Number(row.seq) !== seq ||
+          row.role !== message.role ||
+          String(row.content) !== (message.content ?? '')
+        ) {
+          throw new Error(
+            `Migration verification failed: message ${seq} of conversation ${conversation.id} does not match the source file; nothing was imported.`
+          );
+        }
+      });
+      expectedMessages += wanted.length;
+    }
+
+    const addedMessages = this.countRows('messages') - baseline.messages;
+    if (addedMessages !== expectedMessages) {
+      throw new Error(
+        `Migration verification failed: expected ${expectedMessages} new message row(s), found ${addedMessages}; nothing was imported.`
+      );
+    }
   }
 
   /** Upserts a conversation and reconciles its messages, keeping existing message ids. */
@@ -352,9 +488,11 @@ export class Store {
 
     const messages = Array.isArray(conversation.messages) ? conversation.messages : [];
     const stored = this.db
-      .prepare('SELECT id, seq FROM messages WHERE conversation_id = ? ORDER BY seq')
-      .all(conversation.id) as Array<{ id: string; seq: number }>;
-    const bySeq = new Map(stored.map((row) => [row.seq, row.id]));
+      .prepare('SELECT id, seq, role, content FROM messages WHERE conversation_id = ? ORDER BY seq')
+      .all(conversation.id) as Array<{ id: string; seq: number; role: string; content: string }>;
+    const bySeq = new Map(stored.map((row) => [row.seq, row]));
+    // Only the trailing row is a live streaming draft; everything before it is finalized.
+    const draftSeq = stored.length - 1;
     const upsert = this.db.prepare(
       `INSERT INTO messages (id, conversation_id, seq, role, content, created_at)
        VALUES (?, ?, ?, ?, ?, ?)
@@ -364,14 +502,20 @@ export class Store {
     );
     const now = Date.now();
     messages.forEach((message, seq) => {
-      upsert.run(
-        bySeq.get(seq) ?? randomUUID(),
-        conversation.id,
-        seq,
-        message.role,
-        message.content ?? '',
-        now
-      );
+      const existing = bySeq.get(seq);
+      const content = message.content ?? '';
+      // Messages are immutable (US-1202): a finalized turn may be truncated away, never
+      // rewritten in place. Rejecting here keeps stored history a faithful record.
+      if (
+        existing &&
+        seq < draftSeq &&
+        (existing.role !== message.role || existing.content !== content)
+      ) {
+        throw new Error(
+          `Message ${seq} of conversation ${conversation.id} is already finalized and cannot be rewritten.`
+        );
+      }
+      upsert.run(existing?.id ?? randomUUID(), conversation.id, seq, message.role, content, now);
     });
     if (stored.length > messages.length) {
       this.db
@@ -557,29 +701,33 @@ export class Store {
   }
 
   /**
-   * Records what the trusted assembler actually sent for a run (US-1301). Only item ids and
-   * token counts are stored — never prompt text, memory content, or credentials.
+   * Records what the trusted assembler actually sent for one assembly pass of a run
+   * (US-1202 / US-1301). Only item ids and token counts are stored — never prompt text,
+   * memory content, or credentials.
+   *
+   * Passes append rather than overwrite: a run assembles context once up front and again
+   * for each tool round and for synthesis, and each pass is a distinct auditable record.
+   * Snapshots for a run that no longer exists are skipped rather than resurrected.
    */
   recordContextSnapshot(snapshot: RunContextSnapshot): void {
     transaction(this.db, () => {
+      const [next] = this.db
+        .prepare(
+          `SELECT COALESCE(MAX(seq) + 1, 0) AS seq FROM run_context_snapshots WHERE run_id = ?`
+        )
+        .all(snapshot.runId) as [{ seq: number }];
+      const seq = Number(next?.seq ?? 0);
       const inserted = this.db
         .prepare(
           `INSERT INTO run_context_snapshots
-             (run_id, stage, context_window, completion_reserve, budget, estimated_tokens,
+             (run_id, seq, stage, context_window, completion_reserve, budget, estimated_tokens,
               dropped_messages, created_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?
-           WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?)
-           ON CONFLICT (run_id) DO UPDATE SET
-             stage = excluded.stage,
-             context_window = excluded.context_window,
-             completion_reserve = excluded.completion_reserve,
-             budget = excluded.budget,
-             estimated_tokens = excluded.estimated_tokens,
-             dropped_messages = excluded.dropped_messages,
-             created_at = excluded.created_at`
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?)`
         )
         .run(
           snapshot.runId,
+          seq,
           snapshot.stage,
           snapshot.contextWindow,
           snapshot.completionReserve,
@@ -591,28 +739,49 @@ export class Store {
         );
       if (!inserted.changes) return;
 
-      this.db.prepare('DELETE FROM run_context_items WHERE run_id = ?').run(snapshot.runId);
       const item = this.db.prepare(
-        'INSERT INTO run_context_items (run_id, position, item_id, kind, tokens) VALUES (?, ?, ?, ?, ?)'
+        'INSERT INTO run_context_items (run_id, seq, position, item_id, kind, tokens, dropped) VALUES (?, ?, ?, ?, ?, ?, ?)'
       );
       snapshot.items.forEach((entry, position) => {
-        item.run(snapshot.runId, position, entry.id, entry.kind, entry.tokens);
+        item.run(snapshot.runId, seq, position, entry.id, entry.kind, entry.tokens, 0);
+      });
+      // Dropped rows continue the same position counter so the primary key stays unique
+      // and each list keeps its own recorded order.
+      (snapshot.dropped ?? []).forEach((entry, offset) => {
+        const position = snapshot.items.length + offset;
+        item.run(snapshot.runId, seq, position, entry.id, entry.kind, entry.tokens, 1);
       });
     });
   }
 
-  /** Reads back a persisted context snapshot, used by diagnostics and tests. */
-  getContextSnapshot(runId: string): RunContextSnapshot | undefined {
-    const [row] = this.db
-      .prepare('SELECT * FROM run_context_snapshots WHERE run_id = ?')
+  /**
+   * Every assembly pass recorded for a run, oldest first. Used by diagnostics and tests to
+   * audit how context was selected across the initial, tool-round, and synthesis passes.
+   */
+  listContextSnapshots(runId: string): RunContextSnapshot[] {
+    const rows = this.db
+      .prepare('SELECT * FROM run_context_snapshots WHERE run_id = ? ORDER BY seq')
       .all(runId) as Array<Record<string, string | number>>;
-    if (!row) return undefined;
+    if (!rows.length) return [];
     const items = this.db
       .prepare(
-        'SELECT item_id, kind, tokens FROM run_context_items WHERE run_id = ? ORDER BY position'
+        'SELECT seq, item_id, kind, tokens, dropped FROM run_context_items WHERE run_id = ? ORDER BY seq, position'
       )
       .all(runId) as Array<Record<string, string | number>>;
-    return {
+    const bySeq = new Map<number, RunContextSnapshot['items']>();
+    const droppedBySeq = new Map<number, RunContextSnapshot['items']>();
+    for (const entry of items) {
+      const key = Number(entry.seq);
+      const target = Number(entry.dropped) ? droppedBySeq : bySeq;
+      const list = target.get(key) ?? [];
+      list.push({
+        id: String(entry.item_id),
+        kind: String(entry.kind) as RunContextSnapshot['items'][number]['kind'],
+        tokens: Number(entry.tokens)
+      });
+      target.set(key, list);
+    }
+    return rows.map((row) => ({
       runId,
       stage: String(row.stage) as RunContextSnapshot['stage'],
       contextWindow: Number(row.context_window),
@@ -621,12 +790,15 @@ export class Store {
       estimatedTokens: Number(row.estimated_tokens),
       droppedMessages: Number(row.dropped_messages),
       createdAt: Number(row.created_at),
-      items: items.map((entry) => ({
-        id: String(entry.item_id),
-        kind: String(entry.kind) as RunContextSnapshot['items'][number]['kind'],
-        tokens: Number(entry.tokens)
-      }))
-    };
+      items: bySeq.get(Number(row.seq)) ?? [],
+      dropped: droppedBySeq.get(Number(row.seq)) ?? []
+    }));
+  }
+
+  /** The most recent context snapshot for a run, used by diagnostics and tests. */
+  getContextSnapshot(runId: string): RunContextSnapshot | undefined {
+    const all = this.listContextSnapshots(runId);
+    return all[all.length - 1];
   }
 
   /** Lists durable run records, newest first. */
@@ -862,18 +1034,101 @@ export class Store {
         legacy = JSON.parse(backup) as AgentTask[];
       }
       if (!Array.isArray(legacy)) legacy = [];
-      await atomicWriteText(`${this.tasksFile}.pre-sqlite.bak`, raw);
+      await writePreMigrationBackup(this.tasksFile, raw);
     }
 
+    const valid = legacy.filter(
+      (task): task is AgentTask =>
+        Boolean(task) && typeof task?.id === 'string' && task.id.length > 0
+    );
+
     transaction(this.db, () => {
-      legacy.forEach((task, index) => {
-        if (!task || typeof task.id !== 'string' || !task.id) return;
-        this.writeTask({ ...task, sortOrder: index });
+      const baseline = this.countRows('tasks');
+      // A pre-SQLite card can name a project or swimlane that has no row here. Unfiling it
+      // mirrors the schema's ON DELETE SET NULL rule and keeps the work, instead of failing
+      // the whole migration on a foreign key and leaving the board permanently unopenable.
+      const prepared = valid.map((task, index) => ({
+        ...task,
+        projectId: this.rowExists('projects', task.projectId) ? task.projectId : null,
+        swimlaneId: this.rowExists('swimlanes', task.swimlaneId) ? task.swimlaneId : null,
+        sortOrder: index
+      }));
+      prepared.forEach((task) => {
+        this.writeTask(task);
       });
-      this.db
-        .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
-        .run(TASKS_IMPORT_KEY, JSON.stringify({ at: Date.now(), tasks: legacy.length }));
+      this.verifyTaskImport(prepared, baseline);
+      this.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+        TASKS_IMPORT_KEY,
+        JSON.stringify({
+          at: Date.now(),
+          tasks: prepared.length,
+          skipped: legacy.length - valid.length,
+          unfiled: prepared.filter(
+            (task, index) =>
+              task.projectId !== (valid[index].projectId ?? null) ||
+              task.swimlaneId !== (valid[index].swimlaneId ?? null)
+          ).length
+        })
+      );
     });
+  }
+
+  /** True when `id` names an existing row in a fixed, non-user-supplied table. */
+  private rowExists(table: 'projects' | 'swimlanes', id: string | null | undefined): boolean {
+    if (!id) return false;
+    return Boolean(this.db.prepare(`SELECT 1 AS present FROM ${table} WHERE id = ?`).get(id));
+  }
+
+  /**
+   * Fail-closed verification of the one-time tasks.json import (US-1201). Compares the row
+   * count as a delta against the pre-import baseline and every card's key fields against the
+   * source entry; throwing rolls the enclosing transaction back and leaves the JSON canonical.
+   */
+  private verifyTaskImport(expected: AgentTask[], baseline: number): void {
+    const ids = expected.map((task) => task.id);
+    if (new Set(ids).size !== ids.length) {
+      throw new Error(
+        'tasks.json contains duplicate task ids; nothing was imported and the file is unchanged.'
+      );
+    }
+
+    const added = this.countRows('tasks') - baseline;
+    if (added !== expected.length) {
+      throw new Error(
+        `Migration verification failed: expected ${expected.length} new task row(s), found ${added}; nothing was imported.`
+      );
+    }
+
+    const read = this.db.prepare(
+      'SELECT title, status, priority, project_id, swimlane_id FROM tasks WHERE id = ?'
+    );
+    for (const task of expected) {
+      const stored = read.get(task.id) as
+        | {
+            title: string;
+            status: string;
+            priority: string;
+            project_id: string | null;
+            swimlane_id: string | null;
+          }
+        | undefined;
+      if (!stored) {
+        throw new Error(
+          `Migration verification failed: task ${task.id} was not written; nothing was imported.`
+        );
+      }
+      if (
+        String(stored.title) !== (task.title ?? '') ||
+        stored.status !== task.status ||
+        stored.priority !== task.priority ||
+        (stored.project_id ?? null) !== (task.projectId ?? null) ||
+        (stored.swimlane_id ?? null) !== (task.swimlaneId ?? null)
+      ) {
+        throw new Error(
+          `Migration verification failed: task ${task.id} was stored with different key fields; nothing was imported.`
+        );
+      }
+    }
   }
 
   private writeProject(project: Project, sortOrder?: number): void {

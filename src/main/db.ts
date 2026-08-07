@@ -162,6 +162,109 @@ export const MIGRATIONS: Migration[] = [
         CREATE INDEX tasks_swimlane ON tasks (swimlane_id, status, sort_order);
       `);
     }
+  },
+  {
+    id: 4,
+    name: 'run-context-snapshot-history',
+    up: (db) => {
+      // Migration 1 keyed a snapshot by `run_id` alone, so a run that assembles context more
+      // than once (initial -> tool-round(s) -> synthesis) overwrote its own audit trail and
+      // only the final pass survived. Re-key on (run_id, seq) so every assembly pass of a run
+      // keeps its selected item ids and token counts (US-1202).
+      //
+      // SQLite cannot widen a primary key in place, so this is the standard
+      // create-copy-verify-swap rebuild. It runs inside the caller's transaction: any throw
+      // below rolls the whole rebuild back and leaves the shipped schema untouched.
+      db.exec(`
+        CREATE TABLE run_context_snapshots_v2 (
+          run_id             TEXT    NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+          seq                INTEGER NOT NULL,
+          stage              TEXT    NOT NULL,
+          context_window     INTEGER NOT NULL,
+          completion_reserve INTEGER NOT NULL,
+          budget             INTEGER NOT NULL,
+          estimated_tokens   INTEGER NOT NULL,
+          dropped_messages   INTEGER NOT NULL,
+          created_at         INTEGER NOT NULL,
+          PRIMARY KEY (run_id, seq)
+        );
+
+        -- Items now hang off one snapshot pass rather than off the run, so a later pass
+        -- cannot silently discard the items an earlier pass recorded.
+        CREATE TABLE run_context_items_v2 (
+          run_id   TEXT    NOT NULL,
+          seq      INTEGER NOT NULL,
+          position INTEGER NOT NULL,
+          item_id  TEXT    NOT NULL,
+          kind     TEXT    NOT NULL,
+          tokens   INTEGER NOT NULL,
+          PRIMARY KEY (run_id, seq, position),
+          FOREIGN KEY (run_id, seq)
+            REFERENCES run_context_snapshots_v2 (run_id, seq) ON DELETE CASCADE
+        );
+
+        INSERT INTO run_context_snapshots_v2
+          (run_id, seq, stage, context_window, completion_reserve, budget,
+           estimated_tokens, dropped_messages, created_at)
+        SELECT run_id, 0, stage, context_window, completion_reserve, budget,
+               estimated_tokens, dropped_messages, created_at
+          FROM run_context_snapshots;
+
+        -- Items are re-parented onto the snapshot pass. A legacy item row whose snapshot is
+        -- missing has no pass to belong to; passing it through would raise a foreign-key
+        -- error that permanently blocks startup, so it is dropped and counted instead
+        -- (same tolerance the US-1201 legacy import applies to unresolvable references).
+        INSERT INTO run_context_items_v2 (run_id, seq, position, item_id, kind, tokens)
+        SELECT i.run_id, 0, i.position, i.item_id, i.kind, i.tokens
+          FROM run_context_items i
+          JOIN run_context_snapshots s ON s.run_id = i.run_id;
+      `);
+
+      // Verified before the old tables are dropped: a short copy aborts the migration with
+      // the legacy rows still intact instead of destroying an audit trail.
+      const counts = (sql: string): number => {
+        const [row] = db.prepare(sql).all() as [{ total: number }];
+        return Number(row?.total ?? 0);
+      };
+      const snapshots = counts('SELECT COUNT(*) AS total FROM run_context_snapshots');
+      const copiedSnapshots = counts('SELECT COUNT(*) AS total FROM run_context_snapshots_v2');
+      if (copiedSnapshots !== snapshots) {
+        throw new Error(`copied ${copiedSnapshots} of ${snapshots} context snapshot row(s)`);
+      }
+      const items = counts('SELECT COUNT(*) AS total FROM run_context_items');
+      const expectedItems = counts(
+        `SELECT COUNT(*) AS total FROM run_context_items i
+          WHERE EXISTS (SELECT 1 FROM run_context_snapshots s WHERE s.run_id = i.run_id)`
+      );
+      const copiedItems = counts('SELECT COUNT(*) AS total FROM run_context_items_v2');
+      if (copiedItems !== expectedItems) {
+        throw new Error(`copied ${copiedItems} of ${expectedItems} context item row(s)`);
+      }
+      if (items > expectedItems) {
+        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+          'migration:4:orphaned-context-items',
+          JSON.stringify({ at: Date.now(), dropped: items - expectedItems })
+        );
+      }
+
+      db.exec(`
+        DROP TABLE run_context_items;
+        DROP TABLE run_context_snapshots;
+        ALTER TABLE run_context_snapshots_v2 RENAME TO run_context_snapshots;
+        ALTER TABLE run_context_items_v2 RENAME TO run_context_items;
+      `);
+    }
+  },
+  {
+    id: 5,
+    name: 'run-context-dropped-items',
+    up: (db) => {
+      // US-1302 records which optional sections the token budget forced out of a pass.
+      // Additive column, so no rebuild: existing rows are retained items by definition.
+      db.exec(`
+        ALTER TABLE run_context_items ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;
+      `);
+    }
   }
 ];
 
@@ -193,14 +296,17 @@ export function migrate(db: DatabaseSync, migrations: Migration[] = MIGRATIONS):
   return version;
 }
 
-/** Opens (creating if needed) the application database and brings its schema up to date. */
-export function openDatabase(dir: string): DatabaseSync {
+/**
+ * Opens (creating if needed) the application database and brings its schema up to date.
+ * `migrations` is overridable so tests can pin a database at an older shipped schema.
+ */
+export function openDatabase(dir: string, migrations: Migration[] = MIGRATIONS): DatabaseSync {
   const root = resolve(dir);
   mkdirSync(root, { recursive: true });
   const db = new Database(join(root, 'app.db'));
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
-  migrate(db);
+  migrate(db, migrations);
   return db;
 }
 

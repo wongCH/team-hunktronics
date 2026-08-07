@@ -176,6 +176,11 @@ export interface RunContextSnapshot {
   droppedMessages: number;
   createdAt: number;
   items: Array<{ id: string; kind: ContextItemKind; tokens: number }>;
+  /**
+   * Optional sections the budget forced out of this pass (US-1302). Dropped history is
+   * not listed here: it is exactly the first `droppedMessages` entries of the conversation.
+   */
+  dropped: Array<{ id: string; kind: ContextItemKind; tokens: number }>;
 }
 
 export type MemoryScope = 'team' | 'agent';

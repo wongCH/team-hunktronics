@@ -30,12 +30,29 @@ export interface ContextItem {
 export interface ContextAssemblyResult {
   messages: ChatMessage[];
   items: ContextItem[];
+  /**
+   * Optional sections shed to fit the budget, in the order they were dropped (US-1302).
+   * Dropped history is not repeated here: it is exactly `history:0` through
+   * `history:<droppedMessages - 1>`, which keeps this record bounded by the number of
+   * optional sections rather than by conversation length.
+   */
+  dropped: ContextItem[];
   estimatedTokens: number;
   droppedMessages: number;
   budget: number;
   contextWindow: number;
   completionReserve: number;
 }
+
+/**
+ * Deterministic shed order for optional context, lowest value first (US-1302).
+ *
+ * `identity` and `input` are absent on purpose: the agent's own definition and the user's
+ * current request are required, so when those alone exceed the budget the assembler fails
+ * closed rather than silently answering a truncated question. `runtime` is shed last
+ * because it carries the policy and tool-grant text that bounds what the model may do.
+ */
+const DROP_ORDER: ContextItemKind[] = ['wiki', 'skills', 'memory', 'runtime'];
 
 export function estimateTokens(content: string): number {
   return Math.max(1, Math.ceil(content.length / 4));
@@ -48,12 +65,14 @@ function messageTokens(message: ChatMessage): number {
 /**
  * Builds the outbound prompt under a bounded budget.
  *
- * Required context (identity, runtime instructions, wiki, skills, memory and the current
- * user input) fails closed: it is never silently dropped to make room. History is then
- * packed newest-first and stops at the first message that does not fit, so the retained
- * window is always a contiguous, deterministic suffix of the conversation rather than an
- * arbitrary subset. A truncated window is additionally aligned to a turn boundary so it
- * never opens on an assistant reply whose question was dropped.
+ * Identity and the current user input are required and fail closed: they are never
+ * silently dropped to make room. Everything else is shed in the fixed `DROP_ORDER` when
+ * the required set plus the optional sections would overflow, so the same inputs always
+ * produce the same dropped set. History is then packed newest-first and stops at the first
+ * message that does not fit, so the retained window is always a contiguous, deterministic
+ * suffix of the conversation rather than an arbitrary subset. A truncated window is
+ * additionally aligned to a turn boundary so it never opens on an assistant reply whose
+ * question was dropped.
  */
 export function assembleContext(input: ContextAssemblyInput): ContextAssemblyResult {
   const contextWindow = Math.max(MIN_CONTEXT_WINDOW, input.contextWindow ?? 32_768);
@@ -62,13 +81,11 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
     Math.min(contextWindow - 1_024, input.completionReserve ?? completionReserveFor(contextWindow))
   );
   const budget = Math.max(1_024, contextWindow - completionReserve);
-  const fixed: ChatMessage[] = [];
-  const fixedItems: ContextItem[] = [];
+  const fixed: Array<{ message: ChatMessage; item: ContextItem }> = [];
 
   const addFixed = (id: string, kind: ContextItemKind, content: string): void => {
     const message: ChatMessage = { role: 'system', content };
-    fixed.push(message);
-    fixedItems.push({ id, kind, tokens: messageTokens(message) });
+    fixed.push({ message, item: { id, kind, tokens: messageTokens(message) } });
   };
 
   if (input.identity?.trim()) addFixed('identity', 'identity', input.identity.trim());
@@ -103,11 +120,25 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
   }
   const current: ChatMessage = { role: 'user', content: input.userContent.trim() };
   const currentItem: ContextItem = { id: 'input', kind: 'input', tokens: messageTokens(current) };
-  const fixedTokens =
-    fixedItems.reduce((total, item) => total + item.tokens, 0) + currentItem.tokens;
+  let fixedTokens =
+    fixed.reduce((total, entry) => total + entry.item.tokens, 0) + currentItem.tokens;
+
+  // Over budget before any history: shed optional sections in the fixed order above until
+  // the required set fits. The order never depends on section size, so the dropped set is
+  // reproducible for identical inputs.
+  const dropped: ContextItem[] = [];
+  for (const kind of DROP_ORDER) {
+    if (fixedTokens <= budget) break;
+    for (let index = fixed.length - 1; index >= 0; index -= 1) {
+      if (fixed[index].item.kind !== kind) continue;
+      fixedTokens -= fixed[index].item.tokens;
+      dropped.push(fixed[index].item);
+      fixed.splice(index, 1);
+    }
+  }
   if (fixedTokens > budget) {
     throw new Error(
-      `Required identity, memory, and current input need ${fixedTokens} tokens but the model context budget is ${budget}.`
+      `Required identity and current input need ${fixedTokens} tokens but the model context budget is ${budget}.`
     );
   }
 
@@ -136,11 +167,12 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
     historyItems.push({ id: `history:${index}`, kind: 'history', tokens: messageTokens(message) });
   }
 
-  const messages = [...fixed, ...selected, current];
-  const items = [...fixedItems, ...historyItems, currentItem];
+  const messages = [...fixed.map((entry) => entry.message), ...selected, current];
+  const items = [...fixed.map((entry) => entry.item), ...historyItems, currentItem];
   return {
     messages,
     items,
+    dropped,
     estimatedTokens: items.reduce((total, item) => total + item.tokens, 0),
     droppedMessages: firstIncluded,
     budget,

@@ -1355,7 +1355,8 @@ ${request.task}`;
         estimatedTokens: assembled.estimatedTokens,
         droppedMessages: assembled.droppedMessages,
         createdAt: this.now(),
-        items: assembled.items
+        items: assembled.items,
+        dropped: assembled.dropped
       });
     } catch (error) {
       console.error('Failed to record context snapshot', runId, (error as Error).message);
