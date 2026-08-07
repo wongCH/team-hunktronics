@@ -12,6 +12,8 @@ import type {
   AppSettings,
   ConnectionConfig,
   Conversation,
+  ConversationSearchHit,
+  ConversationSearchMatch,
   McpServer,
   PipelineExecution,
   Project,
@@ -29,6 +31,8 @@ import type {
 import { DEFAULT_APP_THEME, DEFAULT_GITHUB_CLIENT_ID, isAppTheme } from '@shared/types';
 import { normalizeTeam, validateTeam } from './teamGraph';
 import { openDatabase, transaction } from './db';
+import { findMatches, globPattern, normalizeQuery, toSearchMatch } from './conversationSearch';
+import { redact } from './mcpService';
 
 type PersistedAgent = Omit<AgentConfig, 'soul'> & { soul?: string };
 
@@ -38,6 +42,8 @@ const MAX_CAPABILITY_CHARS = 500;
 const CONVERSATIONS_IMPORT_KEY = 'import:conversations.json';
 /** Marks the one-time pre-SQLite tasks.json import as applied. */
 const TASKS_IMPORT_KEY = 'import:tasks.json';
+/** Excerpts returned per conversation by search; the full count is reported separately. */
+const MAX_MATCHES_PER_CONVERSATION = 3;
 
 function soulPathFor(agentId: string): string {
   return `agents/${agentId}/SOUL.md`;
@@ -441,6 +447,77 @@ export class Store {
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
     return this.readConversations();
+  }
+
+  /**
+   * Local full-text search over conversation titles and message bodies (US-403).
+   *
+   * Everything runs against the on-device SQLite file: no network call, no provider, and no
+   * query text is persisted. Matching uses `GLOB` with a self-folded pattern so SQL agrees
+   * with the JS highlighter on non-ASCII case, and glob metacharacters in the query are
+   * neutralised so a pasted wildcard cannot turn into a scan-everything pattern.
+   */
+  async searchConversations(rawQuery: string, limit = 30): Promise<ConversationSearchHit[]> {
+    await this.importLegacyConversations();
+    const query = normalizeQuery(rawQuery);
+    if (!query) return [];
+    const cap = Math.max(1, Math.min(Number.isFinite(limit) ? Math.trunc(limit) : 30, 100));
+    const pattern = globPattern(query);
+
+    const conversations = this.db
+      .prepare(
+        `SELECT c.id, c.title, c.agent_id, c.updated_at
+           FROM conversations c
+          WHERE c.title GLOB ?
+             OR EXISTS (
+                  SELECT 1 FROM messages m
+                   WHERE m.conversation_id = c.id AND m.content GLOB ?
+                )
+          ORDER BY c.updated_at DESC
+          LIMIT ?`
+      )
+      .all(pattern, pattern, cap) as Array<Record<string, string | number | null>>;
+    if (!conversations.length) return [];
+
+    // Only the excerpts that are actually rendered are fetched; the total below comes from
+    // a COUNT, so a hot conversation never streams thousands of bodies out of SQLite.
+    const messageQuery = this.db.prepare(
+      `SELECT seq, role, content FROM messages
+        WHERE conversation_id = ? AND content GLOB ?
+        ORDER BY seq
+        LIMIT ?`
+    );
+    const countQuery = this.db.prepare(
+      `SELECT COUNT(*) AS total FROM messages
+        WHERE conversation_id = ? AND content GLOB ?`
+    );
+
+    return conversations.map((row) => {
+      const id = String(row.id);
+      // Titles are auto-derived from the opening user message, so a pasted credential can
+      // land in one. Redact before highlighting so the offsets match the text we return.
+      const title = redact(String(row.title ?? ''));
+      const rows = messageQuery.all(id, pattern, MAX_MATCHES_PER_CONVERSATION) as Array<
+        Record<string, string | number>
+      >;
+      const [counted] = countQuery.all(id, pattern) as Array<{ total: number }>;
+      return {
+        conversationId: id,
+        title,
+        agentId: (row.agent_id as string | null) ?? null,
+        updatedAt: Number(row.updated_at),
+        titleHighlights: findMatches(title, query),
+        matches: rows.map((message) =>
+          toSearchMatch(
+            Number(message.seq),
+            message.role as ConversationSearchMatch['role'],
+            String(message.content),
+            query
+          )
+        ),
+        matchCount: Number(counted?.total ?? rows.length)
+      };
+    });
   }
 
   /**
@@ -860,8 +937,7 @@ export class Store {
 
   private writeTask(task: AgentTask): void {
     const existing = this.db.prepare('SELECT sort_order FROM tasks WHERE id = ?').get(task.id) as
-      | { sort_order: number }
-      | undefined;
+      { sort_order: number } | undefined;
     const order =
       Number.isFinite(task.sortOrder) && task.sortOrder !== undefined
         ? Number(task.sortOrder)
@@ -966,7 +1042,14 @@ export class Store {
            sort_order = excluded.sort_order,
            updated_at = excluded.updated_at`
       )
-      .run(lane.id, lane.projectId, lane.name, order, createdAt, Number(lane.updatedAt) || createdAt);
+      .run(
+        lane.id,
+        lane.projectId,
+        lane.name,
+        order,
+        createdAt,
+        Number(lane.updatedAt) || createdAt
+      );
   }
 
   private readSwimlanes(id?: string): Swimlane[] {

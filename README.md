@@ -20,6 +20,10 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
 - **GitHub device-flow login** for providers that support it, so no manual token
   copy-paste is required.
 - **Streaming responses** with Markdown and syntax highlighting.
+- **On-device conversation search** across conversation titles and message bodies,
+  with highlighted excerpts and no network call.
+- **Conversation export** to Markdown or JSON through the system save dialog, with
+  secrets redacted in both formats.
 
 ## Documentation
 
@@ -28,7 +32,7 @@ default **Indigo Nebula** theme.
 
 | Document | What it covers |
 | --- | --- |
-| [`docs/user-guide.html`](docs/user-guide.html) | **Start here.** End-to-end guide: first-time setup checklist, connecting each provider, agents and souls, team hierarchy, skills, memory, LLM Wiki, MCP servers, tool approvals, schedules, pipelines, tasks, operations, context budgets, troubleshooting, glossary. |
+| [`docs/user-guide.html`](docs/user-guide.html) | **Start here.** End-to-end guide: first-time setup checklist, connecting each provider, agents and souls, team hierarchy, skills, memory, LLM Wiki, MCP servers, tool approvals, schedules, pipelines, tasks, operations, context budgets, search and export, troubleshooting, glossary. |
 | [`docs/technical-spec.html`](docs/technical-spec.html) | Current technical specification. |
 | [`docs/product-backlog.html`](docs/product-backlog.html) | Feature backlog and roadmap. |
 | [`docs/code_improvement.html`](docs/code_improvement.html) | Code quality findings. |

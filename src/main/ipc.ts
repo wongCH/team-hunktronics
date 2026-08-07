@@ -12,6 +12,7 @@ import type {
   ChatRequest,
   ConnectionConfig,
   Conversation,
+  ConversationExportResult,
   LocalDataQuery,
   LocalDataResult,
   McpServer,
@@ -42,6 +43,14 @@ import { nextScheduleRun, type ScheduleService } from './scheduleService';
 import { validatePipeline, type PipelineService } from './pipelineService';
 import { testMcpServer, McpHub } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
+import {
+  clampTimestamp,
+  EXPORT_FORMAT_EXTENSION,
+  exportContext,
+  exportFileName,
+  isExportFormat,
+  renderExport
+} from './conversationExport';
 import type { LlmWikiService } from './llmWikiService';
 import {
   callProjectTool,
@@ -643,13 +652,56 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       id,
       name,
       description: typeof value.description === 'string' ? value.description.slice(0, 10_000) : '',
-      repo: typeof value.repo === 'string' && value.repo.trim() ? value.repo.trim().slice(0, 240) : null,
-      icon: typeof value.icon === 'string' && value.icon.trim() ? value.icon.trim().slice(0, 16) : null,
-      color: typeof value.color === 'string' && value.color.trim() ? value.color.trim().slice(0, 32) : null,
+      repo:
+        typeof value.repo === 'string' && value.repo.trim()
+          ? value.repo.trim().slice(0, 240)
+          : null,
+      icon:
+        typeof value.icon === 'string' && value.icon.trim() ? value.icon.trim().slice(0, 16) : null,
+      color:
+        typeof value.color === 'string' && value.color.trim()
+          ? value.color.trim().slice(0, 32)
+          : null,
       archived: value.archived === true,
       sortOrder: typeof value.sortOrder === 'number' ? value.sortOrder : Number.NaN,
       createdAt: typeof value.createdAt === 'number' ? value.createdAt : now,
       updatedAt: now
+    };
+  }
+
+  /**
+   * Conversations arrive from the renderer on every streaming tick, so the payload is
+   * normalised rather than rejected wherever a sane value can be inferred. Timestamps are
+   * clamped to the range `Date` can represent: an out-of-range value used to persist
+   * silently and then fail the export with "Invalid time value".
+   */
+  function validateConversation(input: unknown): Conversation {
+    if (!input || typeof input !== 'object') throw new Error('Invalid conversation payload.');
+    const value = input as Partial<Conversation>;
+    const id = typeof value.id === 'string' ? value.id.trim() : '';
+    if (!id || id.length > 200) throw new Error('A conversation id is required.');
+    if (value.messages !== undefined && !Array.isArray(value.messages)) {
+      throw new Error('Invalid conversation messages.');
+    }
+    const validRoles = ['system', 'user', 'assistant'];
+    const now = Date.now();
+    const createdAt = clampTimestamp(value.createdAt, now);
+    return {
+      id,
+      title: typeof value.title === 'string' ? value.title.slice(0, 240) : '',
+      threadType: value.threadType === 'delegated' ? 'delegated' : 'direct',
+      agentId: typeof value.agentId === 'string' && value.agentId ? value.agentId : null,
+      connectionId:
+        typeof value.connectionId === 'string' && value.connectionId ? value.connectionId : null,
+      model: typeof value.model === 'string' && value.model ? value.model : null,
+      messages: (value.messages ?? []).map((message) => {
+        if (!message || typeof message !== 'object' || !validRoles.includes(message.role)) {
+          throw new Error('Invalid conversation message.');
+        }
+        return { role: message.role, content: String(message.content ?? '') };
+      }),
+      createdAt,
+      updatedAt: clampTimestamp(value.updatedAt, createdAt)
     };
   }
 
@@ -875,8 +927,69 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
 
   // ---- Conversations ----
   ipcMain.handle(IPC.conversationsList, () => store.listConversations());
-  ipcMain.handle(IPC.conversationsSave, (_e, conv: Conversation) => store.saveConversation(conv));
+  ipcMain.handle(IPC.conversationsSave, (_e, conv: unknown) =>
+    store.saveConversation(validateConversation(conv))
+  );
   ipcMain.handle(IPC.conversationsDelete, (_e, id: string) => store.deleteConversation(id));
+  /**
+   * Local conversation search (US-403). Both arguments cross the preload boundary, so a
+   * non-string query is rejected outright and a non-finite limit falls back to the default
+   * rather than reaching the SQL layer.
+   */
+  ipcMain.handle(IPC.conversationsSearch, async (_e, query: unknown, limit: unknown) => {
+    if (query !== undefined && typeof query !== 'string') throw new Error('Invalid search query.');
+    const cap = typeof limit === 'number' && Number.isFinite(limit) ? limit : 30;
+    return store.searchConversations(typeof query === 'string' ? query : '', cap);
+  });
+
+  /**
+   * Writes a conversation transcript to a user-chosen path (US-404). The path comes solely
+   * from the OS save dialog, so the renderer can never name a destination directly.
+   */
+  ipcMain.handle(
+    IPC.conversationsExport,
+    async (_e, id: unknown, format: unknown): Promise<ConversationExportResult> => {
+      const conversationId = typeof id === 'string' ? id.trim() : '';
+      if (!conversationId || conversationId.length > 200) {
+        throw new Error('Invalid conversation id.');
+      }
+      if (!isExportFormat(format)) throw new Error('Unsupported export format.');
+      const conversation = await store.getConversation(conversationId);
+      if (!conversation) throw new Error('Conversation not found.');
+
+      const window = getWindow();
+      const options = {
+        title:
+          format === 'json' ? 'Export conversation as JSON' : 'Export conversation as Markdown',
+        defaultPath: exportFileName(conversation, format),
+        filters: [
+          {
+            name: format === 'json' ? 'JSON' : 'Markdown',
+            extensions: [EXPORT_FORMAT_EXTENSION[format]]
+          }
+        ]
+      };
+      const result = window
+        ? await dialog.showSaveDialog(window, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) {
+        return { ok: false, cancelled: true, message: 'Export cancelled.' };
+      }
+
+      const context = exportContext(
+        conversation,
+        await store.listConnections(),
+        await store.listAgents()
+      );
+      await fs.writeFile(result.filePath, renderExport(conversation, format, context), 'utf8');
+      return {
+        ok: true,
+        cancelled: false,
+        path: result.filePath,
+        message: `Exported to ${basename(result.filePath)}.`
+      };
+    }
+  );
 
   // ---- MCP servers ----
   ipcMain.handle(IPC.mcpServersList, () => store.listMcpServers());
@@ -1019,11 +1132,18 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
   ipcMain.handle(IPC.tasksList, () => store.listTasks());
   ipcMain.handle(IPC.tasksSave, (_e, input: unknown) => store.saveTask(validateTask(input)));
   ipcMain.handle(IPC.tasksDelete, (_e, id: string) => store.deleteTask(id));
-  ipcMain.handle(IPC.tasksMove, (_e, id: string, target: { status: TaskStatus; projectId?: string | null; swimlaneId?: string | null }) =>
-    store.moveTask(id, target)
+  ipcMain.handle(
+    IPC.tasksMove,
+    (
+      _e,
+      id: string,
+      target: { status: TaskStatus; projectId?: string | null; swimlaneId?: string | null }
+    ) => store.moveTask(id, target)
   );
   ipcMain.handle(IPC.projectsList, () => store.listProjects());
-  ipcMain.handle(IPC.projectsSave, (_e, input: unknown) => store.saveProject(validateProject(input)));
+  ipcMain.handle(IPC.projectsSave, (_e, input: unknown) =>
+    store.saveProject(validateProject(input))
+  );
   ipcMain.handle(IPC.projectsDelete, (_e, id: string) => store.deleteProject(id));
   ipcMain.handle(IPC.swimlanesList, () => store.listSwimlanes());
   ipcMain.handle(IPC.swimlanesSave, (_e, input: unknown) =>

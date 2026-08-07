@@ -633,7 +633,7 @@
 
       <main>
         <header class="hero">
-          <div class="eyebrow">Implementation contract / 2026-08-02</div>
+          <div class="eyebrow">Implementation contract / 2026-08-07</div>
           <h1>Agent Control Panel</h1>
           <p class="subtitle">
             A local-first Electron command center for direct multi-provider chat, hierarchical AI
@@ -642,7 +642,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.5.0</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.6.0</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -741,6 +741,17 @@
                     overrides, and contiguous turn-complete history selection.
                   </td>
                 </tr>
+                <tr>
+                  <td class="mono">0.6.0</td>
+                  <td>2026-08-07</td>
+                  <td>
+                    Added local conversation search over titles and message bodies with redacted,
+                    highlight-annotated excerpts, and Markdown/JSON conversation export written only
+                    through the OS save dialog; recorded the <code>conversations:search</code> and
+                    <code>conversations:export</code> channels and the new
+                    <code>conversations:save</code> payload validation.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -748,7 +759,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>272</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>430</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -796,6 +807,10 @@
             </li>
             <li>Specialist-first automatic routing with team-lead and orchestrator fallbacks.</li>
             <li>Managed Markdown memory plus read-only human LLM-wiki context.</li>
+            <li>
+              On-device conversation search over titles and message bodies, and Markdown/JSON
+              conversation export through the OS save dialog.
+            </li>
             <li>
               Durable tasks, one-to-eight-stage pipelines, cron schedules, policy records, and API
               traces.
@@ -890,6 +905,22 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                     JSON persistence, backups, local-data queries.
                   </td>
                   <td>Durable</td>
+                </tr>
+                <tr>
+                  <td class="mono">conversationSearch.ts</td>
+                  <td>
+                    Query normalization, SQL glob pattern construction, match offsets, and redacted
+                    excerpt assembly.
+                  </td>
+                  <td>Stateless; reads through <code>store.ts</code></td>
+                </tr>
+                <tr>
+                  <td class="mono">conversationExport.ts</td>
+                  <td>
+                    Markdown and JSON transcript rendering, timestamp clamping, heading escaping,
+                    and suggested file-name slugging.
+                  </td>
+                  <td>Stateless; output written by <code>ipc.ts</code></td>
                 </tr>
                 <tr>
                   <td class="mono">vault.ts</td>
@@ -1685,6 +1716,107 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
               handlers own that reference.
             </li>
           </ul>
+
+          <h3>6.5 Conversation search and export</h3>
+          <p>
+            Both features follow the main-process-owned pattern used elsewhere: the renderer sends a
+            request and renders a result, while all reading, matching, redaction, rendering, and
+            filesystem access happen in main. No provider, network call, or renderer-supplied path
+            participates in either path.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Stage</th>
+                  <th>Module</th>
+                  <th>Behavior</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Query intake</td>
+                  <td class="mono">conversationSearch.ts</td>
+                  <td>
+                    <code>normalizeQuery</code> trims and truncates to
+                    <code>MAX_SEARCH_QUERY_LENGTH</code> (200 characters); an empty result short-circuits
+                    to no hits.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Row selection</td>
+                  <td class="mono">store.ts</td>
+                  <td>
+                    <code>searchConversations</code> selects conversations whose
+                    <code>title</code> matches or that own a matching message, ordered by
+                    <code>updated_at</code> descending, with the limit clamped to 1–100 (default 30).
+                  </td>
+                </tr>
+                <tr>
+                  <td>SQL matching</td>
+                  <td class="mono">conversationSearch.ts</td>
+                  <td>
+                    <code>globPattern</code> emits a <code>GLOB</code> containment pattern in which each
+                    single-code-point cased character becomes a two-member class
+                    (<code>[cC]</code>, <code>[éÉ]</code>), and <code>*</code>, <code>?</code> and
+                    <code>[</code> are wrapped so they match literally.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Excerpting</td>
+                  <td class="mono">conversationSearch.ts</td>
+                  <td>
+                    At most 3 matching messages per conversation are fetched (<code>LIMIT 3</code>) while
+                    <code>matchCount</code> comes from a separate <code>COUNT(*)</code>. Each excerpt is
+                    redacted, whitespace-flattened, centred on the first match with a 90-character radius,
+                    and carries at most 8 highlight ranges.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Highlighting</td>
+                  <td class="mono">renderer lib/highlight.ts</td>
+                  <td>
+                    <code>splitHighlights</code> clamps and merges the supplied offsets and returns
+                    alternating plain/matched segments; the renderer never re-scans or interprets the
+                    query.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Export rendering</td>
+                  <td class="mono">conversationExport.ts</td>
+                  <td>
+                    <code>renderExport</code> produces Markdown or a stable
+                    <code>exportVersion: 1</code> JSON document; <code>clampTimestamp</code> bounds every
+                    epoch to ±8.64e15 and <code>escapeBody</code> escapes leading <code>#</code> runs.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Export write</td>
+                  <td class="mono">ipc.ts</td>
+                  <td>
+                    The destination comes only from <code>dialog.showSaveDialog</code>;
+                    <code>exportFileName</code> supplies a slugified default and the handler writes UTF-8
+                    with <code>fs.writeFile</code>.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Case folding is deliberately identical on both sides of the boundary. SQLite's
+            <code>LIKE</code> folds ASCII only, so it disagreed with the JavaScript
+            <code>toLowerCase()</code> highlighter on non-ASCII input; matching therefore uses
+            <code>GLOB</code> with self-built character classes. Multi-code-point foldings
+            (<code>ß</code> to <code>SS</code>, <code>İ</code>) cannot be expressed as a class and stay
+            literal, which is exactly what <code>findMatches</code> does. Matching is literal
+            containment: it is neither tokenized nor able to span two messages, and a full-text index
+            remains deferred.
+          </p>
+          <p>
+            Conversation titles are derived from the opening user message, so both surfaces treat them
+            as untrusted content. <code>redact</code> is applied to the title and to every message body
+            before highlight offsets are computed and before any export bytes are produced.
+          </p>
         </section>
 
         <section id="ipc">
@@ -1751,7 +1883,10 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                 </tr>
                 <tr>
                   <td class="mono">conversations</td>
-                  <td><code>list</code>, <code>save</code>, <code>delete</code></td>
+                  <td>
+                    <code>list</code>, <code>save</code>, <code>delete</code>, <code>search</code>,
+                    <code>export</code>
+                  </td>
                 </tr>
                 <tr>
                   <td class="mono">agents</td>
@@ -1831,9 +1966,73 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
             <strong>Runtime validation boundary.</strong> Shared TypeScript types provide
             compile-time consistency, not universal runtime schema validation. Main validates
             provider connections, runs, agents, tasks, schedules, pipelines, skill imports, memory
-            searches, and selected settings. Conversation saves, generic chat payloads, and some
+            searches, conversation saves, and selected settings. Generic chat payloads and some
             policy/settings fields rely on narrower checks and trusted renderer callers.
           </div>
+
+          <h3>7.1 Conversation search and export contract</h3>
+          <p>
+            Channel names are <code>conversations:search</code> and <code>conversations:export</code>.
+            The preload surface is:
+          </p>
+          <pre><code>search: (query: string, limit?: number) =&gt; Promise&lt;ConversationSearchHit[]&gt;
+export: (id: string, format: ConversationExportFormat) =&gt; Promise&lt;ConversationExportResult&gt;</code></pre>
+          <p>Response shapes come from <code>src/shared/types.ts</code>:</p>
+          <pre><code>interface SearchHighlight {
+  start: number;
+  length: number;
+}
+
+interface ConversationSearchMatch {
+  seq: number;                 // position of the message inside its conversation
+  role: 'system' | 'user' | 'assistant';
+  excerpt: string;
+  highlights: SearchHighlight[];
+}
+
+interface ConversationSearchHit {
+  conversationId: string;
+  title: string;
+  agentId: string | null;
+  updatedAt: number;
+  titleHighlights: SearchHighlight[];
+  matches: ConversationSearchMatch[];   // bounded sample, oldest first
+  matchCount: number;                   // may exceed matches.length
+}
+
+type ConversationExportFormat = 'markdown' | 'json';
+
+interface ConversationExportResult {
+  ok: boolean;
+  cancelled: boolean;          // true when the OS save dialog was dismissed
+  path?: string;               // absolute path, present only on success
+  message: string;
+}
+
+const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
+          <ul>
+            <li>
+              <code>conversations:search</code> rejects a non-string <code>query</code> and falls back to
+              a limit of 30 when <code>limit</code> is not a finite number; an undefined query is treated
+              as empty.
+            </li>
+            <li>
+              <code>conversations:export</code> rejects an empty or over-200-character id, rejects any
+              format other than <code>markdown</code> or <code>json</code> through
+              <code>isExportFormat</code>, and throws when the conversation does not exist.
+            </li>
+            <li>
+              A dismissed dialog resolves as <code>{ ok: false, cancelled: true }</code> rather than
+              throwing, so cancelling is not an error path in the renderer.
+            </li>
+            <li>
+              <code>conversations:save</code> now runs <code>validateConversation</code>, which normalizes
+              the payload rather than rejecting it wherever a sane value can be inferred: it requires a
+              1–200 character id, caps the title at 240 characters, restricts roles to
+              <code>system</code>/<code>user</code>/<code>assistant</code>, and clamps
+              <code>createdAt</code>/<code>updatedAt</code> into the range <code>Date</code> can represent.
+            </li>
+          </ul>
         </section>
 
         <section id="providers">
@@ -2008,6 +2207,19 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
               direct-thread lookup.
             </li>
             <li>Session mutations and destructive controls are disabled during streaming.</li>
+            <li>
+              The sidebar search box debounces input by 150 ms, cancels superseded requests, and uses
+              the returned hit ids to narrow both the agent list and the direct-chat list; the
+              per-message excerpts render above them.
+            </li>
+            <li>
+              Highlight segments are rendered as React text nodes inside <code>&lt;mark&gt;</code>
+              elements, so matched text is never interpreted as markup.
+            </li>
+            <li>
+              The top bar exposes Markdown and JSON export for the active conversation, disabled while
+              it has no messages, and shows the returned status message inline.
+            </li>
             <li>
               Terminal run events reload authoritative conversations from main-process persistence.
             </li>
@@ -2227,6 +2439,26 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
               </ul>
             </article>
             <article class="card">
+              <h4>Search and export boundary</h4>
+              <ul>
+                <li>
+                  SQL matching uses <code>GLOB</code> with escaped metacharacters; no
+                  <code>RegExp</code> is ever constructed from user input.
+                </li>
+                <li>Queries are capped at 200 characters and are never persisted.</li>
+                <li>
+                  Export destinations come solely from <code>dialog.showSaveDialog</code>; the renderer
+                  cannot name a path.
+                </li>
+                <li>Suggested file names are slugified to <code>[A-Za-z0-9-]</code>.</li>
+                <li>
+                  Redaction runs before highlight offsets are computed and before export bytes are
+                  rendered, covering titles as well as bodies.
+                </li>
+                <li>Markdown export escapes leading <code>#</code> so a body cannot forge a heading.</li>
+              </ul>
+            </article>
+            <article class="card">
               <h4>Audit boundary</h4>
               <ul>
                 <li>Persisted provider status/counts and response preview.</li>
@@ -2243,7 +2475,9 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
             There is no application telemetry or app-managed cloud synchronization. Configuration
             and operational state are local. Prompts and responses necessarily transit the selected
             provider. A bounded model-generated response preview is retained locally in traces for
-            diagnostics.
+            diagnostics. Conversation search runs entirely against the local database and issues no
+            provider or network request, and export writes only to the path chosen in the OS save
+            dialog.
           </p>
 
           <div class="callout danger">
@@ -2308,7 +2542,7 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
 
           <h3>12.2 Automated verification snapshot</h3>
           <p>
-            On 2026-08-02, the repository passed <b>25 test files / 272 tests</b>, TypeScript
+            On 2026-08-07, the repository passed <b>36 test files / 430 tests</b>, TypeScript
             checking, and the production Electron build.
           </p>
           <div class="chips">
@@ -2327,6 +2561,7 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
             <span class="chip">Schedules</span>
             <span class="chip">Tool policy</span>
             <span class="chip">IPC</span>
+            <span class="chip">Conversation search and export</span>
             <span class="chip">100 / 250 / 1,000-agent scale fixtures</span>
           </div>
           <p>
@@ -2404,6 +2639,29 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                   <td>No remote telemetry, metrics backend, or distributed tracing.</td>
                 </tr>
                 <tr>
+                  <td>Conversation search</td>
+                  <td>
+                    Local literal-substring matching over titles and message bodies, redacted
+                    highlight-annotated excerpts, bounded result and excerpt counts.
+                  </td>
+                  <td>
+                    No SQLite FTS5 index (deferred to US-1201), no term-wise or cross-message matching
+                    (US-407), no signal that a hit was redacted (US-405) or that excerpts were truncated
+                    (US-406).
+                  </td>
+                </tr>
+                <tr>
+                  <td>Conversation export</td>
+                  <td>
+                    Markdown and JSON transcripts for a single conversation, written to an
+                    OS-dialog-chosen path with redaction and heading escaping.
+                  </td>
+                  <td>
+                    No bulk or scripted export, no import path, and no handling of Windows reserved
+                    device names or non-Latin file-name stems (US-408).
+                  </td>
+                </tr>
+                <tr>
                   <td>Input validation</td>
                   <td>Focused runtime validation on privileged/domain boundaries.</td>
                   <td>No universal schema validator across every IPC payload.</td>
@@ -2472,6 +2730,17 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                   <td class="mono">ipc.test.ts, useChatStore.test.ts</td>
                 </tr>
                 <tr>
+                  <td>Conversation search and export</td>
+                  <td class="mono">
+                    src/main/conversationSearch.ts, conversationExport.ts, store.ts, ipc.ts,
+                    ConversationSidebar.tsx, TopBar.tsx, lib/highlight.ts
+                  </td>
+                  <td class="mono">
+                    conversationSearch.test.ts, conversationExport.test.ts, conversationIpc.test.ts,
+                    conversationQa.test.ts, conversationExportIpcQa.test.ts, store.test.ts
+                  </td>
+                </tr>
+                <tr>
                   <td>Pipelines</td>
                   <td class="mono">src/main/pipelineService.ts</td>
                   <td class="mono">pipelineService.test.ts</td>
@@ -2511,8 +2780,8 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.5.0, updated
-          2026-08-02. Repository behavior was verified against the current source and automated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.6.0, updated
+          2026-08-07. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>
       </main>

@@ -609,6 +609,7 @@
           <a href="#ops">14 · Operations &amp; data</a>
           <a href="#context">15 · Context budgets</a>
           <a href="#settings">16 · Settings &amp; themes</a>
+          <a href="#searchexport">17 · Search &amp; export</a>
           <div class="grp">Reference</div>
           <a href="#whatsnew">What's new</a>
           <a href="#files">Where data lives</a>
@@ -1037,11 +1038,17 @@ ollama pull llama3.1</code></pre>
           <div class="grid">
             <div class="card">
               <h4>Conversation sidebar</h4>
-              <p>All threads, newest first. Rename, delete, or start a new one.</p>
+              <p>
+                All threads, newest first. Rename, delete, or start a new one. The box at the top
+                searches every conversation — see <a href="#searchexport">section 17</a>.
+              </p>
             </div>
             <div class="card">
               <h4>Top bar</h4>
-              <p>Agent picker, connection picker, model picker, New session, Clear chat.</p>
+              <p>
+                Agent picker, connection picker, model picker, Export .md, Export .json, New session,
+                Clear chat.
+              </p>
             </div>
             <div class="card">
               <h4>Thread types</h4>
@@ -1640,6 +1647,166 @@ contradictions: [other-page-slug]   # optional
           </div>
         </section>
 
+        <!-- ============ SEARCH & EXPORT ============ -->
+        <section id="searchexport">
+          <h2><span class="num">17</span> Search &amp; export <span class="badge new">new</span></h2>
+          <p class="sub">
+            Find any past message without leaving the machine, and take a conversation with you as
+            Markdown or JSON.
+          </p>
+
+          <h3>Search your conversations</h3>
+          <ol class="steps">
+            <li>
+              <b>Open Chat</b> and use the search box at the top of the Messages sidebar, under the
+              heading and the New session button. Its placeholder reads
+              <code class="inl">Search agents and messages…</code>.
+            </li>
+            <li>
+              <b>Type anything.</b> Results appear after a short pause under a "Message matches"
+              heading, above the agent list.
+            </li>
+            <li>
+              <b>Read the hits.</b> Each result shows the conversation title and up to three matching
+              messages as short excerpts, with every match highlighted. If a conversation has more
+              matches than that, the row ends with <code class="inl">+N more message(s)</code>.
+            </li>
+            <li>
+              <b>Click a result</b> to open that conversation. The agent list and the Direct chats
+              list below are narrowed to matches at the same time, so the sidebar stays a filtered
+              view of everything that contains your text.
+            </li>
+          </ol>
+
+          <p style="font-size: 14px">
+            Search covers both conversation <b>titles</b> and <b>message bodies</b>, including your
+            own messages and agent replies. Clearing the box restores the full sidebar.
+          </p>
+
+          <div class="callout ok">
+            <span>🔐</span>
+            <p>
+              <b>Search never leaves your machine.</b> The query is matched in the app's main process
+              against the local <code class="inl">app.db</code> database. There is no network call, no
+              provider request, and the text you type is never stored.
+            </p>
+          </div>
+
+          <h3>What search does and does not match</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Behaviour</th><th>What it means for you</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><b>Phrase matching</b></td>
+                  <td>
+                    Your text is matched as one continuous run of characters. <code class="inl">deploy runbook</code>
+                    finds "deploy runbook" but not "deploy the runbook" — the words must sit together,
+                    in that order.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>One message at a time</b></td>
+                  <td>
+                    A match must fit inside a single message. Text that starts at the end of one
+                    message and continues in the next is not found.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Case-insensitive</b></td>
+                  <td>
+                    <code class="inl">CAFÉ</code> and <code class="inl">café</code> find each other, and so do
+                    accented and other non-ASCII letters generally.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Two exceptions to case folding</b></td>
+                  <td>
+                    Characters whose case change alters their length — German <code class="inl">ß</code> and
+                    Turkish <code class="inl">İ</code> — only match in the exact form you type.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>200-character limit</b></td>
+                  <td>
+                    Anything past 200 characters is ignored rather than rejected, so a stray paste
+                    still returns sensible results instead of an error.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <span>⚠️</span>
+            <p>
+              <b>Results are redacted.</b> Token-shaped strings — bearer tokens, API keys, JWTs — are
+              replaced with <code class="inl">[redacted]</code> in excerpts <em>and</em> in titles. Because a
+              title is derived from the opening user message, a pasted credential can end up in one,
+              so a result may read <code class="inl">[redacted]</code> where you expected the secret.
+            </p>
+          </div>
+
+          <h3>Export a conversation</h3>
+          <ol class="steps">
+            <li>
+              <b>Open the conversation</b> you want to keep. The export buttons act on the conversation
+              that is currently open.
+            </li>
+            <li>
+              <b>Click "Export .md" or "Export .json"</b> in the top bar. Both buttons are disabled
+              until the conversation has at least one message.
+            </li>
+            <li>
+              <b>Choose where to save.</b> The standard system save dialog opens with a file name
+              suggested from the conversation title. The app never picks a location itself — nothing
+              is written until you confirm the dialog.
+            </li>
+            <li>
+              <b>Check the result.</b> A short status message appears to the left of the buttons:
+              the saved file name on success, <code class="inl">Export cancelled.</code> if you dismissed
+              the dialog, or the reason it failed.
+            </li>
+          </ol>
+
+          <div class="grid">
+            <div class="card">
+              <h4>Export .md</h4>
+              <p>
+                A readable transcript: the title as a heading, then conversation ID, model,
+                connection, agent, created / last-updated / exported timestamps and message count,
+                then every message in order under a <b>System</b>, <b>You</b> or <b>Assistant</b>
+                heading.
+              </p>
+            </div>
+            <div class="card">
+              <h4>Export .json</h4>
+              <p>
+                The same transcript for tooling: an export version and timestamp, plus the
+                conversation's id, title, thread type, agent, connection, model, created and updated
+                times, and a message list carrying each message's position, role and content.
+              </p>
+            </div>
+            <div class="card">
+              <h4>Both formats</h4>
+              <p>
+                Timestamps are written in ISO 8601 (UTC). Message order is the order they were sent,
+                so the file is a faithful record of who said what, when.
+              </p>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <span>🔐</span>
+            <p>
+              <b>Exports are redacted too.</b> Secrets are stripped from message bodies and from the
+              title in both formats. In Markdown, a line inside a message that begins with
+              <code class="inl">#</code> is escaped, so message content can never masquerade as a real
+              section or role heading in the exported file.
+            </p>
+          </div>
+        </section>
+
         <!-- ============ WHATS NEW ============ -->
         <section id="whatsnew">
           <h2><span class="num">★</span> What's new</h2>
@@ -1648,6 +1815,11 @@ contradictions: [other-page-slug]   # optional
             <table>
               <thead><tr><th>Feature</th><th>What changed</th><th>Guide</th></tr></thead>
               <tbody>
+                <tr>
+                  <td><b>Conversation search &amp; export</b> <span class="badge new">new</span></td>
+                  <td>On-device search across conversation titles and message bodies with highlighted excerpts, plus Markdown and JSON export through the system save dialog. Secrets are redacted in both.</td>
+                  <td><a href="#searchexport">§17</a></td>
+                </tr>
                 <tr>
                   <td><b>Conversation context preservation</b> <span class="badge new">new</span></td>
                   <td>Per-model context budgeting, completion reserve, newest-first history packing with turn alignment, and a per-run context snapshot.</td>

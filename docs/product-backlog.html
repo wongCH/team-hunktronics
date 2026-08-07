@@ -1157,13 +1157,13 @@
             'As a heavy user, I want to search across all my conversations, so that I can quickly find a past answer.',
           priority: 'Should',
           points: 5,
-          status: 'Ready',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Search box filters conversation list by content',
-            'Matches highlighted in results',
-            'Search runs locally with no network calls'
+            'DONE — Search box filters conversation list by content',
+            'DONE — Matches highlighted in results',
+            'DONE — Search runs locally with no network calls'
           ],
           traces: ['Future work §12', 'NFR-PRV-01']
         },
@@ -1175,13 +1175,85 @@
             'As a user, I want to export a conversation, so that I can archive or share it outside the app.',
           priority: 'Could',
           points: 3,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Export selected conversation as Markdown and JSON',
-            'Includes model + timestamps',
-            'Uses the OS save dialog'
+            'DONE — Export selected conversation as Markdown and JSON',
+            'DONE — Includes model + timestamps',
+            'DONE — Uses the OS save dialog'
+          ],
+          traces: ['Future work §12']
+        },
+        {
+          id: 'US-405',
+          epic: 'E4',
+          title: 'Signal redacted search hits in the result list',
+          story:
+            'As a user, I want a search hit whose text was redacted to say so, so that I am not left staring at an excerpt with no visible match.',
+          priority: 'Could',
+          points: 2,
+          status: 'Backlog',
+          release: 'v0.2',
+          isNew: true,
+          ac: [
+            'A hit whose matched text was redacted is labelled as redacted rather than shown with no highlight',
+            'The match count still reflects the redacted occurrences',
+            'The redacted value is never sent to the renderer'
+          ],
+          traces: ['Future work §12', 'NFR-PRV-01']
+        },
+        {
+          id: 'US-406',
+          epic: 'E4',
+          title: 'Surface search query truncation in the UI',
+          story:
+            'As a user, I want to know when my search query was shortened, so that I can trust the results I am shown.',
+          priority: 'Could',
+          points: 1,
+          status: 'Backlog',
+          release: 'v0.2',
+          isNew: true,
+          ac: [
+            'A query longer than the 200-character maximum is signalled in the search box',
+            'The signal names the maximum length applied',
+            'Results still reflect the truncated query'
+          ],
+          traces: ['Future work §12']
+        },
+        {
+          id: 'US-407',
+          epic: 'E4',
+          title: 'Term and cross-message conversation search',
+          story:
+            'As a heavy user, I want search to match separate terms and text that spans two turns, so that I can find an exchange I only half remember.',
+          priority: 'Should',
+          points: 5,
+          status: 'Backlog',
+          release: 'v0.3',
+          isNew: true,
+          ac: [
+            'A multi-term query matches a conversation whose terms appear in any order',
+            'A phrase spanning two adjacent messages is findable',
+            'Quoted input still searches for the exact phrase'
+          ],
+          traces: ['Future work §12', 'US-1201']
+        },
+        {
+          id: 'US-408',
+          epic: 'E4',
+          title: 'Portable export file names',
+          story:
+            'As a user, I want exported file names to open everywhere, so that an archived transcript is not unusable on another machine.',
+          priority: 'Could',
+          points: 2,
+          status: 'Backlog',
+          release: 'v0.3',
+          isNew: true,
+          ac: [
+            'Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) never become a file name',
+            'A non-Latin title produces a readable name instead of falling back to the conversation id',
+            'The suggested name still carries the extension for the chosen format'
           ],
           traces: ['Future work §12']
         },

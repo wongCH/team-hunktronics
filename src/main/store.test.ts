@@ -287,6 +287,125 @@ describe('Store — conversations (US-401 / US-402)', () => {
   });
 });
 
+/** Backlog coverage: US-403 (full-text search across conversations) + NFR-PRV-01 (local only). */
+describe('Store — conversation search (US-403)', () => {
+  async function seed(): Promise<void> {
+    await store.saveConversation({
+      ...convo('a', 'Deployment runbook'),
+      messages: [
+        { role: 'user', content: 'How do we roll out the deployment?' },
+        { role: 'assistant', content: 'Stage it, then promote.' }
+      ],
+      updatedAt: 100
+    });
+    await store.saveConversation({
+      ...convo('b', 'Grocery list'),
+      messages: [{ role: 'user', content: 'Milk, eggs, DEPLOYMENT of snacks' }],
+      updatedAt: 200
+    });
+    await store.saveConversation({
+      ...convo('c', 'Unrelated'),
+      messages: [{ role: 'user', content: 'Nothing to see here' }],
+      updatedAt: 300
+    });
+  }
+
+  it('matches on message content and on the conversation title', async () => {
+    await seed();
+    const hits = await store.searchConversations('deployment');
+    expect(hits.map((hit) => hit.conversationId).sort()).toEqual(['a', 'b']);
+  });
+
+  it('is case-insensitive across titles and bodies', async () => {
+    await seed();
+    const upper = await store.searchConversations('DEPLOYMENT');
+    const lower = await store.searchConversations('deployment');
+    expect(upper.map((hit) => hit.conversationId)).toEqual(lower.map((hit) => hit.conversationId));
+  });
+
+  it('ranks the most recently updated conversation first', async () => {
+    await seed();
+    const hits = await store.searchConversations('deployment');
+    expect(hits.map((hit) => hit.conversationId)).toEqual(['b', 'a']);
+    expect(hits[0].updatedAt).toBeGreaterThan(hits[1].updatedAt);
+  });
+
+  it('returns highlight offsets for the title and each matching message', async () => {
+    await seed();
+    const [hit] = await store.searchConversations('runbook');
+    expect(hit.title).toBe('Deployment runbook');
+    expect(hit.titleHighlights).toEqual([{ start: 11, length: 7 }]);
+    expect(hit.matches).toEqual([]);
+    expect(hit.matchCount).toBe(0);
+  });
+
+  it('reports the total match count even when excerpts are capped', async () => {
+    await store.saveConversation({
+      ...convo('many', 'Many hits'),
+      messages: Array.from({ length: 7 }, (_, index) => ({
+        role: 'user' as const,
+        content: `mention ${index} of the widget`
+      }))
+    });
+    const [hit] = await store.searchConversations('widget');
+    expect(hit.matches).toHaveLength(3);
+    expect(hit.matchCount).toBe(7);
+    expect(hit.matches.map((match) => match.seq)).toEqual([0, 1, 2]);
+  });
+
+  it('returns nothing for an empty, whitespace-only or non-matching query', async () => {
+    await seed();
+    expect(await store.searchConversations('')).toEqual([]);
+    expect(await store.searchConversations('   ')).toEqual([]);
+    expect(await store.searchConversations('nonexistent-term')).toEqual([]);
+  });
+
+  it('treats SQL LIKE wildcards as literal characters, not match-everything patterns', async () => {
+    await store.saveConversation({
+      ...convo('pct', 'Percentages'),
+      messages: [{ role: 'user', content: 'we hit 100% of the target' }]
+    });
+    await store.saveConversation({
+      ...convo('plain', 'Plain'),
+      messages: [{ role: 'user', content: 'no symbols at all' }]
+    });
+    expect((await store.searchConversations('%')).map((hit) => hit.conversationId)).toEqual([
+      'pct'
+    ]);
+    expect(await store.searchConversations('_')).toEqual([]);
+    expect(await store.searchConversations('100%')).toHaveLength(1);
+  });
+
+  it('treats regex metacharacters as literal text', async () => {
+    await store.saveConversation({
+      ...convo('re', 'Regex'),
+      messages: [{ role: 'user', content: 'cost is 5.00 dollars' }]
+    });
+    expect(await store.searchConversations('.*')).toEqual([]);
+    expect(await store.searchConversations('(a+)+$')).toEqual([]);
+    expect(await store.searchConversations('5.00')).toHaveLength(1);
+    expect(await store.searchConversations('5900')).toEqual([]);
+  });
+
+  it('clamps the result limit to a sane range', async () => {
+    await seed();
+    expect(await store.searchConversations('deployment', 1)).toHaveLength(1);
+    expect(await store.searchConversations('deployment', 0)).toHaveLength(1);
+    expect(await store.searchConversations('deployment', -5)).toHaveLength(1);
+    expect(await store.searchConversations('deployment', 10_000)).toHaveLength(2);
+  });
+
+  it('redacts token-shaped strings out of excerpts', async () => {
+    await store.saveConversation({
+      ...convo('secret', 'Creds'),
+      messages: [{ role: 'user', content: 'call it with Bearer sk-live-9f8e7d6c5b4a3210 please' }]
+    });
+    const [hit] = await store.searchConversations('please');
+    expect(hit.matches[0].excerpt).not.toContain('sk-live-9f8e7d6c5b4a3210');
+    expect(hit.matches[0].excerpt).toContain('[redacted]');
+  });
+});
+
 /** Backlog coverage: US-1201 (SQLite + safe JSON migration), US-1202 (normalized records). */
 describe('Store — SQLite persistence (US-1201 / US-1202)', () => {
   const legacy: Conversation[] = [

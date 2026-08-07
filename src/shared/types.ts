@@ -415,6 +415,47 @@ export interface Conversation {
   updatedAt: number;
 }
 
+/** A contiguous run of characters to highlight inside an excerpt (US-403). */
+export interface SearchHighlight {
+  start: number;
+  length: number;
+}
+
+export interface ConversationSearchMatch {
+  /** Position of the message inside its conversation, matching `messages.seq`. */
+  seq: number;
+  role: ChatMessage['role'];
+  excerpt: string;
+  highlights: SearchHighlight[];
+}
+
+export interface ConversationSearchHit {
+  conversationId: string;
+  title: string;
+  agentId: string | null;
+  updatedAt: number;
+  titleHighlights: SearchHighlight[];
+  /** Bounded sample of matching messages, oldest first. */
+  matches: ConversationSearchMatch[];
+  /** Total matching messages, which may exceed `matches.length`. */
+  matchCount: number;
+}
+
+/** Longest query the local search accepts; anything longer is a paste, not a search. */
+export const MAX_SEARCH_QUERY_LENGTH = 200;
+
+/** Serialisation formats offered by conversation export (US-404). */
+export type ConversationExportFormat = 'markdown' | 'json';
+
+export interface ConversationExportResult {
+  ok: boolean;
+  /** False when the user dismissed the OS save dialog. */
+  cancelled: boolean;
+  /** Absolute path written, present only on success. */
+  path?: string;
+  message: string;
+}
+
 export type ApiTraceStatus = 'streaming' | 'done' | 'error' | 'cancelled';
 
 export interface ApiTrace {

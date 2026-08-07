@@ -19,6 +19,9 @@ import type {
   ChatRequest,
   ConnectionConfig,
   Conversation,
+  ConversationExportFormat,
+  ConversationExportResult,
+  ConversationSearchHit,
   LocalDataQuery,
   LocalDataResult,
   LlmWikiStatus,
@@ -108,7 +111,12 @@ const api = {
     list: (): Promise<Conversation[]> => ipcRenderer.invoke(IPC.conversationsList),
     save: (conv: Conversation): Promise<Conversation[]> =>
       ipcRenderer.invoke(IPC.conversationsSave, conv),
-    delete: (id: string): Promise<Conversation[]> => ipcRenderer.invoke(IPC.conversationsDelete, id)
+    delete: (id: string): Promise<Conversation[]> =>
+      ipcRenderer.invoke(IPC.conversationsDelete, id),
+    search: (query: string, limit?: number): Promise<ConversationSearchHit[]> =>
+      ipcRenderer.invoke(IPC.conversationsSearch, query, limit),
+    export: (id: string, format: ConversationExportFormat): Promise<ConversationExportResult> =>
+      ipcRenderer.invoke(IPC.conversationsExport, id, format)
   },
   agents: {
     list: (): Promise<AgentConfig[]> => ipcRenderer.invoke(IPC.agentsList),

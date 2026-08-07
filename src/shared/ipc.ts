@@ -31,6 +31,8 @@ export const IPC = {
   conversationsList: 'conversations:list',
   conversationsSave: 'conversations:save',
   conversationsDelete: 'conversations:delete',
+  conversationsSearch: 'conversations:search',
+  conversationsExport: 'conversations:export',
   agentsList: 'agents:list',
   agentsGet: 'agents:get',
   agentsSave: 'agents:save',
