@@ -1193,13 +1193,13 @@
             'As a user, I want a search hit whose text was redacted to say so, so that I am not left staring at an excerpt with no visible match.',
           priority: 'Could',
           points: 2,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'A hit whose matched text was redacted is labelled as redacted rather than shown with no highlight',
-            'The match count still reflects the redacted occurrences',
-            'The redacted value is never sent to the renderer'
+            'DONE — A hit whose matched text was redacted is labelled as redacted rather than shown with no highlight',
+            'DONE — The match count still reflects the redacted occurrences',
+            'DONE — The redacted value is never sent to the renderer'
           ],
           traces: ['Future work §12', 'NFR-PRV-01']
         },
@@ -1211,13 +1211,13 @@
             'As a user, I want to know when my search query was shortened, so that I can trust the results I am shown.',
           priority: 'Could',
           points: 1,
-          status: 'Backlog',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'A query longer than the 200-character maximum is signalled in the search box',
-            'The signal names the maximum length applied',
-            'Results still reflect the truncated query'
+            'DONE — A query longer than the 200-character maximum is signalled in the search box',
+            'DONE — The signal names the maximum length applied',
+            'DONE — Results still reflect the truncated query'
           ],
           traces: ['Future work §12']
         },
@@ -1286,13 +1286,13 @@
             'As a power user, I want to save system-prompt and parameter presets per connection, so that I can reuse tuned configurations quickly.',
           priority: 'Should',
           points: 5,
-          status: 'In Progress',
+          status: 'Done',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Save/edit named presets (system prompt, temperature, max tokens)',
-            'Apply a preset when starting a conversation',
-            'Presets persisted locally'
+            'DONE — Save/edit named presets (system prompt, temperature, max tokens)',
+            'DONE — Apply a preset when starting a conversation',
+            'DONE — Presets persisted locally'
           ],
           traces: ['Future work §12', 'FR-SET-01']
         },
@@ -1362,13 +1362,13 @@
             'As a distributor, I want signed and notarized macOS builds, so that users can install without Gatekeeper warnings.',
           priority: 'Must',
           points: 5,
-          status: 'In Progress',
+          status: 'In Review',
           release: 'v0.2',
           isNew: true,
           ac: [
-            'Configure identity, hardenedRuntime and entitlements',
-            'Notarize the DMG/ZIP in the packaging step',
-            'Fresh install shows no ‘unidentified developer’ warning'
+            'DONE — hardenedRuntime enabled with minimum entitlements (allow-jit only, app + helper plists); identity is resolved from the keychain or CSC_LINK, never hardcoded',
+            'DONE — afterSign hook build/notarize.cjs notarizes and staples the .app before the DMG/ZIP are built, reading APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID from the environment and skipping cleanly when any is absent',
+            'OPEN — Fresh install shows no ‘unidentified developer’ warning: needs a real Developer ID certificate and an Apple notarization round-trip to verify'
           ],
           traces: ['Deployment gap §10', 'NFR-CMP-01']
         },

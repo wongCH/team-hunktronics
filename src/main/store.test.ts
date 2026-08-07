@@ -457,6 +457,66 @@ describe('Store — conversation search (US-403)', () => {
   });
 });
 
+/**
+ * Backlog coverage: US-405 — a hit that matched inside redacted text must be labelled,
+ * must still be counted, and must never carry the redacted value to the renderer.
+ */
+describe('Store — redacted search hits (US-405)', () => {
+  async function seedSecret(): Promise<void> {
+    await store.saveConversation({
+      ...convo('creds', 'Credentials'),
+      messages: [
+        { role: 'user', content: 'the api_key: sk-live-swordfish-42 is in the vault' },
+        { role: 'assistant', content: 'noted' }
+      ]
+    });
+  }
+
+  it('flags a message whose only match was redacted', async () => {
+    await seedSecret();
+    const [hit] = await store.searchConversations('swordfish');
+    expect(hit.matches).toHaveLength(1);
+    expect(hit.matches[0].redacted).toBe(true);
+    expect(hit.matches[0].highlights).toEqual([]);
+  });
+
+  it('still counts the redacted occurrence', async () => {
+    await seedSecret();
+    const [hit] = await store.searchConversations('swordfish');
+    expect(hit.matchCount).toBe(1);
+  });
+
+  it('never sends the redacted value to the renderer', async () => {
+    await seedSecret();
+    const [hit] = await store.searchConversations('swordfish');
+    expect(JSON.stringify(hit)).not.toContain('swordfish');
+    expect(JSON.stringify(hit)).not.toContain('sk-live');
+    expect(hit.matches[0].excerpt).toContain('[redacted]');
+  });
+
+  it('flags a title whose match was redacted', async () => {
+    // Titles are auto-derived from the first user message, so they can hold a credential.
+    await store.saveConversation({
+      ...convo('titled', 'password: hunter2-longer-secret'),
+      messages: []
+    });
+    const [hit] = await store.searchConversations('hunter2');
+    expect(hit.titleRedacted).toBe(true);
+    expect(hit.titleHighlights).toEqual([]);
+    expect(hit.title).not.toContain('hunter2');
+  });
+
+  it('does not flag an ordinary hit', async () => {
+    await store.saveConversation({
+      ...convo('plain', 'Plain title'),
+      messages: [{ role: 'user', content: 'a plain sentence' }]
+    });
+    const [hit] = await store.searchConversations('plain');
+    expect(hit.titleRedacted).toBe(false);
+    expect(hit.matches[0].redacted).toBe(false);
+  });
+});
+
 /** Backlog coverage: US-1201 (SQLite + safe JSON migration), US-1202 (normalized records). */
 describe('Store — SQLite persistence (US-1201 / US-1202)', () => {
   const legacy: Conversation[] = [

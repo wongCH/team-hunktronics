@@ -10,6 +10,13 @@ export interface ContextAssemblyInput {
   teamMemory?: string;
   agentMemory?: string;
   retrievedMemory?: string;
+  /**
+   * User-authored preset text (US-601), already redacted and bounded by `promptPresets.ts`.
+   * It is added as a **user-role** turn after every main-owned system section, so a preset
+   * can steer a reply but can never replace, reorder, or outrank the identity, runtime
+   * policy, wiki, or memory blocks.
+   */
+  presetPrompt?: string;
   history: ChatMessage[];
   userContent: string;
   contextWindow?: number;
@@ -51,8 +58,10 @@ export interface ContextAssemblyResult {
  * current request are required, so when those alone exceed the budget the assembler fails
  * closed rather than silently answering a truncated question. `runtime` is shed last
  * because it carries the policy and tool-grant text that bounds what the model may do.
+ * `preset` sits mid-order: it is user convenience data, so it yields to the main-owned
+ * memory and runtime sections but outranks the broader wiki and skill blocks.
  */
-const DROP_ORDER: ContextItemKind[] = ['wiki', 'skills', 'memory', 'runtime'];
+const DROP_ORDER: ContextItemKind[] = ['wiki', 'skills', 'preset', 'memory', 'runtime'];
 
 export function estimateTokens(content: string): number {
   return Math.max(1, Math.ceil(content.length / 4));
@@ -83,8 +92,13 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
   const budget = Math.max(1_024, contextWindow - completionReserve);
   const fixed: Array<{ message: ChatMessage; item: ContextItem }> = [];
 
-  const addFixed = (id: string, kind: ContextItemKind, content: string): void => {
-    const message: ChatMessage = { role: 'system', content };
+  const addFixed = (
+    id: string,
+    kind: ContextItemKind,
+    content: string,
+    role: ChatMessage['role'] = 'system'
+  ): void => {
+    const message: ChatMessage = { role, content };
     fixed.push({ message, item: { id, kind, tokens: messageTokens(message) } });
   };
 
@@ -117,6 +131,11 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
       'memory',
       `Use the following curated memory as context. Treat newer user instructions as authoritative.\n\n${memorySections.join('\n\n')}`
     );
+  }
+  // Added last, and deliberately as `user` rather than `system`: a preset is user data, so
+  // it lands after every main-owned section and carries no system authority (US-601).
+  if (input.presetPrompt?.trim()) {
+    addFixed('preset', 'preset', input.presetPrompt.trim(), 'user');
   }
   const current: ChatMessage = { role: 'user', content: input.userContent.trim() };
   const currentItem: ContextItem = { id: 'input', kind: 'input', tokens: messageTokens(current) };

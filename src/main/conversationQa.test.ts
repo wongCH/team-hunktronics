@@ -196,7 +196,11 @@ describe('search helpers — direct edge cases (US-403)', () => {
   });
 
   it('produces an excerpt for content that is only whitespace', () => {
-    expect(buildExcerpt('   \n\t  ', 'x')).toEqual({ excerpt: '', highlights: [] });
+    expect(buildExcerpt('   \n\t  ', 'x')).toEqual({
+      excerpt: '',
+      highlights: [],
+      redacted: false
+    });
   });
 
   it('does not treat a query of only wildcards as a match-everything term', () => {

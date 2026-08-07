@@ -17,6 +17,7 @@ import type {
   McpServer,
   PipelineExecution,
   Project,
+  PromptPreset,
   RunArtifact,
   RunContextSnapshot,
   RunView,
@@ -31,7 +32,13 @@ import type {
 import { DEFAULT_APP_THEME, DEFAULT_GITHUB_CLIENT_ID, isAppTheme } from '@shared/types';
 import { normalizeTeam, validateTeam } from './teamGraph';
 import { openDatabase, transaction } from './db';
-import { findMatches, globPattern, normalizeQuery, toSearchMatch } from './conversationSearch';
+import {
+  findMatches,
+  globPattern,
+  normalizeQuery,
+  redactionHidMatch,
+  toSearchMatch
+} from './conversationSearch';
 import { redact } from './mcpService';
 
 type PersistedAgent = Omit<AgentConfig, 'soul'> & { soul?: string };
@@ -245,7 +252,95 @@ export class Store {
   async removeConnection(id: string): Promise<ConnectionConfig[]> {
     const list = (await this.listConnections()).filter((c) => c.id !== id);
     await writeJson(this.connectionsFile, list);
+    // Presets are scoped to a connection and cannot outlive it. `prompt_presets` has no
+    // foreign key to fall back on (connections live in JSON), so the cascade is explicit;
+    // `conversations.preset_id` is nulled by the ON DELETE SET NULL on that column.
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM prompt_presets WHERE connection_id = ?').run(id);
+    });
     return list;
+  }
+
+  // ---- Prompt presets (US-601) ----
+
+  private readPresets(connectionId?: string): PromptPreset[] {
+    const rows = (
+      connectionId
+        ? this.db
+            .prepare('SELECT * FROM prompt_presets WHERE connection_id = ? ORDER BY created_at, id')
+            .all(connectionId)
+        : this.db.prepare('SELECT * FROM prompt_presets ORDER BY created_at, id').all()
+    ) as Array<Record<string, string | number | null>>;
+    return rows.map((row) => {
+      const preset: PromptPreset = {
+        id: String(row.id),
+        connectionId: String(row.connection_id),
+        name: String(row.name ?? ''),
+        systemPrompt: String(row.system_prompt ?? ''),
+        createdAt: Number(row.created_at),
+        updatedAt: Number(row.updated_at)
+      };
+      if (row.temperature !== null) preset.temperature = Number(row.temperature);
+      if (row.top_p !== null) preset.topP = Number(row.top_p);
+      if (row.max_tokens !== null) preset.maxTokens = Number(row.max_tokens);
+      if (row.frequency_penalty !== null) preset.frequencyPenalty = Number(row.frequency_penalty);
+      if (row.presence_penalty !== null) preset.presencePenalty = Number(row.presence_penalty);
+      return preset;
+    });
+  }
+
+  async listPromptPresets(connectionId?: string): Promise<PromptPreset[]> {
+    return this.readPresets(connectionId);
+  }
+
+  async getPromptPreset(id: string): Promise<PromptPreset | undefined> {
+    if (!id) return undefined;
+    return this.readPresets().find((preset) => preset.id === id);
+  }
+
+  /** Upserts a preset. The caller is responsible for validating and clamping it first. */
+  async savePromptPreset(preset: PromptPreset): Promise<PromptPreset[]> {
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO prompt_presets
+             (id, connection_id, name, system_prompt, temperature, top_p, max_tokens,
+              frequency_penalty, presence_penalty, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET
+             connection_id = excluded.connection_id,
+             name = excluded.name,
+             system_prompt = excluded.system_prompt,
+             temperature = excluded.temperature,
+             top_p = excluded.top_p,
+             max_tokens = excluded.max_tokens,
+             frequency_penalty = excluded.frequency_penalty,
+             presence_penalty = excluded.presence_penalty,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          preset.id,
+          preset.connectionId,
+          preset.name,
+          preset.systemPrompt ?? '',
+          preset.temperature ?? null,
+          preset.topP ?? null,
+          preset.maxTokens ?? null,
+          preset.frequencyPenalty ?? null,
+          preset.presencePenalty ?? null,
+          Number(preset.createdAt) || Date.now(),
+          Number(preset.updatedAt) || Date.now()
+        );
+    });
+    return this.readPresets(preset.connectionId);
+  }
+
+  async deletePromptPreset(id: string): Promise<PromptPreset[]> {
+    const connectionId = (await this.getPromptPreset(id))?.connectionId;
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM prompt_presets WHERE id = ?').run(id);
+    });
+    return this.readPresets(connectionId);
   }
 
   listMcpServers(): Promise<McpServer[]> {
@@ -464,14 +559,15 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations
-           (id, title, thread_type, agent_id, connection_id, model, created_at, updated_at, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, title, thread_type, agent_id, connection_id, model, preset_id, created_at, updated_at, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            title = excluded.title,
            thread_type = excluded.thread_type,
            agent_id = excluded.agent_id,
            connection_id = excluded.connection_id,
            model = excluded.model,
+           preset_id = excluded.preset_id,
            updated_at = excluded.updated_at`
       )
       .run(
@@ -481,6 +577,9 @@ export class Store {
         conversation.agentId ?? null,
         conversation.connectionId ?? null,
         conversation.model ?? null,
+        // A preset that no longer exists is unfiled rather than raising a foreign-key error
+        // that would make the conversation unsaveable.
+        this.knownPresetId(conversation.presetId),
         createdAt,
         updatedAt,
         order
@@ -524,8 +623,14 @@ export class Store {
     }
   }
 
-  private nextSortOrder(): number {
-    const [row] = this.db.prepare('SELECT MIN(sort_order) AS lowest FROM conversations').all() as [
+  /** Returns the preset id only when the row still exists, otherwise `null` (unfiled). */
+  private knownPresetId(presetId: string | null | undefined): string | null {
+    if (!presetId) return null;
+    const rows = this.db.prepare('SELECT id FROM prompt_presets WHERE id = ?').all(presetId);
+    return rows.length ? presetId : null;
+  }
+
+  private nextSortOrder(): number {    const [row] = this.db.prepare('SELECT MIN(sort_order) AS lowest FROM conversations').all() as [
       { lowest: number | null }
     ];
     return (row?.lowest ?? 0) - 1;
@@ -562,6 +667,7 @@ export class Store {
       agentId: (row.agent_id as string | null) ?? null,
       connectionId: (row.connection_id as string | null) ?? null,
       model: (row.model as string | null) ?? null,
+      presetId: (row.preset_id as string | null) ?? null,
       messages: byConversation.get(String(row.id)) ?? [],
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at)
@@ -640,7 +746,8 @@ export class Store {
       const id = String(row.id);
       // Titles are auto-derived from the opening user message, so a pasted credential can
       // land in one. Redact before highlighting so the offsets match the text we return.
-      const title = redact(String(row.title ?? ''));
+      const rawTitle = String(row.title ?? '');
+      const title = redact(rawTitle);
       const rows = messageQuery.all(id, pattern, MAX_MATCHES_PER_CONVERSATION) as Array<
         Record<string, string | number>
       >;
@@ -651,6 +758,8 @@ export class Store {
         agentId: (row.agent_id as string | null) ?? null,
         updatedAt: Number(row.updated_at),
         titleHighlights: findMatches(title, query),
+        // Only the flag crosses the boundary; the redacted title text never does (US-405).
+        titleRedacted: redactionHidMatch(rawTitle, title, query),
         matches: rows.map((message) =>
           toSearchMatch(
             Number(message.seq),

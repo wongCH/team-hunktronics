@@ -7,7 +7,11 @@ import { SendIcon, StopIcon } from './icons';
 export function Composer({ compact = false }: { compact?: boolean }) {
   const [text, setText] = useState('');
   const { sendMessage, stop, isStreaming, selectedAgentId } = useChatStore();
+  const activeId = useChatStore((s) => s.activeId);
+  const conversations = useChatStore((s) => s.conversations);
+  const setPreset = useChatStore((s) => s.setPreset);
   const settings = useAppStore((s) => s.settings);
+  const presets = useAppStore((s) => s.presets);
   const agents = useAgentStore((s) => s.agents);
   const initAgents = useAgentStore((s) => s.init);
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId && !agent.archived);
@@ -15,6 +19,16 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     ? Boolean(selectedAgent.connectionId && selectedAgent.model)
     : Boolean(settings?.activeConnectionId && settings?.activeModel);
   const taRef = useRef<HTMLTextAreaElement>(null);
+
+  const conversation = conversations.find((item) => item.id === activeId);
+  // A preset belongs to one connection, so only that connection's presets are offered.
+  const connectionId =
+    conversation?.connectionId ??
+    selectedAgent?.connectionId ??
+    settings?.activeConnectionId ??
+    null;
+  const available = presets.filter((preset) => preset.connectionId === connectionId);
+  const activePreset = presets.find((preset) => preset.id === conversation?.presetId);
 
   useEffect(() => {
     void initAgents();

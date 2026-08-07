@@ -11,6 +11,8 @@ electronLanguages:
 mac:
   category: public.app-category.developer-tools
   target:
+    # dmg is the Gatekeeper-friendly download format; zip is what auto-update
+    # (US-1002) consumes. Both are produced from the same signed+stapled .app.
     - target: dmg
       arch:
         - arm64
@@ -18,7 +20,20 @@ mac:
       arch:
         - arm64
   darkModeSupport: true
-# Code signing & notarization are intentionally omitted for local MVP builds.
-# Add `identity`, `hardenedRuntime`, `entitlements`, and notarize config before distribution.
+  # Notarization requires the hardened runtime.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.inherit.plist
+  # `identity` is deliberately NOT set. Leaving it undefined lets electron-builder
+  # discover the "Developer ID Application" certificate from the keychain, or from
+  # CSC_LINK/CSC_KEY_PASSWORD in CI. Setting it to null would disable signing, and
+  # hardcoding a name or team here would leak account details into the repository.
+  # Set CSC_NAME to pin a specific identity when several are installed.
+  #
+  # Notarization is handled by the afterSign hook below (build/notarize.cjs) so
+  # that a build without Apple credentials skips instead of failing.
+  notarize: false
+  gatekeeperAssess: false
+afterSign: build/notarize.cjs
 dmg:
   artifactName: ${productName}-${version}-${arch}.${ext}

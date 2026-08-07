@@ -34,6 +34,7 @@ import type {
   MemoryWriteCommand,
   ModelInfo,
   Project,
+  PromptPreset,
   RunView,
   PipelineExecution,
   RunArtifact,
@@ -116,7 +117,17 @@ const api = {
     search: (query: string, limit?: number): Promise<ConversationSearchHit[]> =>
       ipcRenderer.invoke(IPC.conversationsSearch, query, limit),
     export: (id: string, format: ConversationExportFormat): Promise<ConversationExportResult> =>
-      ipcRenderer.invoke(IPC.conversationsExport, id, format)
+      ipcRenderer.invoke(IPC.conversationsExport, id, format),
+    /** Selects the prompt preset a conversation runs under; `null` clears it (US-601). */
+    setPreset: (id: string, presetId: string | null): Promise<Conversation[]> =>
+      ipcRenderer.invoke(IPC.conversationsSetPreset, id, presetId)
+  },
+  presets: {
+    list: (connectionId?: string): Promise<PromptPreset[]> =>
+      ipcRenderer.invoke(IPC.presetsList, connectionId),
+    save: (preset: PromptPreset): Promise<PromptPreset[]> =>
+      ipcRenderer.invoke(IPC.presetsSave, preset),
+    delete: (id: string): Promise<PromptPreset[]> => ipcRenderer.invoke(IPC.presetsDelete, id)
   },
   agents: {
     list: (): Promise<AgentConfig[]> => ipcRenderer.invoke(IPC.agentsList),

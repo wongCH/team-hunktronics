@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		Entitlements applied to the Electron helper bundles (Renderer, GPU,
+		Plugin). The renderer helper is the process that actually runs V8, so it
+		needs allow-jit as well. Nothing else is inherited, matching the main
+		bundle's entitlements.mac.plist.
+	-->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

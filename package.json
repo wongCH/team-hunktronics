@@ -19,6 +19,7 @@
     "package": "electron-vite build && electron-builder --mac"
   },
   "devDependencies": {
+    "@electron/notarize": "^2.2.1",
     "@types/dagre": "^0.7.54",
     "@types/node": "^24.13.3",
     "@types/react": "^18.3.3",

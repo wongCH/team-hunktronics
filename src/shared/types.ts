@@ -88,10 +88,58 @@ export interface ChatMessage {
   content: string;
 }
 
+/**
+ * Provider-agnostic sampling parameters. Every field is optional and every value that
+ * reaches a provider has already been clamped by the main process (`promptPresets.ts`);
+ * a renderer-supplied number is never forwarded verbatim.
+ */
 export interface ChatParams {
   temperature?: number;
+  topP?: number;
   maxTokens?: number;
+  frequencyPenalty?: number;
+  presencePenalty?: number;
 }
+
+/**
+ * A named, reusable system-prompt and parameter bundle scoped to one connection (US-601).
+ *
+ * A preset is user-authored data, never authority: the main process appends the prompt
+ * *after* its own identity and policy sections and clamps every number, so a preset can
+ * shape a reply but cannot replace or reorder main-owned context assembly.
+ */
+export interface PromptPreset {
+  id: string;
+  /** Owning connection; a preset is never offered for a different backend. */
+  connectionId: string;
+  name: string;
+  /**
+   * User-authored prompt text. Despite the name this is *not* injected as a system
+   * message: the assembler appends it as a user-role turn after every main-owned section.
+   */
+  systemPrompt: string;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  frequencyPenalty?: number;
+  presencePenalty?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Bounds enforced by the main-process validator and mirrored by the preset form. */
+export const PRESET_LIMITS = {
+  nameLength: 80,
+  systemPromptLength: 20_000,
+  minTemperature: 0,
+  maxTemperature: 2,
+  minTopP: 0,
+  maxTopP: 1,
+  minMaxTokens: 1,
+  maxMaxTokens: 200_000,
+  minPenalty: -2,
+  maxPenalty: 2
+} as const;
 
 export interface ModelInfo {
   id: string;
@@ -159,7 +207,14 @@ export const MIN_CONTEXT_WINDOW = 2_048;
 export const MAX_CONTEXT_WINDOW = 2_000_000;
 
 export type ContextItemKind =
-  'identity' | 'runtime' | 'wiki' | 'skills' | 'memory' | 'history' | 'input';
+  | 'identity'
+  | 'runtime'
+  | 'wiki'
+  | 'skills'
+  | 'memory'
+  | 'preset'
+  | 'history'
+  | 'input';
 
 /**
  * A durable record of what the trusted assembler sent for a run (US-1202 / US-1301).
@@ -415,6 +470,8 @@ export interface Conversation {
   agentId?: string | null;
   connectionId: string | null;
   model: string | null;
+  /** Prompt preset applied to this conversation, resolved main-side per run (US-601). */
+  presetId?: string | null;
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
@@ -432,6 +489,12 @@ export interface ConversationSearchMatch {
   role: ChatMessage['role'];
   excerpt: string;
   highlights: SearchHighlight[];
+  /**
+   * True when the message matched inside text that redaction removed (US-405), so the
+   * excerpt carries fewer visible occurrences than the stored message actually has. The
+   * redacted text itself is never sent, only this flag.
+   */
+  redacted: boolean;
 }
 
 export interface ConversationSearchHit {
@@ -440,6 +503,8 @@ export interface ConversationSearchHit {
   agentId: string | null;
   updatedAt: number;
   titleHighlights: SearchHighlight[];
+  /** True when the title matched inside redacted text (US-405). */
+  titleRedacted: boolean;
   /** Bounded sample of matching messages, oldest first. */
   matches: ConversationSearchMatch[];
   /** Total matching messages, which may exceed `matches.length`. */
@@ -448,6 +513,16 @@ export interface ConversationSearchHit {
 
 /** Longest query the local search accepts; anything longer is a paste, not a search. */
 export const MAX_SEARCH_QUERY_LENGTH = 200;
+
+/**
+ * Whether the local search would shorten this raw search-box value (US-406).
+ *
+ * Shared so the renderer's warning and the main process's `normalizeQuery` cannot drift:
+ * both trim first and then cap at {@link MAX_SEARCH_QUERY_LENGTH}.
+ */
+export function isSearchQueryTruncated(input: string): boolean {
+  return typeof input === 'string' && input.trim().length > MAX_SEARCH_QUERY_LENGTH;
+}
 
 /** Serialisation formats offered by conversation export (US-404). */
 export type ConversationExportFormat = 'markdown' | 'json';

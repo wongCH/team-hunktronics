@@ -4,6 +4,7 @@ import { MIN_CONTEXT_WINDOW, PROVIDER_META } from '@shared/types';
 import type { DeviceCodePayload } from '@shared/ipc';
 import { useAppStore } from '@/store/useAppStore';
 import { api } from '@/lib/api';
+import { PresetManager } from './PresetManager';
 import { CheckIcon, EyeIcon, EyeOffIcon, TrashIcon } from './icons';
 
 export function ConnectionForm({
@@ -248,6 +249,10 @@ export function ConnectionForm({
             </div>
           )}
         </div>
+      )}
+
+      {existing && (
+        <PresetManager connectionId={initial.id} providerType={initial.providerType} />
       )}
 
       {test && (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import type { Conversation, ConversationSearchHit, SearchHighlight } from '@shared/types';
+import { MAX_SEARCH_QUERY_LENGTH, isSearchQueryTruncated } from '@shared/types';
 import { useAgentStore } from '@/store/useAgentStore';
 import { findDirectAgentConversation, useChatStore } from '@/store/useChatStore';
 import { api } from '@/lib/api';
@@ -11,6 +12,21 @@ import { PlusIcon, TrashIcon, BotIcon } from './icons';
 function preview(conversation: Conversation | undefined, fallback: string): string {
   const message = [...(conversation?.messages ?? [])].reverse().find((item) => item.content.trim());
   return message?.content.replace(/\s+/g, ' ').trim() || fallback;
+}
+
+/**
+ * Explains a hit whose matched text was removed by redaction (US-405). The badge carries
+ * no part of the secret — the main process only ever sends a boolean.
+ */
+function RedactedBadge({ label }: { label: string }) {
+  return (
+    <span
+      className="mt-1 inline-block rounded border border-amber-500/40 px-1 py-px text-[9px] uppercase tracking-wide text-amber-300"
+      title="This match is inside text that was redacted because it looked like a credential."
+    >
+      {label}
+    </span>
+  );
 }
 
 function Highlighted({ text, ranges }: { text: string; ranges: SearchHighlight[] }) {
@@ -50,6 +66,9 @@ export function ConversationSidebar() {
   }, [initAgents]);
 
   const normalizedQuery = query.trim().toLowerCase();
+  // The main process caps the query length, so say so rather than silently searching a
+  // different string than the one on screen (US-406).
+  const truncated = isSearchQueryTruncated(query);
 
   // Content search runs in the main process against the local database only (US-403).
   useEffect(() => {
@@ -120,7 +139,14 @@ export function ConversationSidebar() {
           onChange={(event) => setQuery(event.currentTarget.value)}
           placeholder="Search agents and messages..."
           aria-label="Search agents and messages"
+          aria-describedby={truncated ? 'acp-search-truncated' : undefined}
         />
+        {truncated && (
+          <p id="acp-search-truncated" role="status" className="mt-1 text-[10px] text-amber-300">
+            Only the first {MAX_SEARCH_QUERY_LENGTH} characters are searched; the rest of your
+            query was ignored.
+          </p>
+        )}
       </div>
 
       <nav className="flex-1 overflow-y-auto px-2 pb-3">
@@ -150,12 +176,22 @@ export function ConversationSidebar() {
                   <div className="truncate text-xs font-semibold text-content">
                     <Highlighted text={hit.title || 'Untitled'} ranges={hit.titleHighlights} />
                   </div>
+                  {hit.titleRedacted && <RedactedBadge label="title match redacted" />}
                   {hit.matches.map((match) => (
                     <div
                       key={match.seq}
                       className="mt-1 line-clamp-2 text-[10px] leading-snug text-content-faint"
                     >
                       <Highlighted text={match.excerpt} ranges={match.highlights} />
+                      {match.redacted && (
+                        <RedactedBadge
+                          label={
+                            match.highlights.length
+                              ? 'more matches redacted'
+                              : 'match inside redacted text'
+                          }
+                        />
+                      )}
                     </div>
                   ))}
                   {hit.matchCount > hit.matches.length && (

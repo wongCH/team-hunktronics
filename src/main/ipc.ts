@@ -43,6 +43,7 @@ import { nextScheduleRun, type ScheduleService } from './scheduleService';
 import { validatePipeline, type PipelineService } from './pipelineService';
 import { testMcpServer, McpHub } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
+import { clampChatParams, validatePromptPreset } from './promptPresets';
 import {
   clampTimestamp,
   EXPORT_FORMAT_EXTENSION,
@@ -311,6 +312,7 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     getAgent: (id) => store.getAgent(id),
     listAgents: () => store.listAgents(),
     getConnection: (id) => store.getConnection(id),
+    getPromptPreset: (id) => store.getPromptPreset(id),
     getDefaultTarget: async (query) => {
       const settings = await store.getSettings();
       return {
@@ -346,7 +348,7 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
         })
         .filter((skill): skill is { name: string; instructions: string } => Boolean(skill));
     },
-    execute: async ({ run, connection, model, messages, signal, onChunk }) => {
+    execute: async ({ run, connection, model, messages, params, signal, onChunk }) => {
       if (connection.providerType === 'copilot') {
         const settings = await store.getSettings();
         if (!settings.experimentalCopilot) {
@@ -369,6 +371,7 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
           messageCount: messages.length,
           characterCount: messages.reduce((total, message) => total + message.content.length, 0),
           hasSystemContext: messages.some((message) => message.role === 'system'),
+          params,
           startedAt
         },
         response: {
@@ -397,7 +400,7 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
           await buildContext(connection),
           model,
           messages,
-          undefined,
+          params,
           signal,
           {
             onChunk: (delta) => {
@@ -694,6 +697,9 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       connectionId:
         typeof value.connectionId === 'string' && value.connectionId ? value.connectionId : null,
       model: typeof value.model === 'string' && value.model ? value.model : null,
+      // A preset reference is an opaque id. The store re-checks that the row still exists and
+      // unfiles a dangling reference, so a stale id can never make a conversation unsaveable.
+      presetId: typeof value.presetId === 'string' && value.presetId ? value.presetId : null,
       messages: (value.messages ?? []).map((message) => {
         if (!message || typeof message !== 'object' || !validRoles.includes(message.role)) {
           throw new Error('Invalid conversation message.');
@@ -990,6 +996,64 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
       };
     }
   );
+
+  /**
+   * Selects the prompt preset a conversation runs under (US-601).
+   *
+   * Both arguments are untrusted. A preset that belongs to a different connection is
+   * rejected outright rather than silently applied, so a renderer bug cannot smuggle one
+   * backend's sampling parameters onto another.
+   */
+  ipcMain.handle(IPC.conversationsSetPreset, async (_e, id: unknown, presetId: unknown) => {
+    const conversationId = typeof id === 'string' ? id.trim() : '';
+    if (!conversationId || conversationId.length > 200) throw new Error('Invalid conversation id.');
+    if (presetId !== null && presetId !== undefined && typeof presetId !== 'string') {
+      throw new Error('Invalid preset id.');
+    }
+    const nextId = typeof presetId === 'string' && presetId.trim() ? presetId.trim() : null;
+    if (nextId && nextId.length > 200) throw new Error('Invalid preset id.');
+
+    const conversation = await store.getConversation(conversationId);
+    if (!conversation) throw new Error('Conversation not found.');
+    if (nextId) {
+      const preset = await store.getPromptPreset(nextId);
+      if (!preset) throw new Error('Preset not found.');
+      if (conversation.connectionId && preset.connectionId !== conversation.connectionId) {
+        throw new Error('That preset belongs to a different connection.');
+      }
+    }
+    return store.saveConversation({ ...conversation, presetId: nextId, updatedAt: Date.now() });
+  });
+
+  // ---- Prompt presets (US-601) ----
+  /**
+   * Presets never carry a credential: `validatePromptPreset` keeps only the published
+   * fields (dropping any extra `apiKey`-shaped property), redacts token-shaped text, bounds
+   * the name and prompt length, and `clampChatParams` re-derives every sampling number from
+   * the untrusted payload before the store sees it.
+   */
+  ipcMain.handle(IPC.presetsList, async (_e, connectionId: unknown) => {
+    if (connectionId !== null && connectionId !== undefined && typeof connectionId !== 'string') {
+      throw new Error('Invalid connection id.');
+    }
+    const scope = typeof connectionId === 'string' ? connectionId.trim() : '';
+    return store.listPromptPresets(scope || undefined);
+  });
+
+  ipcMain.handle(IPC.presetsSave, async (_e, input: unknown) => {
+    const preset = validatePromptPreset(input);
+    const connection = await store.getConnection(preset.connectionId);
+    if (!connection) throw new Error('Connection not found.');
+    // Belt and braces: the validator already clamped these, but re-clamping here keeps the
+    // guarantee local to the handler that writes.
+    return store.savePromptPreset({ ...preset, ...clampChatParams(preset) });
+  });
+
+  ipcMain.handle(IPC.presetsDelete, (_e, id: unknown) => {
+    const presetId = typeof id === 'string' ? id.trim() : '';
+    if (!presetId || presetId.length > 200) throw new Error('Invalid preset id.');
+    return store.deletePromptPreset(presetId);
+  });
 
   // ---- MCP servers ----
   ipcMain.handle(IPC.mcpServersList, () => store.listMcpServers());

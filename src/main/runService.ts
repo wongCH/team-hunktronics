@@ -2,11 +2,13 @@ import { randomUUID } from 'crypto';
 import type {
   AgentConfig,
   ChatMessage,
+  ChatParams,
   ConnectionConfig,
   Conversation,
   McpToolCallResult,
   McpToolDescriptor,
   MemoryRunContext,
+  PromptPreset,
   RunContextSnapshot,
   RunContextStage,
   RunEvent,
@@ -16,6 +18,7 @@ import type {
 } from '@shared/types';
 import { assembleContext, type ContextAssemblyResult } from './contextAssembler';
 import { resolveContextBudget } from './modelBudgets';
+import { presetParams, presetPrompt } from './promptPresets';
 
 const DELEGATION_OPEN = '<delegation-request>';
 const DELEGATION_CLOSE = '</delegation-request>';
@@ -100,6 +103,8 @@ export interface RunExecution {
   connection: ConnectionConfig;
   model: string;
   messages: ChatMessage[];
+  /** Preset sampling parameters, already clamped and filtered for this provider (US-601). */
+  params?: ChatParams;
   signal: AbortSignal;
   onChunk: (delta: string) => void;
 }
@@ -110,6 +115,8 @@ export interface RunServiceDeps {
   getAgent: (id: string) => Promise<AgentConfig | undefined>;
   listAgents: () => Promise<AgentConfig[]>;
   getConnection: (id: string) => Promise<ConnectionConfig | undefined>;
+  /** Resolves the prompt preset a conversation runs under (US-601). */
+  getPromptPreset?: (id: string) => Promise<PromptPreset | undefined>;
   getDefaultTarget: (query?: string) => Promise<{
     connectionId: string | null;
     model: string | null;
@@ -277,6 +284,11 @@ interface RunContext {
   teamMemory: string;
   agentMemory: string;
   retrievedMemory: string;
+  /** User-authored preset text, appended as a user turn after all main-owned sections. */
+  presetPrompt?: string;
+  /** Preset sampling parameters filtered for the run's provider. Not context; carried here
+   *  so every pass (initial, tool round, synthesis) uses the same settings. */
+  params?: ChatParams;
   history: ChatMessage[];
   userContent: string;
   /** Resolved from the connection override, then the model table, then the provider floor. */
@@ -837,6 +849,14 @@ export class RunService {
         model,
         override: connection.contextWindow
       });
+      // The preset is resolved main-side from the persisted conversation, never from the
+      // renderer's run command, and only when it still belongs to this connection. A
+      // preset for a different backend is ignored rather than applied (US-601).
+      const preset =
+        conversation.presetId && this.deps.getPromptPreset
+          ? await this.deps.getPromptPreset(conversation.presetId)
+          : undefined;
+      const activePreset = preset?.connectionId === connectionId ? preset : undefined;
       const runContext: RunContext = {
         identity: agent?.soul,
         runtimeInstructions: agent
@@ -849,6 +869,8 @@ export class RunService {
         teamMemory: memory.teamMemory,
         agentMemory: memory.agentMemory,
         retrievedMemory: memory.retrievedMemory ?? '',
+        presetPrompt: presetPrompt(activePreset),
+        params: presetParams(activePreset, connection.providerType),
         history: conversation.messages,
         userContent,
         contextWindow: budget.contextWindow,
@@ -960,6 +982,7 @@ export class RunService {
             connection,
             model: run.model,
             messages,
+            params: runContext.params,
             signal: controller.signal,
             onChunk: (delta) => {
               firstResponse += delta;
@@ -1034,6 +1057,7 @@ The internal runtime completed the requested child runs. Synthesize the final an
             connection,
             model: run.model,
             messages: synthesisMessages,
+            params: runContext.params,
             signal: controller.signal,
             onChunk: (delta) => {
               synthesisResponse += delta;
@@ -1185,6 +1209,7 @@ ${JSON.stringify(results)}`;
           connection,
           model: run.model,
           messages,
+          params: runContext.params,
           signal: controller.signal,
           onChunk: (delta) => {
             response += delta;

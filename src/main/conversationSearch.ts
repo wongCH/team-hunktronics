@@ -65,22 +65,65 @@ export function findMatches(text: string, query: string): SearchHighlight[] {
 }
 
 /**
+ * Total non-overlapping occurrences, uncapped.
+ *
+ * {@link findMatches} stops at {@link MAX_HIGHLIGHTS} because a sidebar row cannot render
+ * more, but the redaction signal (US-405) compares the raw and redacted counts — a capped
+ * count would report "nothing was redacted" for any hot term.
+ */
+export function countMatches(text: string, query: string): number {
+  if (!query) return 0;
+  const haystack = text.toLowerCase();
+  const needle = query.toLowerCase();
+  let total = 0;
+  let from = 0;
+  for (;;) {
+    const index = haystack.indexOf(needle, from);
+    if (index < 0) return total;
+    total += 1;
+    from = index + needle.length;
+  }
+}
+
+/** Fixed placeholders emitted by {@link redact}; never built from user input. */
+const REDACTION_MARKER = /\[(?:jwt )?redacted\]/;
+
+/**
+ * True when `query` occurs in `raw` more often than in its redacted form (US-405).
+ *
+ * Only the boolean travels: the caller never learns where the secret was or what it said.
+ */
+export function redactionHidMatch(raw: string, redacted: string, query: string): boolean {
+  return countMatches(raw, query) > countMatches(redacted, query);
+}
+
+/**
  * Builds a single-line excerpt centred on the first match, with highlight offsets resolved
  * against the returned excerpt (not the source) so the renderer highlights without
  * re-scanning or interpreting the query itself.
+ *
+ * When redaction removed the only occurrence the excerpt is instead centred on the
+ * redaction placeholder and `redacted` is set, so the renderer can label the hit rather
+ * than showing an unexplained excerpt with no highlight.
  */
 export function buildExcerpt(
   content: string,
   query: string
-): { excerpt: string; highlights: SearchHighlight[] } {
+): { excerpt: string; highlights: SearchHighlight[]; redacted: boolean } {
   // Redact before excerpting so offsets line up with the text the renderer receives and no
   // token-shaped string can leave the main process inside a search result.
+  const raw = content.replace(/\s+/g, ' ').trim();
   const flat = redact(content).replace(/\s+/g, ' ').trim();
   const all = findMatches(flat, query);
-  if (!all.length) return { excerpt: flat.slice(0, EXCERPT_RADIUS * 2), highlights: [] };
+  const redacted = redactionHidMatch(raw, flat, query);
 
-  const start = Math.max(0, all[0].start - EXCERPT_RADIUS);
-  const end = Math.min(flat.length, all[0].start + all[0].length + EXCERPT_RADIUS);
+  const marker = redacted ? REDACTION_MARKER.exec(flat) : null;
+  const anchor =
+    all[0] ?? (marker ? { start: marker.index, length: marker[0].length } : undefined);
+  if (!anchor) return { excerpt: flat.slice(0, EXCERPT_RADIUS * 2), highlights: [], redacted };
+
+  const start = Math.max(0, anchor.start - EXCERPT_RADIUS);
+  const end = Math.min(flat.length, anchor.start + anchor.length + EXCERPT_RADIUS);
   const sliced = flat.slice(start, end);
   const prefix = start > 0 ? '…' : '';
   const suffix = end < flat.length ? '…' : '';
@@ -89,7 +132,8 @@ export function buildExcerpt(
     excerpt: `${prefix}${sliced}${suffix}`,
     highlights: all
       .filter((match) => match.start >= start && match.start + match.length <= end)
-      .map((match) => ({ start: match.start + offset, length: match.length }))
+      .map((match) => ({ start: match.start + offset, length: match.length })),
+    redacted
   };
 }
 
@@ -99,6 +143,6 @@ export function toSearchMatch(
   content: string,
   query: string
 ): ConversationSearchMatch {
-  const { excerpt, highlights } = buildExcerpt(content, query);
-  return { seq, role, excerpt, highlights };
+  const { excerpt, highlights, redacted } = buildExcerpt(content, query);
+  return { seq, role, excerpt, highlights, redacted };
 }

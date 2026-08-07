@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   connectionsList: vi.fn(),
   connectionsRemove: vi.fn(),
   modelsList: vi.fn(),
+  presetsList: vi.fn(),
   settingsSet: vi.fn()
 }));
 
@@ -21,6 +22,7 @@ vi.mock('@/lib/api', () => ({
     mcpServers: { list: vi.fn(), save: vi.fn(), delete: vi.fn() },
     secrets: { set: vi.fn(), clear: vi.fn(), has: vi.fn() },
     models: { list: mocks.modelsList },
+    presets: { list: mocks.presetsList, save: vi.fn(), remove: vi.fn() },
     settings: { get: vi.fn(), set: mocks.settingsSet }
   }
 }));
@@ -55,6 +57,7 @@ beforeEach(() => {
   mocks.connectionsList.mockReset().mockResolvedValue([]);
   mocks.connectionsRemove.mockReset().mockResolvedValue([]);
   mocks.modelsList.mockReset().mockResolvedValue([]);
+  mocks.presetsList.mockReset().mockResolvedValue([]);
   // `updateSettings` stores whatever the main process echoes back.
   mocks.settingsSet.mockReset().mockImplementation(async (patch: Partial<AppSettings>) => ({
     ...settings,

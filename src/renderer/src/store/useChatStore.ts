@@ -37,6 +37,8 @@ interface ChatState {
   selectConversation: (id: string) => void;
   selectAgent: (id: string | null) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
+  /** Chooses the prompt preset the active conversation runs under; `null` clears it. */
+  setPreset: (presetId: string | null) => Promise<void>;
   sendMessage: (text: string) => Promise<void>;
   stop: () => void;
 }
@@ -232,6 +234,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeId: s.activeId === id ? (conversations[0]?.id ?? null) : s.activeId,
       selectedAgentId: s.activeId === id ? (conversations[0]?.agentId ?? null) : s.selectedAgentId
     }));
+  },
+
+  setPreset: async (presetId) => {
+    const { activeId } = get();
+    if (!activeId) return;
+    try {
+      // The main process owns the rule that a preset must match the conversation's
+      // connection, so the authoritative list comes back from the handler.
+      const conversations = await api.conversations.setPreset(activeId, presetId);
+      set({ conversations, error: null });
+    } catch (reason) {
+      set({ error: (reason as Error).message });
+    }
   },
 
   sendMessage: async (text) => {

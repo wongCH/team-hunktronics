@@ -126,6 +126,93 @@ printf 'protocol=https\nhost=github.com\nusername=YOUR-USERNAME\n\n' | git crede
 > extended attributes that break `codesign`. Keep `node_modules` outside iCloud
 > (symlinked back in) when packaging.
 
+## Signing and notarization (macOS)
+
+`npm run package` produces a hardened-runtime build that is signed and notarized
+**only when Apple credentials are present in the environment**. Without them the
+build still succeeds — the `afterSign` hook (`build/notarize.cjs`) logs one line
+and skips — so contributors and CI can package unsigned artifacts.
+
+No certificate, Apple ID, password, team ID, or API key is stored in this
+repository. Everything is read from `process.env` at build time, and the hook
+never prints a credential value.
+
+### Required environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `APPLE_ID` | Apple ID of the account that owns the Developer ID certificate |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password generated at [appleid.apple.com](https://appleid.apple.com) — **not** the account password |
+| `APPLE_TEAM_ID` | 10-character Developer Team ID |
+
+All three must be set. If any one is missing or blank, notarization is skipped.
+
+Signing identity resolution is separate and handled by electron-builder:
+
+| Variable | Purpose |
+| --- | --- |
+| `CSC_LINK` | CI only: path to, or base64 of, the `Developer ID Application` `.p12` |
+| `CSC_KEY_PASSWORD` | CI only: password for that `.p12` |
+| `CSC_NAME` | Optional: pin one identity when several are in the keychain |
+| `CSC_IDENTITY_AUTO_DISCOVERY=false` | Force an unsigned build (also skips notarization) |
+| `SKIP_NOTARIZE=true` | Sign, but skip notarization |
+
+On a developer Mac, install the `Developer ID Application` certificate into the
+login keychain and leave `CSC_LINK` unset — electron-builder finds it.
+
+### Release procedure
+
+1. Confirm the certificate is installed: `security find-identity -v -p codesigning`
+   should list a `Developer ID Application` entry.
+2. Export the three variables in your shell. Never paste them into a file, a
+   command that gets committed, or a chat window:
+
+   ```bash
+   read -rs -p 'app-specific password: ' APPLE_APP_SPECIFIC_PASSWORD; echo
+   export APPLE_APP_SPECIFIC_PASSWORD
+   export APPLE_ID='you@example.com'
+   export APPLE_TEAM_ID='YOURTEAMID'
+   ```
+
+3. Package:
+
+   ```bash
+   npm run package
+   ```
+
+   Expected log line on success: `[notarize] done — ticket stapled`.
+   Expected log line when credentials are absent:
+   `[notarize] skipped — missing environment variables: …`.
+
+4. Verify the artifacts in `dist/` before publishing:
+
+   ```bash
+   codesign --verify --deep --strict --verbose=2 "dist/mac-arm64/Agent Control Panel.app"
+   codesign -d --entitlements :- "dist/mac-arm64/Agent Control Panel.app"
+   xcrun stapler validate "dist/mac-arm64/Agent Control Panel.app"
+   spctl --assess --type execute --verbose "dist/mac-arm64/Agent Control Panel.app"
+   ```
+
+   `spctl` must report `accepted / source=Notarized Developer ID`.
+
+5. Fresh-install check: on a machine that has never run the app, download the
+   DMG the way a user would, open it, drag to Applications and launch. There must
+   be no “unidentified developer” or “cannot be opened” dialog.
+
+### Entitlements
+
+The hardened runtime is enabled with the minimum entitlement set. Both
+`build/entitlements.mac.plist` (app bundle) and
+`build/entitlements.mac.inherit.plist` (Electron helper bundles) grant only:
+
+- `com.apple.security.cs.allow-jit` — Chromium's V8 engine allocates `MAP_JIT`
+  executable pages, which the hardened runtime blocks by default.
+
+Nothing else is granted. In particular `allow-unsigned-executable-memory` and
+`disable-library-validation` are **not** enabled: modern Electron does not need
+them, and MCP servers run as separate child processes that macOS validates on
+their own.
+
 ## Scripts
 
 | Script              | Description                                      |

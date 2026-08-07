@@ -265,6 +265,40 @@ export const MIGRATIONS: Migration[] = [
         ALTER TABLE run_context_items ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;
       `);
     }
+  },
+  {
+    id: 6,
+    name: 'prompt-presets',
+    up: (db) => {
+      // US-601. `connection_id` is deliberately NOT a foreign key: connections live in
+      // connections.json (their secrets stay in the safeStorage vault), so there is no row
+      // for SQLite to reference. `Store.removeConnection` deletes the owning presets
+      // explicitly, and every read is filtered by connection id.
+      //
+      // Only bounded, non-secret fields are stored. Prompt text is redacted before it
+      // reaches this table, and no API key or vault handle is ever written here.
+      db.exec(`
+        CREATE TABLE prompt_presets (
+          id                TEXT    PRIMARY KEY,
+          connection_id     TEXT    NOT NULL,
+          name              TEXT    NOT NULL,
+          system_prompt     TEXT    NOT NULL DEFAULT '',
+          temperature       REAL,
+          top_p             REAL,
+          max_tokens        INTEGER,
+          frequency_penalty REAL,
+          presence_penalty  REAL,
+          created_at        INTEGER NOT NULL,
+          updated_at        INTEGER NOT NULL
+        );
+        CREATE INDEX prompt_presets_connection ON prompt_presets (connection_id, created_at);
+
+        -- Which preset a conversation runs under. Deleting the preset unfiles the
+        -- conversation rather than destroying it, matching the tasks/projects rule.
+        ALTER TABLE conversations
+          ADD COLUMN preset_id TEXT REFERENCES prompt_presets (id) ON DELETE SET NULL;
+      `);
+    }
   }
 ];
 

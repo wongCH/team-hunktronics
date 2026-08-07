@@ -34,6 +34,12 @@ export function redact(text: string): string {
       /(access_token|refresh_token|client_secret|api[-_]?key|authorization|password)"?\s*[:=]\s*"?(bearer\s+)?[A-Za-z0-9._\-~+/=]+/gi,
       '$1 [redacted]'
     )
+    // Vendor-prefixed credentials are self-identifying, so they are redacted even when they
+    // appear bare — a conversation title auto-derived from a pasted key has no `key:` context.
+    .replace(
+      /\b(sk|rk|pk)-[A-Za-z0-9._-]{8,}|\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{16,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[A-Za-z0-9_-]{20,}/g,
+      '[redacted]'
+    )
     .replace(/eyJ[A-Za-z0-9._-]{20,}/g, '[jwt redacted]');
 }
 

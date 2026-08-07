@@ -25,6 +25,14 @@ electron.vite.config.*.mjs
 *.cer
 *.crt
 *.keystore
+# Apple code-signing material: certificates, private keys, provisioning
+# profiles and App Store Connect API keys. Signing/notarization credentials must
+# come from environment variables only (see README "Signing and notarization").
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.certSigningRequest
+*.developerprofile
 id_rsa*
 *_rsa
 secrets.json

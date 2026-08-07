@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { MAX_SEARCH_QUERY_LENGTH } from '@shared/types';
+import { MAX_SEARCH_QUERY_LENGTH, isSearchQueryTruncated } from '@shared/types';
 import {
   buildExcerpt,
+  countMatches,
   findMatches,
   globPattern,
   normalizeQuery,
+  redactionHidMatch,
   toSearchMatch
 } from './conversationSearch';
 
@@ -128,7 +130,8 @@ describe('toSearchMatch (US-403)', () => {
       seq: 7,
       role: 'assistant',
       excerpt: 'the rollout plan',
-      highlights: [{ start: 12, length: 4 }]
+      highlights: [{ start: 12, length: 4 }],
+      redacted: false
     });
   });
 
@@ -137,7 +140,102 @@ describe('toSearchMatch (US-403)', () => {
       seq: 0,
       role: 'user',
       excerpt: '',
-      highlights: []
+      highlights: [],
+      redacted: false
     });
+  });
+
+  it('flags a hit whose only occurrence was redacted (US-405)', () => {
+    const match = toSearchMatch(2, 'user', 'api_key: sk-supersecretvalue999', 'supersecret');
+    expect(match.redacted).toBe(true);
+    expect(match.highlights).toEqual([]);
+    expect(match.excerpt).not.toContain('supersecret');
+  });
+});
+
+/**
+ * US-405 — a hit whose matched text was redacted must say so instead of rendering an
+ * excerpt with no visible highlight, and the redacted value must never leave the process.
+ */
+describe('countMatches (US-405)', () => {
+  it('counts every occurrence without the highlight cap', () => {
+    expect(countMatches('ab'.repeat(100), 'a')).toBe(100);
+    expect(findMatches('ab'.repeat(100), 'a')).toHaveLength(8);
+  });
+
+  it('returns zero for an empty query or an absent term', () => {
+    expect(countMatches('anything', '')).toBe(0);
+    expect(countMatches('anything', 'missing')).toBe(0);
+  });
+});
+
+describe('redactionHidMatch (US-405)', () => {
+  it('is true when redaction removed occurrences', () => {
+    expect(redactionHidMatch('token abc123', 'token [redacted]', 'abc')).toBe(true);
+  });
+
+  it('is false when the visible text keeps every occurrence', () => {
+    expect(redactionHidMatch('the plan', 'the plan', 'plan')).toBe(false);
+  });
+
+  it('is false when neither form contains the term', () => {
+    expect(redactionHidMatch('token abc123', 'token [redacted]', 'zzz')).toBe(false);
+  });
+});
+
+describe('buildExcerpt — redaction signal (US-405)', () => {
+  it('flags the hit and reveals no part of the redacted value', () => {
+    const secret = 'sk-abcdef1234567890';
+    const result = buildExcerpt(`the api_key: ${secret} is stored`, 'abcdef');
+    expect(result.redacted).toBe(true);
+    expect(result.highlights).toEqual([]);
+    expect(result.excerpt).not.toContain(secret);
+    expect(result.excerpt).not.toContain('abcdef');
+    expect(result.excerpt).toContain('[redacted]');
+  });
+
+  it('centres the excerpt on the redaction placeholder instead of the start of the body', () => {
+    const body = `${'x'.repeat(400)} Bearer sk-hiddenvalue000 ${'y'.repeat(400)}`;
+    const result = buildExcerpt(body, 'hiddenvalue');
+    expect(result.redacted).toBe(true);
+    expect(result.excerpt).toContain('[redacted]');
+    expect(result.excerpt.startsWith('…')).toBe(true);
+  });
+
+  it('flags a partially redacted body while still highlighting the visible occurrence', () => {
+    const result = buildExcerpt('the plan uses api_key: plan-secret-plan999 today', 'plan');
+    expect(result.redacted).toBe(true);
+    expect(result.highlights.length).toBeGreaterThan(0);
+    expect(result.excerpt).not.toContain('plan-secret-plan999');
+  });
+
+  it('does not flag an ordinary hit', () => {
+    expect(buildExcerpt('the rollout plan', 'plan').redacted).toBe(false);
+  });
+
+  it('does not flag a body that merely contains the word redacted', () => {
+    expect(buildExcerpt('this section was [redacted] earlier', 'section').redacted).toBe(false);
+  });
+});
+
+/**
+ * US-406 — the renderer and the main process must agree on when the query was shortened.
+ */
+describe('isSearchQueryTruncated (US-406)', () => {
+  it('is false for a query at or below the maximum', () => {
+    expect(isSearchQueryTruncated('short')).toBe(false);
+    expect(isSearchQueryTruncated('a'.repeat(MAX_SEARCH_QUERY_LENGTH))).toBe(false);
+  });
+
+  it('is true exactly when normalizeQuery would shorten the value', () => {
+    const long = 'a'.repeat(MAX_SEARCH_QUERY_LENGTH + 1);
+    expect(isSearchQueryTruncated(long)).toBe(true);
+    expect(normalizeQuery(long)).toHaveLength(MAX_SEARCH_QUERY_LENGTH);
+  });
+
+  it('ignores surrounding whitespace, matching the trim-then-cap rule', () => {
+    const padded = `   ${'a'.repeat(MAX_SEARCH_QUERY_LENGTH)}   `;
+    expect(isSearchQueryTruncated(padded)).toBe(false);
+    expect(normalizeQuery(padded)).toHaveLength(MAX_SEARCH_QUERY_LENGTH);
   });
 });

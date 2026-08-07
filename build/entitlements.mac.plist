@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		Minimum entitlements for the hardened runtime (main app bundle).
+
+		com.apple.security.cs.allow-jit is the ONLY entitlement this app needs:
+		Chromium's V8 engine allocates MAP_JIT executable pages, which the
+		hardened runtime blocks by default.
+
+		Deliberately NOT enabled:
+		  - com.apple.security.cs.allow-unsigned-executable-memory
+		    Not required by Electron >= 12; allow-jit covers V8. Enabling it
+		    would weaken W^X protection for the whole process.
+		  - com.apple.security.cs.disable-library-validation
+		    Nothing loads unsigned dylibs into this process. MCP servers are
+		    launched as separate child processes (src/main/mcpService.ts) and
+		    are validated independently by the OS.
+		  - com.apple.security.cs.allow-dyld-environment-variables
+		  - App Sandbox and com.apple.security.network.* — the app is not
+		    sandboxed, so outbound network access needs no entitlement.
+	-->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

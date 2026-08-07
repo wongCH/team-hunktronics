@@ -4,6 +4,7 @@ import type {
   ConnectionConfig,
   McpServer,
   ModelInfo,
+  PromptPreset,
   TestResult,
   VaultStatus
 } from '@shared/types';
@@ -18,6 +19,8 @@ interface AppState {
   vault: VaultStatus | null;
   connections: ConnectionConfig[];
   mcpServers: McpServer[];
+  /** Every prompt preset across all connections (US-601); filter by `connectionId` to use. */
+  presets: PromptPreset[];
   settings: AppSettings | null;
   models: ModelInfo[];
   modelsLoading: boolean;
@@ -30,6 +33,9 @@ interface AppState {
   deleteConnection: (id: string) => Promise<void>;
   saveMcpServer: (server: McpServer) => Promise<void>;
   deleteMcpServer: (id: string) => Promise<void>;
+  refreshPresets: () => Promise<void>;
+  savePreset: (preset: PromptPreset) => Promise<void>;
+  deletePreset: (id: string) => Promise<void>;
   setSecret: (id: string, secret: string) => Promise<void>;
   clearSecret: (id: string) => Promise<void>;
   testConnection: (id: string) => Promise<TestResult>;
@@ -45,6 +51,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   vault: null,
   connections: [],
   mcpServers: [],
+  presets: [],
   settings: null,
   models: [],
   modelsLoading: false,
@@ -52,13 +59,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   page: 'dashboard',
 
   loadAll: async () => {
-    const [vault, connections, mcpServers, settings] = await Promise.all([
+    const [vault, connections, mcpServers, settings, presets] = await Promise.all([
       api.vault.status(),
       api.connections.list(),
       api.mcpServers.list(),
-      api.settings.get()
+      api.settings.get(),
+      api.presets.list()
     ]);
-    set({ vault, connections, mcpServers, settings, ready: true });
+    set({ vault, connections, mcpServers, settings, presets, ready: true });
     if (settings.activeConnectionId) {
       await get().loadModels(settings.activeConnectionId);
     }
@@ -81,8 +89,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.activeConnectionId = null;
       patch.activeModel = null;
     }
-    set({ connections, models: [] });
+    // Presets are deleted with their connection main-side, so re-read rather than filter.
+    set({ connections, models: [], presets: await api.presets.list() });
     if (Object.keys(patch).length) await get().updateSettings(patch);
+  },
+
+  refreshPresets: async () => {
+    set({ presets: await api.presets.list() });
+  },
+
+  savePreset: async (preset) => {
+    await api.presets.save(preset);
+    await get().refreshPresets();
+  },
+
+  deletePreset: async (id) => {
+    await api.presets.delete(id);
+    await get().refreshPresets();
   },
 
   saveMcpServer: async (server) => {
