@@ -31,6 +31,24 @@ export interface ScheduleServiceDeps {
 /** Longest error text stored on a schedule, so a provider blob cannot bloat the store. */
 const MAX_SCHEDULE_ERROR_CHARS = 2_000;
 
+/**
+ * Ceiling on the backwards walk that counts missed occurrences (US-1603).
+ *
+ * A one-minute schedule and a laptop shut for a month is over forty thousand occurrences.
+ * Nothing useful is learned past a few hundred, and an unbounded walk at launch is a hang,
+ * so the count saturates and says so.
+ */
+export const MAX_MISSED_SCAN = 500;
+
+/** What one schedule missed while the app was not running. */
+export interface MissedOccurrences {
+  count: number;
+  /** First occurrence that was missed, or null when none were. */
+  since: number | null;
+  /** True when the real number is at least {@link MAX_MISSED_SCAN}. */
+  capped: boolean;
+}
+
 export function nextScheduleRun(cron: string, timeZone: string, after: number): number {
   try {
     return CronExpressionParser.parse(cron, {
@@ -42,6 +60,39 @@ export function nextScheduleRun(cron: string, timeZone: string, after: number): 
   } catch (error) {
     throw new Error(`Invalid schedule: ${(error as Error).message}`);
   }
+}
+
+/**
+ * Counts the occurrences that fell due while the app was closed (US-1603).
+ *
+ * Pure, and deliberately counts rather than replays: the answer is used to TELL the user
+ * what was lost, while the scheduler still fires exactly one catch-up run. An unparseable
+ * cron reports nothing missed instead of throwing, because a launch-time reconciliation
+ * must never be the thing that stops the app starting.
+ */
+export function missedOccurrences(
+  schedule: Pick<AgentSchedule, 'cron' | 'timeZone' | 'nextRunAt'>,
+  at: number,
+  cap = MAX_MISSED_SCAN
+): MissedOccurrences {
+  const due = schedule.nextRunAt;
+  if (!due || due > at) return { count: 0, since: null, capped: false };
+  const limit = Math.max(1, Math.trunc(cap));
+  let count = 1;
+  try {
+    const iterator = CronExpressionParser.parse(schedule.cron, {
+      currentDate: new Date(due),
+      tz: schedule.timeZone || 'UTC'
+    });
+    while (count < limit) {
+      if (iterator.next().getTime() > at) break;
+      count += 1;
+    }
+  } catch {
+    // An invalid cron cannot be walked. One occurrence was still due and is still late.
+    return { count: 1, since: due, capped: false };
+  }
+  return { count, since: due, capped: count >= limit };
 }
 
 /**
@@ -84,13 +135,59 @@ export class ScheduleService {
 
   start(intervalMs = 30_000): void {
     if (this.timer) return;
-    void this.tick();
+    // Reconciliation runs BEFORE the first tick, so the catch-up run that tick is about to
+    // fire is already labelled with what it is catching up on (US-1603).
+    void this.reconcile()
+      .catch((error) => console.error('Schedule reconciliation failed.', error))
+      .then(() => this.tick());
     this.timer = setInterval(() => void this.tick(), intervalMs);
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /**
+   * Records what each schedule missed while the app was not running (US-1603).
+   *
+   * Called once at launch. It only writes the count: the overdue schedule is left overdue
+   * so the ordinary tick fires it, and that tick advances `nextRunAt` past now — so a night
+   * of missed occurrences produces ONE catch-up run, not a replay of the backlog.
+   *
+   * Every schedule is reconciled independently and a failure on one is swallowed, because
+   * this runs on the startup path and must never be able to stop the app opening.
+   */
+  async reconcile(at = this.now()): Promise<AgentSchedule[]> {
+    let schedules: AgentSchedule[];
+    try {
+      schedules = await this.deps.listSchedules();
+    } catch (error) {
+      console.error('Could not read schedules to reconcile.', error);
+      return [];
+    }
+    const reconciled: AgentSchedule[] = [];
+    for (const schedule of schedules) {
+      if (!schedule.enabled) continue;
+      const missed = missedOccurrences(schedule, at);
+      // Nothing was missed and nothing was previously recorded: leave the record alone
+      // rather than rewriting every schedule on every launch.
+      if (missed.count === 0 && !schedule.missedRuns) continue;
+      const updated: AgentSchedule = {
+        ...schedule,
+        missedRuns: missed.count,
+        missedSince: missed.since,
+        reconciledAt: at,
+        updatedAt: at
+      };
+      try {
+        await this.deps.saveSchedule(updated);
+        reconciled.push(updated);
+      } catch (error) {
+        console.error(`Could not reconcile schedule ${schedule.id}.`, error);
+      }
+    }
+    return reconciled;
   }
 
   async tick(at = this.now()): Promise<void> {

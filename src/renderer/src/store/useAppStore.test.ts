@@ -44,7 +44,8 @@ const settings: AppSettings = {
   voiceInputEnabled: false,
   voiceConnectionId: null,
   voiceModel: null,
-  voiceRemoteAudioAllowed: false
+  voiceRemoteAudioAllowed: false,
+  backgroundSchedulesEnabled: false
 };
 
 function connection(id: string, overrides: Partial<ConnectionConfig> = {}): ConnectionConfig {

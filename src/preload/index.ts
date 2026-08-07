@@ -30,6 +30,7 @@ import type {
   LocalDataQuery,
   LocalDataResult,
   LlmWikiStatus,
+  McpAuthResult,
   McpServer,
   McpTestResult,
   McpToolCatalog,
@@ -49,6 +50,7 @@ import type {
   Swimlane,
   ToolAction,
   ToolActionRequest,
+  ToolEvidence,
   StartRunCommand,
   TestResult,
   UpdateStatus,
@@ -88,6 +90,12 @@ const api = {
       ipcRenderer.invoke(IPC.mcpServersSetSecret, id, secret),
     clearSecret: (id: string): Promise<McpServer[]> =>
       ipcRenderer.invoke(IPC.mcpServersClearSecret, id),
+    /**
+     * Runs the interactive OAuth 2.1 sign-in in the main process (US-1401). The renderer
+     * never sees the authorization code, the tokens or the loopback port.
+     */
+    authorize: (id: string): Promise<McpAuthResult> =>
+      ipcRenderer.invoke(IPC.mcpServersAuthorize, id),
     catalog: (id?: string): Promise<McpToolCatalog[]> =>
       ipcRenderer.invoke(IPC.mcpServersCatalog, id)
   },
@@ -268,6 +276,9 @@ const api = {
     actions: (): Promise<ToolAction[]> => ipcRenderer.invoke(IPC.toolActionsList),
     authorize: (request: ToolActionRequest): Promise<{ action: ToolAction; approval?: Approval }> =>
       ipcRenderer.invoke(IPC.toolActionsAuthorize, request),
+    /** Captured tool results, read-only. Optionally scoped to one run (US-1403). */
+    evidence: (runId?: string): Promise<ToolEvidence[]> =>
+      ipcRenderer.invoke(IPC.toolEvidenceList, runId ?? null),
     approvals: (): Promise<Approval[]> => ipcRenderer.invoke(IPC.approvalsList),
     decide: (approvalId: string, approved: boolean): Promise<Approval> =>
       ipcRenderer.invoke(IPC.approvalsDecide, approvalId, approved)

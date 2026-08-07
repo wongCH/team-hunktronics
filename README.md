@@ -20,10 +20,24 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
 - **GitHub device-flow login** for providers that support it, so no manual token
   copy-paste is required.
 - **Streaming responses** with Markdown and syntax highlighting.
-- **On-device conversation search** across conversation titles and message bodies,
-  with highlighted excerpts and no network call.
+- **On-device conversation search** across conversation titles, message bodies and
+  adjacent message pairs, with quoted phrases, highlighted excerpts and no network
+  call.
 - **Conversation export** to Markdown or JSON through the system save dialog, with
   secrets redacted in both formats.
+- **Image attachments** for vision-capable models, encoded per provider, with the
+  offer withheld when the selected model has no vision path.
+- **Tool calling** through each provider's native function-calling API, with MCP
+  servers and an approval gate on anything not declared read-only.
+- **Voice, off by default** — dictation into the composer, replies spoken by local
+  voices only, and a hands-free mode that ends your turn on silence, mutes the
+  microphone while the agent speaks, and pauses for tool approvals.
+- **Schedules** on a cron or preset recurrence, with a deterministic team heartbeat
+  that only spends orchestrator tokens when something needs attention.
+- **Optional background execution** — off by default; when on, the app keeps
+  running behind a tray control after the window closes so schedules keep firing,
+  and occurrences missed while it was closed are counted at the next launch.
+- **Signed and notarized macOS builds** with an opt-in updater.
 
 ## Documentation
 
@@ -32,8 +46,9 @@ default **Indigo Nebula** theme.
 
 | Document | What it covers |
 | --- | --- |
-| [`docs/user-guide.html`](docs/user-guide.html) | **Start here.** End-to-end guide: first-time setup checklist, connecting each provider, agents and souls, team hierarchy, skills, memory, LLM Wiki, MCP servers, tool approvals, schedules, pipelines, tasks, operations, context budgets, search and export, troubleshooting, glossary. |
+| [`docs/user-guide.html`](docs/user-guide.html) | **Start here.** End-to-end guide: first-time setup checklist, connecting each provider, agents and souls, team hierarchy, skills, memory, LLM Wiki, MCP servers, tool approvals, schedules and background execution, pipelines, tasks, operations, context budgets, search and export, images, voice and hands-free, updates, troubleshooting, glossary. |
 | [`docs/technical-spec.html`](docs/technical-spec.html) | Current technical specification. |
+| [`docs/uat-spec.html`](docs/uat-spec.html) | **Interactive acceptance test script.** 84 guided cases across 14 areas, each with a diagram of the mechanism under test. Record pass/fail/blocked and notes as you go, then export a Markdown report. Results are saved in your browser only. |
 | [`docs/product-backlog.html`](docs/product-backlog.html) | Feature backlog and roadmap. |
 | [`docs/code_improvement.html`](docs/code_improvement.html) | Code quality findings. |
 | [`docs/theme.html`](docs/theme.html) | Gallery of all six built-in themes. |

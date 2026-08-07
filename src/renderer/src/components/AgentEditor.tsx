@@ -5,6 +5,7 @@ import { AUTONOMY_LEVELS, SKILL_CATALOG, TOOL_CATALOG } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { useAgentStore } from '@/store/useAgentStore';
 import { api } from '@/lib/api';
+import { getSpeechReader, type SpeechVoiceLike } from '@/lib/speech';
 import { AgentRunner } from './AgentRunner';
 import { AgentIconPicker, getAgentIcon } from './AgentIconPicker';
 import { CheckIcon, TrashIcon, XIcon } from './icons';
@@ -21,6 +22,57 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
+/**
+ * Per-agent synthesiser voice (US-1502).
+ *
+ * Only voices the platform synthesises locally are offered, and the empty choice is the
+ * global one from Settings rather than an absence — so the list can never imply that an
+ * agent is silent, and reply text still never reaches a remote speech service.
+ *
+ * Exported prop-driven so the tests can drive it; zustand serves its *initial* snapshot
+ * under `renderToStaticMarkup`, so a store-connected component cannot be.
+ */
+export function AgentVoicePicker({
+  voiceUri,
+  voices,
+  unavailable,
+  onChange
+}: {
+  voiceUri: string | null | undefined;
+  voices: readonly SpeechVoiceLike[];
+  /** Why synthesis is unavailable on this platform, or null when it works. */
+  unavailable: string | null;
+  onChange: (voiceUri: string | null) => void;
+}) {
+  return (
+    <Section
+      title="Voice"
+      hint="Which local voice reads this agent's replies aloud, when spoken replies are on."
+    >
+      <select
+        className="field cursor-pointer"
+        value={voiceUri ?? ''}
+        disabled={unavailable !== null || voices.length === 0}
+        onChange={(event) => onChange(event.currentTarget.value || null)}
+      >
+        <option value="">Use the voice chosen in Settings</option>
+        {voices.map((voice) => (
+          <option key={voice.voiceURI} value={voice.voiceURI}>
+            {voice.name} · {voice.lang}
+          </option>
+        ))}
+      </select>
+      {unavailable && <p className="text-[11px] text-amber-300">{unavailable}</p>}
+      {!unavailable && voices.length === 0 && (
+        <p className="text-[11px] text-amber-300">
+          No local voices are installed, so replies use the platform default. Install a system voice
+          to choose one per agent.
+        </p>
+      )}
+    </Section>
+  );
+}
+
 export function AgentEditor({ agent }: { agent: AgentConfig }) {
   const { saveAgent, restoreAgent, deleteAgent, hydrateAgent, agents } = useAgentStore();
   const connections = useAppStore((s) => s.connections);
@@ -34,6 +86,15 @@ export function AgentEditor({ agent }: { agent: AgentConfig }) {
   const [tab, setTab] = useState<'configure' | 'test'>('configure');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [uploadedSkills, setUploadedSkills] = useState<SkillMeta[]>([]);
+  const [voices, setVoices] = useState<SpeechVoiceLike[]>([]);
+  const [voiceUnavailable, setVoiceUnavailable] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Read once: the installed voice list is a property of the machine, not of this agent.
+    const reader = getSpeechReader();
+    setVoices(reader.voices());
+    setVoiceUnavailable(reader.unavailableReason());
+  }, []);
 
   useEffect(() => {
     setDraft(agent);
@@ -270,6 +331,13 @@ export function AgentEditor({ agent }: { agent: AgentConfig }) {
                 </datalist>
               </div>
             </Section>
+
+            <AgentVoicePicker
+              voiceUri={draft.voiceUri}
+              voices={voices}
+              unavailable={voiceUnavailable}
+              onChange={(voiceUri) => set({ voiceUri })}
+            />
 
             {draft.role !== 'orchestrator' && (
               <Section

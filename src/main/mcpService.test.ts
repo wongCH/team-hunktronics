@@ -265,7 +265,10 @@ describe('testMcpServer over streamable HTTP', () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain('Authentication required (HTTP 401)');
     expect(result.message).toContain('oauth-protected-resource');
-    expect(result.message).toContain('stdio');
+    // The refusal now points at the interactive sign-in rather than telling the user to
+    // give up on HTTP and run the server over stdio instead (US-1401).
+    expect(result.message).toContain('Sign in with OAuth 2.1');
+    expect(result.message).toContain('encrypted vault');
   });
 
   it('reports an unreachable endpoint', async () => {
@@ -913,5 +916,56 @@ describe('credentials (US-1401)', () => {
     ]
   ])('leaves the record alone when %s', (_label, server) => {
     expect(extractLegacyCredential(server)).toBeNull();
+  });
+});
+
+/**
+ * Backlog coverage: US-1401 OAuth credentials on the wire.
+ *
+ * The vault slot is shared with the other credential kinds, so this pins that an OAuth
+ * server sends the access token out of a token document and nothing else — a pasted plain
+ * string must not be forwarded, because it would bypass the audience binding the sign-in
+ * flow exists to establish.
+ */
+describe('OAuth request headers (US-1401)', () => {
+  const oauthServer = (): McpServer => ({
+    id: 'server-1',
+    label: 'Docs',
+    transport: 'http',
+    url: 'https://mcp.example.com/mcp',
+    auth: { type: 'oauth', hasSecret: true },
+    tools: ['*'],
+    enabled: true,
+    createdAt: 1,
+    updatedAt: 1
+  });
+
+  it('sends the access token from the stored token document', () => {
+    const secret = JSON.stringify({ accessToken: 'at-123', tokenType: 'Bearer' });
+
+    expect(resolveAuthHeaders(oauthServer(), secret)).toEqual({
+      Authorization: 'Bearer at-123'
+    });
+  });
+
+  it('honours a non-standard token type the issuer asked for', () => {
+    const secret = JSON.stringify({ accessToken: 'at-123', tokenType: 'DPoP' });
+
+    expect(resolveAuthHeaders(oauthServer(), secret)).toEqual({ Authorization: 'DPoP at-123' });
+  });
+
+  it('sends nothing when the slot holds a plain string rather than a token document', () => {
+    expect(resolveAuthHeaders(oauthServer(), 'a-pasted-token')).toEqual({});
+  });
+
+  it('sends nothing when there is no credential at all', () => {
+    expect(resolveAuthHeaders(oauthServer(), null)).toEqual({});
+    expect(resolveAuthHeaders(oauthServer(), '')).toEqual({});
+  });
+
+  it('never puts an OAuth token into a stdio child environment', () => {
+    const secret = JSON.stringify({ accessToken: 'at-123', tokenType: 'Bearer' });
+
+    expect(resolveAuthEnv(oauthServer(), secret)).toEqual({});
   });
 });

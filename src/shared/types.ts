@@ -37,11 +37,11 @@ export type McpTransport = 'stdio' | 'http';
  * - `bearer`: `Authorization: Bearer <secret>` (http only).
  * - `header`: a custom request header named `name` (http only).
  * - `env`: an environment variable named `name` on the spawned child (stdio only).
- *
- * Interactive OAuth 2.1 is not implemented yet; a server that demands it fails the
- * connection test with an actionable message instead of silently degrading.
+ * - `oauth`: interactive OAuth 2.1 authorization code with PKCE (http only, US-1401). The
+ *   token set lives in the same encrypted vault slot; only the issuer, client id, endpoints
+ *   and expiry are persisted in the open.
  */
-export type McpAuthType = 'none' | 'bearer' | 'header' | 'env';
+export type McpAuthType = 'none' | 'bearer' | 'header' | 'env' | 'oauth';
 
 /**
  * Auth configuration for an MCP server. This record is persisted in plaintext and crosses
@@ -54,6 +54,22 @@ export interface McpAuth {
   name?: string;
   /** True when a secret exists in the vault for this server. Never the secret itself. */
   hasSecret: boolean;
+
+  // ---- OAuth 2.1 (US-1401). All non-secret; the tokens themselves are in the vault. ----
+  /** Authorization server that issued the tokens, from RFC 9728 resource metadata. */
+  issuer?: string;
+  /** Client id, either configured by the user or obtained by dynamic registration. */
+  clientId?: string;
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  /** Space-separated scopes requested at sign-in. */
+  scope?: string;
+  /** RFC 9728 pointer captured from a `WWW-Authenticate` challenge, when the server gave one. */
+  resourceMetadata?: string;
+  /** Epoch ms the current access token expires, so the UI can say when a sign-in lapses. */
+  expiresAt?: number;
+  /** Epoch ms of the last successful interactive sign-in. */
+  authorizedAt?: number;
 }
 
 export interface McpServer {
@@ -84,6 +100,18 @@ export interface McpServer {
 }
 
 /** Outcome of probing an MCP server's connectivity and handshake. */
+/**
+ * Outcome of an interactive OAuth 2.1 sign-in (US-1401).
+ *
+ * Carries no code, no token and no loopback port — only whether it worked, a sentence that
+ * is already safe to show, and the refreshed server list so the page can re-render.
+ */
+export interface McpAuthResult {
+  ok: boolean;
+  message: string;
+  servers: McpServer[];
+}
+
 export interface McpTestResult {
   ok: boolean;
   message: string;
@@ -628,6 +656,18 @@ export interface AgentSchedule {
   lastDigestFingerprint?: string | null;
   /** Bounded digest text from the last sweep. Untrusted report data, never authority. */
   lastDigestSummary?: string | null;
+  /**
+   * Occurrences that fell due while the app was not running, counted at the last launch
+   * reconciliation (US-1603). They are deliberately COALESCED into one catch-up run rather
+   * than replayed: running a 30-minute heartbeat sixteen times to "catch up" on a night is
+   * a burst of duplicate work, not a recovery. The count is kept so the loss is visible
+   * instead of silent.
+   */
+  missedRuns?: number;
+  /** Epoch millis of the first occurrence that was missed, or null when none were. */
+  missedSince?: number | null;
+  /** Epoch millis of the launch reconciliation that produced the two fields above. */
+  reconciledAt?: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -957,6 +997,14 @@ export interface AppSettings {
    * record rather than quietly shipping a recording off the device.
    */
   voiceRemoteAudioAllowed: boolean;
+
+  /**
+   * Opt-in background execution (US-1603). Defaults to false: closing the window quits the
+   * app, as it does today. Turned on, the app keeps running with a tray control so
+   * schedules keep firing — which means an agent can act while nobody is watching, so it
+   * is never the default and never implied by having a schedule.
+   */
+  backgroundSchedulesEnabled: boolean;
 }
 
 /** Result of one dictation turn (US-1501). The text is already redacted and bounded. */

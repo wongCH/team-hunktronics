@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, Menu, Tray, nativeImage, shell } from 'electron';
 import { join } from 'path';
 import { Store } from './store';
 import { Vault } from './vault';
@@ -9,6 +9,8 @@ import { sweepTeam } from './teamHeartbeat';
 import { PipelineService } from './pipelineService';
 import { LlmWikiService } from './llmWikiService';
 import { allowMediaPermission } from './transcription';
+import { backgroundTooltip } from '@shared/background';
+import { BackgroundMode, TRAY_ICON_PNG_BASE64 } from './backgroundSchedules';
 import type { McpHub } from './mcpService';
 
 app.setName('Agent Control Panel');
@@ -18,8 +20,85 @@ let scheduleService: ScheduleService | null = null;
 let activeMcpHub: McpHub | null = null;
 let activeStore: Store | null = null;
 let memoryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
+let tray: Tray | null = null;
+let backgroundMode: BackgroundMode | null = null;
+/** True once a quit is genuinely under way, so background mode stops holding the app open. */
+let quitting = false;
 /** Last read of the dictation opt-in, for the synchronous permission check handler. */
 let voiceConsent = false;
+
+/**
+ * A second launch must never start a second scheduler (US-1603): with background execution
+ * on, the first instance is still running with no window, so the obvious thing to do — open
+ * one — is exactly what the user meant by launching the app again.
+ */
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+}
+
+function showWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+/**
+ * Builds the tray control that makes background execution visible and reversible.
+ *
+ * The menu is rebuilt on every state change rather than mutated, because a stale item
+ * offering to turn off a mode that is already off is worse than no item at all.
+ */
+function setTray(visible: boolean, tooltip: string): void {
+  if (!visible) {
+    tray?.destroy();
+    tray = null;
+    return;
+  }
+  if (!tray) {
+    const icon = nativeImage.createFromBuffer(Buffer.from(TRAY_ICON_PNG_BASE64, 'base64'));
+    icon.setTemplateImage(true);
+    tray = new Tray(icon);
+  }
+  tray.setToolTip(tooltip);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: tooltip, enabled: false },
+      { type: 'separator' },
+      { label: 'Open Agent Control Panel', click: () => showWindow() },
+      {
+        label: 'Stop running in the background',
+        click: () => {
+          // Turning it off here also stops it next time: the setting is the single source
+          // of truth, and the tray must never disagree with the settings panel.
+          void activeStore
+            ?.setSettings({ backgroundSchedulesEnabled: false })
+            .then(() => applyBackgroundMode(false))
+            .catch((error) => console.error('Could not stop background execution.', error));
+        }
+      },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() }
+    ])
+  );
+}
+
+/** Applies the background opt-in and refreshes what the tray says is still running. */
+async function applyBackgroundMode(enabled: boolean): Promise<void> {
+  if (!backgroundMode) return;
+  let tooltip = 'Agent Control Panel';
+  try {
+    tooltip = backgroundTooltip(await (activeStore?.listSchedules() ?? Promise.resolve([])));
+  } catch (error) {
+    console.error('Could not describe background schedules.', error);
+  }
+  if (!backgroundMode.apply(enabled, tooltip)) backgroundMode.refresh(tooltip);
+}
 
 async function refreshVoiceConsent(): Promise<boolean> {
   try {
@@ -114,7 +193,9 @@ app.whenReady().then(() => {
     vault,
     memory,
     llmWiki,
-    isPackaged: app.isPackaged
+    isPackaged: app.isPackaged,
+    onSettingsChanged: (settings) =>
+      void applyBackgroundMode(settings.backgroundSchedulesEnabled === true)
   });
   activeMcpHub = mcpHub;
   scheduleService = new ScheduleService({
@@ -169,7 +250,14 @@ app.whenReady().then(() => {
   });
   registerScheduleIpc(store, scheduleService);
   registerPipelineIpc(store, pipelineService);
+  // `start` reconciles what was missed while the app was closed before it fires the first
+  // catch-up run (US-1603).
   scheduleService.start();
+  backgroundMode = new BackgroundMode({ setTray });
+  void store
+    .getSettings()
+    .then((settings) => applyBackgroundMode(settings.backgroundSchedulesEnabled === true))
+    .catch((error) => console.error('Could not read the background execution setting.', error));
   void memory.maintain().catch((error) => console.error('Memory maintenance failed.', error));
   memoryMaintenanceTimer = setInterval(
     () =>
@@ -189,10 +277,17 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  // With background execution on, the last window closing is not the end of the session:
+  // the tray item is what is now holding the app open, and what offers the way out. A quit
+  // already under way is never held open by it.
+  if (!quitting && backgroundMode?.quitOnLastWindowClosed(process.platform) === false) return;
   if (process.platform !== 'darwin') app.quit();
 });
 
 app.on('before-quit', () => {
+  quitting = true;
+  tray?.destroy();
+  tray = null;
   scheduleService?.stop();
   activeMcpHub?.disposeAll();
   activeMcpHub = null;

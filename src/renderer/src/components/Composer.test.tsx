@@ -7,7 +7,8 @@ import { handsFreeGate } from '@shared/voice';
 
 vi.mock('@/lib/api', () => ({ api: {} }));
 
-import { AttachmentList, DictationStatus, HandsFreeButton } from './Composer';
+import { AttachmentList, DictationStatus, HandsFreeButton, MicrophoneButton } from './Composer';
+import { NO_MICROPHONE_API_MESSAGE } from '@/lib/microphone';
 import { MessageAttachments } from './MessageList';
 
 /**
@@ -262,5 +263,110 @@ describe('hands-free control (US-1503)', () => {
 
   it('states that a turn is sent on its own while listening', () => {
     expect(handsFreeStatus(loop)).toContain('sent on its own');
+  });
+});
+
+/**
+ * Backlog coverage: US-1501 speaking to an agent — falling back to typing.
+ *
+ * When dictation cannot run, the composer must say why in the words the shared rules
+ * chose, and it must stay usable: the microphone control refuses instead of pretending,
+ * the reason is on screen rather than only in a tooltip, and the same reason is announced
+ * to a screen reader. A control that is merely greyed out with no explanation is the
+ * failure being pinned against.
+ */
+function status(props: Partial<Parameters<typeof DictationStatus>[0]> = {}): string {
+  return renderToStaticMarkup(
+    <DictationStatus
+      enabled
+      phase="idle"
+      reason={null}
+      error={null}
+      destination="Audio stays on this machine (127.0.0.1)."
+      {...props}
+    />
+  );
+}
+
+describe('dictation fallback (US-1501)', () => {
+  it('shows nothing at all until the user opts in', () => {
+    expect(status({ enabled: false, reason: 'anything' })).toBe('');
+    expect(
+      renderToStaticMarkup(
+        <MicrophoneButton
+          enabled={false}
+          phase="idle"
+          reason={null}
+          onStart={() => undefined}
+          onStop={() => undefined}
+        />
+      )
+    ).toBe('');
+  });
+
+  it('states where audio goes before anything is recorded', () => {
+    expect(status()).toContain('Audio stays on this machine (127.0.0.1).');
+  });
+
+  it('shows the reason recording cannot start, not just a disabled control', () => {
+    const html = status({ reason: NO_MICROPHONE_API_MESSAGE });
+
+    expect(html).toContain('This platform cannot record audio');
+    expect(html).toContain('Type your message instead.');
+  });
+
+  it('refuses the microphone control with that reason as its tooltip', () => {
+    const html = renderToStaticMarkup(
+      <MicrophoneButton
+        enabled
+        phase="idle"
+        reason="Microphone access was refused."
+        onStart={() => undefined}
+        onStop={() => undefined}
+      />
+    );
+
+    expect(html).toContain('disabled');
+    expect(html).toContain('Microphone access was refused.');
+  });
+
+  it('announces the reason to a screen reader as well as drawing it', () => {
+    const html = status({ reason: 'No microphone was found.' });
+
+    // Once in the amber line, once in the visually hidden hint the button points at.
+    expect(html.split('No microphone was found.').length - 1).toBeGreaterThanOrEqual(2);
+    expect(html).toContain('id="acp-dictation-hint"');
+  });
+
+  it('prefers a live error over a standing reason, and marks it as an alert', () => {
+    const html = status({
+      reason: 'Speaking to an agent is off.',
+      error: 'Microphone access was refused.'
+    });
+
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Microphone access was refused.');
+    // The standing reason stops competing for attention in the visible line, but the
+    // hidden hint still carries it, so the control's description stays truthful.
+    expect(html).not.toContain('text-amber-300');
+    expect(html).toContain('Speaking to an agent is off.');
+  });
+
+  it('promises the transcript is reviewable and unsent while push-to-talk is on', () => {
+    expect(status()).toContain('nothing is sent until you send it');
+  });
+
+  it('escapes a refusal that somehow carries markup', () => {
+    const html = status({ error: '<img src=x onerror=alert(1)>' });
+
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+  });
+
+  it('announces the open microphone rather than only drawing it', () => {
+    const html = status({ phase: 'recording' });
+
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('the microphone is open');
   });
 });

@@ -3,11 +3,13 @@ import clsx from 'clsx';
 import {
   APP_THEMES,
   isAppTheme,
+  type AgentSchedule,
   type AppSettings,
   type ConnectionConfig,
   type SkillDefinition,
   type UpdateStatus
 } from '@shared/types';
+import { describeBackground } from '@shared/background';
 import {
   SPEECH_RATE,
   checkTranscriptionSupport,
@@ -118,6 +120,76 @@ export function UpdatesSettingsPanel({
       </div>
       <p role="status" className="text-[11px] text-content-faint">
         {update ? update.message : 'Update status has not been read yet.'}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Opt-in background execution (US-1603).
+ *
+ * Off, closing the window quits the app and schedules stop — which is the fact users are
+ * most often surprised by, so it is stated here whether the toggle is on or off. On, the
+ * app keeps running with a tray item, so an agent can act while nobody is watching; that
+ * is a consent, not a convenience, and it is never implied by simply having a schedule.
+ *
+ * Exported so the settings tests can drive it without mounting the whole page.
+ */
+export function BackgroundSettings() {
+  const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
+
+  useEffect(() => {
+    // Read-only: the panel counts schedules to describe them, and never changes one.
+    void api.schedules
+      .list()
+      .then(setSchedules)
+      .catch(() => setSchedules([]));
+  }, []);
+
+  return (
+    <BackgroundSettingsPanel
+      // Absent settings mean nothing has been read yet, which is not consent.
+      enabled={settings?.backgroundSchedulesEnabled ?? false}
+      schedules={schedules}
+      onToggle={(v) => void updateSettings({ backgroundSchedulesEnabled: v })}
+    />
+  );
+}
+
+/**
+ * Presentation for {@link BackgroundSettings}, kept prop-driven so the settings tests can
+ * render it directly. The description comes from the same shared rule the main process
+ * uses to decide whether closing the window quits, so the page cannot describe a behaviour
+ * the app does not have.
+ */
+export function BackgroundSettingsPanel({
+  enabled,
+  schedules,
+  onToggle
+}: {
+  enabled: boolean;
+  schedules: readonly AgentSchedule[];
+  onToggle: (value: boolean) => void;
+}) {
+  return (
+    <div className="panel bg-surface p-3.5 space-y-3">
+      <div className="flex items-start gap-3">
+        <Toggle on={enabled} onChange={onToggle} />
+        <div className="text-sm">
+          Keep schedules running after the window is closed
+          <div className="text-[11px] text-content-faint mt-0.5 max-w-sm">
+            Off by default. When on, the app stays running after you close the window so scheduled
+            agents keep firing — they can start runs, spend tokens and use tools while you are not
+            watching. Nothing leaves this machine that would not leave it anyway: it is the same
+            app, the same keychain and the same local files, with no separate background service and
+            no launch-at-login.
+          </div>
+        </div>
+      </div>
+      <p role="status" className="text-[11px] text-content-faint">
+        {describeBackground({ enabled, schedules })}
       </p>
     </div>
   );
@@ -508,6 +580,11 @@ export function SettingsPage() {
           <section>
             <h2 className="text-sm font-semibold mb-3">Voice</h2>
             <VoiceSettings />
+          </section>
+
+          <section>
+            <h2 className="text-sm font-semibold mb-3">Background execution</h2>
+            <BackgroundSettings />
           </section>
 
           <section>

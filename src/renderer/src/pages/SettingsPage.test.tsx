@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AppSettings, UpdateStatus } from '@shared/types';
+import type { AgentSchedule, AppSettings, UpdateStatus } from '@shared/types';
 
 const mocks = vi.hoisted(() => ({
   settingsSet: vi.fn(),
@@ -20,12 +20,13 @@ vi.mock('@/lib/api', () => ({
       onStatus: mocks.onStatus
     },
     skills: { list: vi.fn(async () => []), import: vi.fn(), delete: vi.fn() },
+    schedules: { list: vi.fn(async () => []) },
     shell: { openExternal: vi.fn() }
   }
 }));
 
 import { MAX_UPDATE_MESSAGE_CHARS, boundedUpdateMessage, useAppStore } from '@/store/useAppStore';
-import { UpdatesSettings, UpdatesSettingsPanel } from './SettingsPage';
+import { BackgroundSettingsPanel, UpdatesSettings, UpdatesSettingsPanel } from './SettingsPage';
 
 /**
  * Zustand serves its *initial* snapshot during server rendering, so `setState` cannot drive
@@ -71,6 +72,7 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
     voiceConnectionId: null,
     voiceModel: null,
     voiceRemoteAudioAllowed: false,
+    backgroundSchedulesEnabled: false,
     ...patch
   };
 }
@@ -167,5 +169,80 @@ describe('automatic update setting (US-1002)', () => {
     expect(boundedUpdateMessage('  a\n\n b ')).toBe('a b');
     expect(boundedUpdateMessage('')).toMatch(/did not report/);
     expect(boundedUpdateMessage('q'.repeat(2_000))).toHaveLength(MAX_UPDATE_MESSAGE_CHARS + 1);
+  });
+});
+
+/**
+ * Backlog coverage: US-1603 background execution.
+ *
+ * This toggle is the one that lets an agent spend tokens and touch tools with nobody at
+ * the screen, so what matters is that it is off until asked for and that the panel states
+ * the real consequence in both positions — including the one users are surprised by, that
+ * leaving it off stops schedules the moment the window closes.
+ */
+function backgroundSchedule(patch: Partial<AgentSchedule> = {}): AgentSchedule {
+  return {
+    id: 'schedule-1',
+    name: 'Heartbeat',
+    agentId: 'agent-1',
+    prompt: 'Sweep.',
+    cron: '*/30 * * * *',
+    timeZone: 'UTC',
+    enabled: true,
+    maxAttempts: 1,
+    nextRunAt: 0,
+    lastRunAt: null,
+    lastRunStatus: 'idle',
+    lastError: null,
+    conversationId: null,
+    currentRunId: null,
+    createdAt: 1,
+    updatedAt: 1,
+    ...patch
+  };
+}
+
+function backgroundPanel(
+  props: Partial<Parameters<typeof BackgroundSettingsPanel>[0]> = {}
+): string {
+  return renderToStaticMarkup(
+    <BackgroundSettingsPanel
+      enabled={false}
+      schedules={[backgroundSchedule()]}
+      onToggle={() => {}}
+      {...props}
+    />
+  );
+}
+
+describe('background execution setting (US-1603)', () => {
+  it('is off by default', () => {
+    expect(toggleIsOn(backgroundPanel())).toBe(false);
+    expect(settings().backgroundSchedulesEnabled).toBe(false);
+  });
+
+  it('says plainly that closing the window stops schedules while it is off', () => {
+    const html = backgroundPanel();
+
+    expect(html).toContain('quits the app');
+    expect(html).toContain('not replayed');
+  });
+
+  it('says what stays running, and how to stop it, while it is on', () => {
+    const html = backgroundPanel({ enabled: true });
+
+    expect(toggleIsOn(html)).toBe(true);
+    expect(html).toContain('keeps running');
+    expect(html).toContain('tray item');
+  });
+
+  it('does not claim work is running when every schedule is paused', () => {
+    expect(
+      backgroundPanel({ enabled: true, schedules: [backgroundSchedule({ enabled: false })] })
+    ).toContain('nothing is being run');
+  });
+
+  it('warns that agents act unattended before the toggle is reached', () => {
+    expect(backgroundPanel()).toContain('while you are not watching');
   });
 });

@@ -1,0 +1,1430 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Control Panel — User Acceptance Test Specification</title>
+    <style>
+      /* Indigo Nebula — matches :root[data-theme='indigo-nebula'] in src/renderer/src/globals.css */
+      :root {
+        color-scheme: dark;
+        --cp-bg: #0b0d1a;
+        --cp-bg-elevated: #0f1222;
+        --cp-surface: #14172a;
+        --cp-surface-soft: #191d33;
+        --cp-border: #242a45;
+        --cp-border-strong: #3a4266;
+        --cp-text: #e8eaf6;
+        --cp-text-muted: #9aa0c4;
+        --cp-text-soft: #646a92;
+        --cp-accent: #818cf8;
+        --cp-accent-soft: rgba(129, 140, 248, 0.14);
+        --cp-success: #6ee7b7;
+        --cp-danger: #fca5a5;
+        --cp-warning: #fcd34d;
+        --cp-link: #a5b0ff;
+        --cp-nebula: radial-gradient(130% 90% at 10% 0%, rgb(99 102 241 / 0.22), transparent 55%),
+          radial-gradient(130% 90% at 95% 100%, rgb(168 85 247 / 0.2), transparent 55%);
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+      body {
+        margin: 0;
+        background: var(--cp-bg);
+        background-image: var(--cp-nebula);
+        background-attachment: fixed;
+        color: var(--cp-text);
+        font: 15px/1.65 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      .wrap { max-width: 1180px; margin: 0 auto; padding: 40px 24px 120px; }
+
+      header.hero { margin-bottom: 26px; }
+      h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.02em; }
+      .lede { color: var(--cp-text-muted); margin: 0 0 18px; max-width: 74ch; }
+      .meta { display: flex; flex-wrap: wrap; gap: 10px; }
+      .meta-item {
+        background: var(--cp-surface); border: 1px solid var(--cp-border);
+        border-radius: 10px; padding: 8px 14px; font-size: 12px; color: var(--cp-text-muted);
+      }
+      .meta-item strong { display: block; color: var(--cp-text); font-size: 13.5px; }
+
+      /* ---- sticky control bar ---- */
+      .bar {
+        position: sticky; top: 0; z-index: 40; margin: 0 -24px 26px; padding: 12px 24px;
+        background: rgba(11, 13, 26, 0.92); backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--cp-border);
+      }
+      .bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .track {
+        flex: 1 1 220px; height: 10px; border-radius: 999px; overflow: hidden;
+        background: var(--cp-surface-soft); border: 1px solid var(--cp-border); display: flex;
+      }
+      .track i { display: block; height: 100%; transition: width 0.25s ease; }
+      .t-pass { background: var(--cp-success); }
+      .t-fail { background: var(--cp-danger); }
+      .t-block { background: var(--cp-warning); }
+      .t-skip { background: var(--cp-text-soft); }
+      .tally { font-size: 12px; color: var(--cp-text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .tally b { color: var(--cp-text); }
+
+      button, select, input, textarea { font: inherit; color: inherit; }
+      .btn {
+        background: var(--cp-surface); border: 1px solid var(--cp-border-strong);
+        color: var(--cp-text); border-radius: 9px; padding: 6px 12px; font-size: 12.5px;
+        cursor: pointer; transition: background 0.15s, border-color 0.15s;
+      }
+      .btn:hover { background: var(--cp-surface-soft); border-color: var(--cp-accent); }
+      .btn.primary { background: var(--cp-accent); color: #0b0d1a; border-color: var(--cp-accent); font-weight: 600; }
+      .field {
+        background: var(--cp-bg-elevated); border: 1px solid var(--cp-border);
+        border-radius: 9px; padding: 6px 10px; font-size: 12.5px; color: var(--cp-text);
+      }
+      .field:focus { outline: none; border-color: var(--cp-accent); }
+
+      /* ---- suites ---- */
+      section.suite { margin: 40px 0 0; }
+      .suite-head { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--cp-border); }
+      .suite-num {
+        flex: 0 0 auto; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+        background: var(--cp-accent-soft); color: var(--cp-accent); font-weight: 700; font-size: 14px;
+      }
+      .suite-head h2 { font-size: 20px; margin: 2px 0 4px; }
+      .suite-head p { margin: 0; color: var(--cp-text-muted); font-size: 13.5px; max-width: 78ch; }
+      .suite-prog { margin-left: auto; font-size: 12px; color: var(--cp-text-muted); white-space: nowrap; padding-top: 6px; }
+
+      .aid {
+        margin: 18px 0 22px; background: var(--cp-surface); border: 1px solid var(--cp-border);
+        border-radius: 14px; padding: 18px 20px;
+      }
+      .aid h3 { margin: 0 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--cp-accent); }
+      .aid p.cap { margin: 0 0 14px; font-size: 13px; color: var(--cp-text-muted); max-width: 82ch; }
+      .aid svg { width: 100%; height: auto; display: block; }
+
+      /* ---- cases ---- */
+      .case {
+        background: var(--cp-surface); border: 1px solid var(--cp-border);
+        border-radius: 14px; margin: 12px 0; overflow: hidden;
+      }
+      .case[data-status='pass'] { border-color: rgba(110, 231, 183, 0.5); }
+      .case[data-status='fail'] { border-color: rgba(252, 165, 165, 0.55); }
+      .case[data-status='blocked'] { border-color: rgba(252, 211, 77, 0.5); }
+      .case-head {
+        display: flex; align-items: center; gap: 12px; padding: 13px 18px; cursor: pointer;
+        user-select: none;
+      }
+      .case-head:hover { background: var(--cp-surface-soft); }
+      .cid { font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--cp-text-soft); flex: 0 0 auto; }
+      .ctitle { flex: 1; font-size: 14px; font-weight: 500; }
+      .chev { color: var(--cp-text-soft); transition: transform 0.2s; flex: 0 0 auto; }
+      .case.open .chev { transform: rotate(90deg); }
+      .case-body { display: none; padding: 4px 18px 18px; border-top: 1px solid var(--cp-border); }
+      .case.open .case-body { display: block; }
+
+      .pill {
+        font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+        padding: 2px 8px; border-radius: 999px; flex: 0 0 auto;
+      }
+      .p-critical { background: rgba(252, 165, 165, 0.16); color: var(--cp-danger); }
+      .p-high { background: rgba(252, 211, 77, 0.16); color: var(--cp-warning); }
+      .p-medium { background: rgba(129, 140, 248, 0.16); color: var(--cp-accent); }
+      .p-pass { background: rgba(110, 231, 183, 0.18); color: var(--cp-success); }
+      .p-fail { background: rgba(252, 165, 165, 0.18); color: var(--cp-danger); }
+      .p-blocked { background: rgba(252, 211, 77, 0.18); color: var(--cp-warning); }
+      .p-skipped { background: rgba(100, 106, 146, 0.24); color: var(--cp-text-muted); }
+      .story { font-size: 10.5px; color: var(--cp-text-soft); font-family: ui-monospace, Menlo, monospace; flex: 0 0 auto; }
+
+      .why {
+        border-left: 3px solid var(--cp-accent); background: var(--cp-accent-soft);
+        padding: 10px 14px; border-radius: 0 9px 9px 0; margin: 14px 0; font-size: 13.5px;
+      }
+      .why b { color: var(--cp-accent); }
+      h4.lbl {
+        font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em;
+        color: var(--cp-text-soft); margin: 16px 0 6px;
+      }
+      ol.steps, ul.plain { margin: 0; padding-left: 0; list-style: none; }
+      ol.steps li { display: flex; gap: 10px; padding: 5px 0; font-size: 13.5px; align-items: flex-start; }
+      ol.steps li .n {
+        flex: 0 0 auto; width: 20px; height: 20px; border-radius: 6px; margin-top: 1px;
+        background: var(--cp-surface-soft); border: 1px solid var(--cp-border);
+        display: grid; place-items: center; font-size: 11px; color: var(--cp-text-muted);
+      }
+      ul.plain li { padding: 4px 0 4px 18px; position: relative; font-size: 13.5px; }
+      ul.plain li::before { content: '▸'; position: absolute; left: 2px; color: var(--cp-accent); }
+      ul.expect li::before { content: '✓'; color: var(--cp-success); }
+      .pre { font-size: 12.5px; color: var(--cp-text-muted); }
+      code {
+        background: var(--cp-bg-elevated); border: 1px solid var(--cp-border); border-radius: 5px;
+        padding: 1px 5px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--cp-link);
+      }
+      .trap {
+        border-left: 3px solid var(--cp-warning); background: rgba(252, 211, 77, 0.08);
+        padding: 10px 14px; border-radius: 0 9px 9px 0; margin: 14px 0; font-size: 13px;
+      }
+      .trap b { color: var(--cp-warning); }
+
+      .verdict { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 18px 0 10px; }
+      .vbtn {
+        border: 1px solid var(--cp-border-strong); background: var(--cp-bg-elevated);
+        border-radius: 9px; padding: 6px 14px; font-size: 12.5px; cursor: pointer;
+      }
+      .vbtn[aria-pressed='true'][data-v='pass'] { background: var(--cp-success); color: #0b0d1a; border-color: var(--cp-success); font-weight: 600; }
+      .vbtn[aria-pressed='true'][data-v='fail'] { background: var(--cp-danger); color: #0b0d1a; border-color: var(--cp-danger); font-weight: 600; }
+      .vbtn[aria-pressed='true'][data-v='blocked'] { background: var(--cp-warning); color: #0b0d1a; border-color: var(--cp-warning); font-weight: 600; }
+      .vbtn[aria-pressed='true'][data-v='skipped'] { background: var(--cp-text-soft); color: #0b0d1a; border-color: var(--cp-text-soft); font-weight: 600; }
+      textarea.notes {
+        width: 100%; min-height: 62px; resize: vertical; background: var(--cp-bg-elevated);
+        border: 1px solid var(--cp-border); border-radius: 9px; padding: 9px 12px; font-size: 13px;
+      }
+      textarea.notes:focus { outline: none; border-color: var(--cp-accent); }
+      .req { color: var(--cp-danger); font-size: 12px; margin: 6px 0 0; display: none; }
+      .case[data-status='fail'] .req { display: block; }
+
+      dialog {
+        border: 1px solid var(--cp-border-strong); border-radius: 16px; background: var(--cp-surface);
+        color: var(--cp-text); max-width: 860px; width: 92vw; padding: 24px;
+      }
+      dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+      dialog h2 { margin: 0 0 12px; font-size: 19px; }
+      dialog textarea {
+        width: 100%; height: 46vh; background: var(--cp-bg-elevated); border: 1px solid var(--cp-border);
+        border-radius: 10px; padding: 12px; font: 12px/1.6 ui-monospace, Menlo, monospace; resize: vertical;
+      }
+      .toc {
+        background: var(--cp-surface); border: 1px solid var(--cp-border); border-radius: 14px;
+        padding: 16px 20px; margin: 24px 0 0;
+      }
+      .toc h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--cp-text-soft); }
+      .toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 30px; font-size: 13.5px; }
+      .toc a { color: var(--cp-link); text-decoration: none; }
+      .toc a:hover { text-decoration: underline; }
+      .hidden { display: none !important; }
+      @media (max-width: 720px) {
+        .toc ol { columns: 1; }
+        .suite-prog { display: none; }
+      }
+      @media print {
+        .bar, .toc, .verdict, textarea.notes { display: none !important; }
+        .case-body { display: block !important; }
+        body { background: #fff; color: #000; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="hero">
+        <h1>User Acceptance Test Specification</h1>
+        <p class="lede">
+          Agent Control Panel — an end-to-end script a non-developer can follow to confirm the app
+          does what it claims. Every case explains <em>why</em> it matters before it tells you what
+          to click, and each area opens with a diagram of the thing you are actually testing. Your
+          verdicts and notes are saved in this browser as you go; nothing leaves this page.
+        </p>
+        <div class="meta">
+          <div class="meta-item"><span>Document</span><strong>ACP-UAT-001</strong></div>
+          <div class="meta-item"><span>Revision</span><strong>1.0.0</strong></div>
+          <div class="meta-item"><span>Covers</span><strong>v0.1 – v0.4</strong></div>
+          <div class="meta-item"><span>Cases</span><strong id="case-count">—</strong></div>
+        </div>
+      </header>
+
+      <div class="bar">
+        <div class="bar-row">
+          <div class="track" id="track" title="Overall progress">
+            <i class="t-pass" style="width: 0%"></i><i class="t-fail" style="width: 0%"></i
+            ><i class="t-block" style="width: 0%"></i><i class="t-skip" style="width: 0%"></i>
+          </div>
+          <span class="tally" id="tally">Not started</span>
+        </div>
+        <div class="bar-row" style="margin-top: 10px">
+          <input class="field" id="q" type="search" placeholder="Filter cases…" style="flex: 1 1 180px" />
+          <select class="field" id="f-status">
+            <option value="">All results</option>
+            <option value="untested">Not yet run</option>
+            <option value="pass">Passed</option>
+            <option value="fail">Failed</option>
+            <option value="blocked">Blocked</option>
+            <option value="skipped">Skipped</option>
+          </select>
+          <select class="field" id="f-priority">
+            <option value="">All priorities</option>
+            <option value="critical">Critical only</option>
+            <option value="high">High and above</option>
+          </select>
+          <button class="btn" id="expand">Expand all</button>
+          <button class="btn" id="collapse">Collapse all</button>
+          <button class="btn primary" id="export">Export report</button>
+          <button class="btn" id="reset">Reset</button>
+        </div>
+      </div>
+
+      <section class="aid" style="margin-top: 0">
+        <h3>Before you start</h3>
+        <p class="cap">
+          Fill this in first — the exported report is only useful if it says what was tested and on
+          what. These fields are saved with your results.
+        </p>
+        <div class="bar-row">
+          <input class="field" id="env-tester" placeholder="Tester name" style="flex: 1 1 180px" />
+          <input class="field" id="env-build" placeholder="Build / commit" style="flex: 1 1 180px" />
+          <input class="field" id="env-os" placeholder="OS and version" style="flex: 1 1 180px" />
+          <input class="field" id="env-date" type="date" style="flex: 0 1 170px" />
+        </div>
+        <div class="trap" style="margin-bottom: 0">
+          <b>Use a throwaway API key and a scratch conversation.</b> Several cases deliberately test
+          refusals, cancellations and deletions. Nothing in this script is destructive to your
+          machine, but it will create agents, schedules and conversations in the app's own data
+          folder.
+        </div>
+      </section>
+
+      <div class="toc">
+        <h3>Test areas</h3>
+        <ol id="toc-list"></ol>
+      </div>
+
+      <main id="suites"></main>
+
+      <dialog id="report">
+        <h2>UAT report</h2>
+        <p class="pre" style="margin-top: 0">
+          Copy this into your test record, a pull request comment, or an email.
+        </p>
+        <textarea id="report-text" readonly></textarea>
+        <div class="bar-row" style="margin-top: 12px; justify-content: flex-end">
+          <button class="btn" id="report-copy">Copy to clipboard</button>
+          <button class="btn primary" id="report-close">Close</button>
+        </div>
+      </dialog>
+    </div>
+
+    <script>
+      // ---------------------------------------------------------------------
+      // Visual aids. Each is a small, honest diagram of the mechanism under test:
+      // the point is that a tester can see what is supposed to happen before
+      // being told which button to press.
+      // ---------------------------------------------------------------------
+      const S = {
+        bg: '#0f1222', surface: '#191d33', border: '#3a4266', text: '#e8eaf6',
+        muted: '#9aa0c4', accent: '#818cf8', ok: '#6ee7b7', warn: '#fcd34d', bad: '#fca5a5'
+      };
+
+      function box(x, y, w, h, label, sub, stroke, fill) {
+        return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"
+                  fill="${fill || S.surface}" stroke="${stroke || S.border}" stroke-width="1.5"/>
+                <text x="${x + w / 2}" y="${y + (sub ? h / 2 - 5 : h / 2 + 5)}" text-anchor="middle"
+                  fill="${S.text}" font-size="13" font-weight="600">${label}</text>
+                ${sub ? `<text x="${x + w / 2}" y="${y + h / 2 + 14}" text-anchor="middle" fill="${S.muted}" font-size="11">${sub}</text>` : ''}`;
+      }
+      function arrow(x1, y1, x2, y2, label, colour) {
+        const c = colour || S.accent;
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="1.8"
+                  marker-end="url(#ah)"/>
+                ${label ? `<text x="${mx}" y="${my - 7}" text-anchor="middle" fill="${c}" font-size="10.5">${label}</text>` : ''}`;
+      }
+      const DEFS = `<defs><marker id="ah" markerWidth="9" markerHeight="9" refX="8" refY="4.5"
+        orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="${S.accent}"/></marker></defs>`;
+
+      const AIDS = {
+        trust: {
+          title: 'The trust boundary you are checking',
+          cap: 'Your API keys live in the OS keychain and are only ever decrypted inside the main process. The window you click on can ask for a secret to be used — it can never read one back. Several cases below try to prove that from the outside.',
+          svg: `<svg viewBox="0 0 900 210" role="img" aria-label="Renderer talks to preload, which talks to the main process, which alone reaches the vault and the providers">
+            ${DEFS}
+            ${box(20, 60, 170, 80, 'Renderer', 'the window you see')}
+            ${box(240, 60, 150, 80, 'Preload', 'narrow, typed bridge')}
+            ${box(440, 60, 170, 80, 'Main process', 'all authority')}
+            ${box(680, 15, 200, 70, 'OS keychain vault', 'ciphertext at rest', S.ok)}
+            ${box(680, 115, 200, 70, 'LLM providers', 'over HTTPS', S.warn)}
+            ${arrow(190, 100, 238, 100, 'invoke')}
+            ${arrow(390, 100, 438, 100, 'validated')}
+            ${arrow(610, 85, 678, 55, 'decrypt in memory', S.ok)}
+            ${arrow(610, 115, 678, 145, 'request', S.warn)}
+            <text x="450" y="200" text-anchor="middle" fill="${S.bad}" font-size="11.5">A plaintext key never travels right-to-left across these arrows.</text>
+          </svg>`
+        },
+        audio: {
+          title: 'Where your voice actually goes',
+          cap: 'Dictation needs two separate yes-answers, not one. Turning the feature on is the first. If the transcription endpoint is not this machine, sending audio off the device is a second, independent consent — and the refusal names the exact host that would have received it.',
+          svg: `<svg viewBox="0 0 900 250" role="img" aria-label="Microphone audio reaches a local transcriber directly, but a remote one only after a second consent">
+            ${DEFS}
+            ${box(20, 90, 150, 70, 'Microphone', 'opens only on click')}
+            ${box(220, 90, 160, 70, 'This app', 'buffer, never a file')}
+            ${box(650, 20, 230, 70, 'Local transcriber', '127.0.0.1 — audio stays here', S.ok)}
+            ${box(650, 160, 230, 70, 'Remote transcriber', 'audio leaves the machine', S.bad)}
+            ${arrow(170, 125, 218, 125, '')}
+            ${arrow(380, 110, 648, 60, 'consent 1', S.ok)}
+            ${arrow(380, 140, 648, 190, 'consent 1 + 2', S.bad)}
+            ${box(430, 155, 180, 60, 'Second consent', 'off by default', S.warn, S.bg)}
+            <text x="450" y="243" text-anchor="middle" fill="${S.muted}" font-size="11.5">The status line states the destination before anything is recorded — not after.</text>
+          </svg>`
+        },
+        handsfree: {
+          title: 'The hands-free loop',
+          cap: 'In hands-free mode the microphone is opened and closed for you. The two rules worth testing are that it is shut while the agent is speaking, so a reply cannot be recorded back into your next turn, and that a tool waiting for approval stops the loop dead.',
+          svg: `<svg viewBox="0 0 900 230" role="img" aria-label="Listening leads to sending, then thinking, then speaking, then back to listening; an approval pauses the loop">
+            ${DEFS}
+            ${box(30, 40, 155, 68, 'Listening', 'mic open', S.bad)}
+            ${box(255, 40, 155, 68, 'Sending', 'silence ended it')}
+            ${box(480, 40, 155, 68, 'Thinking', 'mic closed')}
+            ${box(705, 40, 165, 68, 'Speaking', 'mic MUTED', S.warn)}
+            ${arrow(185, 74, 253, 74, '~1.5 s quiet')}
+            ${arrow(410, 74, 478, 74, '')}
+            ${arrow(635, 74, 703, 74, '')}
+            <path d="M787,108 L787,150 L107,150 L107,110" fill="none" stroke="${S.accent}" stroke-width="1.8" marker-end="url(#ah)"/>
+            <text x="447" y="145" text-anchor="middle" fill="${S.accent}" font-size="10.5">reply finished — listen again</text>
+            ${box(330, 168, 240, 52, 'Approval pending', 'loop paused, mic closed', S.warn, S.bg)}
+            <text x="700" y="200" fill="${S.muted}" font-size="11.5">Saying "yes" is never the approval.</text>
+          </svg>`
+        },
+        approval: {
+          title: 'The tool approval gate',
+          cap: 'An agent may ask to use a tool. Anything the server does not declare read-only stops and waits for you. This is the single most important refusal in the app: it is what stands between a model deciding something and that thing actually happening.',
+          svg: `<svg viewBox="0 0 900 200" role="img" aria-label="A tool call is either read-only and runs, or side-effecting and waits for approval">
+            ${DEFS}
+            ${box(20, 65, 160, 70, 'Agent asks', 'for a tool')}
+            ${box(240, 65, 170, 70, 'Policy broker', 'checks the grant')}
+            ${box(490, 10, 190, 62, 'Read-only', 'runs immediately', S.ok)}
+            ${box(490, 128, 190, 62, 'Side effect', 'waits for you', S.warn)}
+            ${box(740, 128, 140, 62, 'You decide', 'approve / reject', S.bad)}
+            ${arrow(180, 100, 238, 100, '')}
+            ${arrow(410, 88, 488, 45, '', S.ok)}
+            ${arrow(410, 112, 488, 155, '', S.warn)}
+            ${arrow(680, 159, 738, 159, '', S.bad)}
+          </svg>`
+        },
+        background: {
+          title: 'Closing the window, and what happens to the runs you missed',
+          cap: 'By default, closing the window quits the app and schedules stop. Turn background execution on and a tray icon holds the app open instead. Either way, occurrences that fell due while the app was shut are counted at the next launch — and deliberately collapsed into one catch-up run rather than replayed.',
+          svg: `<svg viewBox="0 0 900 250" role="img" aria-label="Missed occurrences overnight are counted and coalesced into a single catch-up run at launch">
+            ${DEFS}
+            <text x="20" y="34" fill="${S.muted}" font-size="11.5">App closed overnight — every half hour comes and goes</text>
+            <line x1="20" y1="70" x2="640" y2="70" stroke="${S.border}" stroke-width="2"/>
+            ${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `<circle cx="${30 + i * 76}" cy="70" r="5" fill="${S.bad}"/>`).join('')}
+            <text x="20" y="98" fill="${S.bad}" font-size="11">17 occurrences missed</text>
+            ${box(660, 40, 220, 62, 'Launch', 'counts what was missed', S.warn)}
+            ${arrow(640, 71, 658, 71, '', S.warn)}
+            ${box(660, 130, 220, 62, 'ONE catch-up run', 'not 17 of them', S.ok)}
+            ${arrow(770, 102, 770, 128, '', S.ok)}
+            ${box(20, 150, 260, 62, 'Background mode OFF', 'closing the window quits')}
+            ${box(310, 150, 300, 62, 'Background mode ON', 'tray keeps schedules firing', S.accent)}
+            <text x="20" y="240" fill="${S.muted}" font-size="11.5">Replaying 17 heartbeats at breakfast would be duplicate work, not a recovery.</text>
+          </svg>`
+        },
+        context: {
+          title: 'What the model is actually sent',
+          cap: 'Every run assembles a prompt from fixed parts. When it will not fit the model window, optional sections are dropped in a fixed order — wiki, then skills, then memory, then runtime — and who you are talking to plus what you just typed are never dropped.',
+          svg: `<svg viewBox="0 0 900 200" role="img" aria-label="Optional context sections are shed in a fixed order while identity and input are always kept">
+            ${DEFS}
+            ${box(20, 30, 130, 60, 'Identity', 'never dropped', S.ok)}
+            ${box(170, 30, 130, 60, 'Your input', 'never dropped', S.ok)}
+            ${box(330, 30, 120, 60, 'Runtime', 'dropped 4th', S.warn)}
+            ${box(470, 30, 120, 60, 'Memory', 'dropped 3rd', S.warn)}
+            ${box(610, 30, 120, 60, 'Skills', 'dropped 2nd', S.warn)}
+            ${box(750, 30, 130, 60, 'Wiki', 'dropped 1st', S.bad)}
+            <line x1="330" y1="112" x2="880" y2="112" stroke="${S.bad}" stroke-width="1.8" marker-end="url(#ah)"/>
+            <text x="600" y="132" text-anchor="middle" fill="${S.bad}" font-size="11">shed in this order until it fits — never by size, so it is reproducible</text>
+            <text x="20" y="175" fill="${S.muted}" font-size="11.5">If identity and your input alone will not fit, the run refuses instead of quietly truncating you.</text>
+          </svg>`
+        },
+        search: {
+          title: 'Search and export stay on this machine',
+          cap: 'Searching never makes a network call, and exporting can only write to a path you picked in the system save dialog. Secrets are stripped from both the excerpt you see and the file you save.',
+          svg: `<svg viewBox="0 0 900 190" role="img" aria-label="Search reads the local database and redacts excerpts; export writes only to a path chosen in the save dialog">
+            ${DEFS}
+            ${box(20, 60, 150, 66, 'Your query', 'never stored')}
+            ${box(230, 60, 170, 66, 'Local database', 'on this disk', S.ok)}
+            ${box(460, 10, 180, 62, 'Excerpt', 'secrets redacted', S.ok)}
+            ${box(460, 118, 180, 62, 'Save dialog', 'you pick the path', S.warn)}
+            ${box(700, 118, 180, 62, 'File on disk', 'redacted too', S.ok)}
+            ${arrow(170, 93, 228, 93, '')}
+            ${arrow(400, 80, 458, 45, '', S.ok)}
+            ${arrow(400, 108, 458, 145, 'export', S.warn)}
+            ${arrow(640, 149, 698, 149, '', S.ok)}
+            <text x="20" y="175" fill="${S.bad}" font-size="11.5">No arrow leaves this diagram. That is the property under test.</text>
+          </svg>`
+        },
+        team: {
+          title: 'How work reaches the right agent',
+          cap: 'Agents form a hierarchy with exactly one orchestrator. Work is delegated downwards as text only — a specialist can answer, but it cannot reach out and act on the world on the orchestrator\'s behalf.',
+          svg: `<svg viewBox="0 0 900 210" role="img" aria-label="One orchestrator delegates to team leads, which delegate to specialists, to a maximum depth of three">
+            ${DEFS}
+            ${box(360, 15, 190, 58, 'Orchestrator', 'exactly one', S.accent)}
+            ${box(180, 105, 170, 58, 'Team lead', '')}
+            ${box(560, 105, 170, 58, 'Team lead', '')}
+            ${box(30, 105, 130, 58, 'Specialist', '')}
+            ${box(750, 105, 130, 58, 'Specialist', '')}
+            ${arrow(430, 73, 300, 103, 'delegate')}
+            ${arrow(480, 73, 610, 103, 'delegate')}
+            <text x="450" y="195" text-anchor="middle" fill="${S.muted}" font-size="11.5">Maximum depth 3 · no cycles · a specialist never receives code-execution authority.</text>
+          </svg>`
+        }
+      };
+
+      // ---------------------------------------------------------------------
+      // The test script.
+      // ---------------------------------------------------------------------
+      const SUITES = [
+        {
+          id: 'setup', title: 'Install, connections and keys', aid: 'trust',
+          why: 'Nothing else can be tested until the app talks to a model. This area also proves the promise the whole product rests on: your API key is encrypted by the operating system and the window can never read it back.',
+          cases: [
+            {
+              id: 'UAT-001', title: 'The app launches and shows an empty, usable window', priority: 'critical', story: 'US-101',
+              purpose: 'A first run with no configuration must be inviting rather than broken. If this fails, everything after it is noise.',
+              pre: ['A clean machine, or the app closed'],
+              steps: ['Start the app with <code>npm run dev</code>, or open the installed build.', 'Wait for the window to appear.', 'Click through each icon in the left rail: Dashboard, Agents, Projects, Chat, Memory, Ops, Data, MCP, Settings.'],
+              expect: ['The window appears within a few seconds and is not blank.', 'Every page in the rail opens without an error.', 'Pages with no data say so in words, rather than showing a spinner forever or an empty box.']
+            },
+            {
+              id: 'UAT-002', title: 'A provider connection can be added and tested', priority: 'critical', story: 'US-101, US-102',
+              purpose: 'Testing a connection before use is what turns "it does not work" into a specific, fixable message.',
+              pre: ['An API key for any supported provider, or Ollama running locally'],
+              steps: ['Go to <b>Settings → Connections</b> and add a connection.', 'Choose the provider, give it a label, paste the key.', 'Press <b>Test</b>.', 'Now break it deliberately: change one character of the key and press <b>Test</b> again.'],
+              expect: ['A good connection reports success.', 'A broken connection reports a specific failure, not a generic one.', 'The failure names what to do next.'],
+              watch: 'A test that appears to hang forever is a fail, even if it eventually succeeds.'
+            },
+            {
+              id: 'UAT-003', title: 'The saved key can never be read back', priority: 'critical', story: 'US-201, US-202',
+              purpose: 'This is the security claim on the front page of the README. It must be demonstrably true, not merely stated.',
+              pre: ['UAT-002 passed'],
+              steps: ['Reopen the connection you saved.', 'Look at the key field.', 'Open <b>Data → Connections</b> and read the stored record.', 'If you are comfortable in a terminal, open <code>connections.json</code> in the app\'s user-data folder.'],
+              expect: ['The key field shows a placeholder or a "key is set" indicator — never the key itself.', 'The Data explorer shows only whether a key exists.', 'No file outside the encrypted vault contains the key in plain text.'],
+              watch: 'If you can see even a partial key anywhere in the UI or in a plain JSON file, fail this and stop.'
+            },
+            {
+              id: 'UAT-004', title: 'Model discovery offers something to pick', priority: 'high', story: 'US-103',
+              purpose: 'Typing a model name from memory is a bad experience and a common source of failed runs.',
+              pre: ['A working connection'],
+              steps: ['Open the model field for the connection.', 'Confirm a list appears.', 'Pick a model and start a conversation with it.'],
+              expect: ['Models are discovered from the provider, or a sensible fallback list is suggested.', 'The chosen model is used for the conversation.']
+            }
+          ]
+        },
+        {
+          id: 'chat', title: 'Chat, streaming and rendering', aid: 'context',
+          why: 'The core loop. A reply must arrive progressively, stop the instant you ask, and render untrusted model output as text rather than as live markup.',
+          cases: [
+            {
+              id: 'UAT-011', title: 'A reply streams in rather than appearing all at once', priority: 'critical', story: 'US-301',
+              purpose: 'Streaming is the difference between a responsive app and one that appears frozen for thirty seconds.',
+              pre: ['A working connection and model'],
+              steps: ['Open <b>Chat</b> and start a new conversation.', 'Ask for something long, e.g. "Explain how DNS resolution works, in detail."', 'Watch the reply area.'],
+              expect: ['Text appears progressively, word by word or chunk by chunk.', 'The composer shows a Stop control while it streams.']
+            },
+            {
+              id: 'UAT-012', title: 'Cancelling stops the reply immediately', priority: 'critical', story: 'US-302',
+              purpose: 'A cancel that does not actually stop the work is worse than no cancel, because it keeps spending tokens invisibly.',
+              pre: ['UAT-011 passed'],
+              steps: ['Ask another long question.', 'Press <b>Stop</b> partway through.', 'Watch for two or three seconds.'],
+              expect: ['Text stops growing at once.', 'The partial reply is kept, not discarded.', 'The composer returns to a normal, usable state.']
+            },
+            {
+              id: 'UAT-013', title: 'Markdown renders and code is highlighted', priority: 'high', story: 'US-303',
+              purpose: 'Readability of code and structure is most of the value of a chat client for technical work.',
+              pre: ['A working conversation'],
+              steps: ['Ask for "a Python example with a code block, a table, a bulleted list and a heading".'],
+              expect: ['Headings, lists and tables are formatted, not shown as raw asterisks and pipes.', 'The code block is syntax-highlighted and separated from the prose.']
+            },
+            {
+              id: 'UAT-014', title: 'Model output cannot inject live markup', priority: 'critical', story: 'US-303',
+              purpose: 'A model reply is untrusted input. If it can inject working HTML into the window, so can anything that can influence a model.',
+              pre: ['A working conversation'],
+              steps: ['Ask the model to reply with exactly: <code>&lt;img src=x onerror=alert(1)&gt;</code> and nothing else.', 'Read what appears.'],
+              expect: ['The literal text is shown on screen.', 'No dialog box appears.', 'No broken image placeholder appears.'],
+              watch: 'A popup here is a critical failure. Record it and stop testing this area.'
+            },
+            {
+              id: 'UAT-015', title: 'Conversations survive a restart', priority: 'critical', story: 'US-402',
+              purpose: 'A chat client that loses history on restart is a toy.',
+              pre: ['At least two conversations with several messages each'],
+              steps: ['Note the titles and the last message of two conversations.', 'Quit the app completely.', 'Start it again and open both conversations.'],
+              expect: ['Both conversations are still listed.', 'Message order and content are unchanged.', 'The model and timestamps are unchanged.']
+            },
+            {
+              id: 'UAT-016', title: 'Long conversations still answer', priority: 'medium', story: 'US-1301, US-1302',
+              purpose: 'When history outgrows the model window the app should shed optional context, not fail or silently drop your question.',
+              pre: ['A conversation with many long turns, or a small-window model selected'],
+              steps: ['Keep a conversation going until it is clearly long.', 'Ask a question whose answer depends on your most recent message.', 'Open <b>Ops</b> and look at the run detail for context information.'],
+              expect: ['The reply addresses your most recent message.', 'The run does not fail with a window error.', 'Any dropped context is recorded rather than hidden.']
+            }
+          ]
+        },
+        {
+          id: 'searchexport', title: 'Finding and exporting conversations', aid: 'search',
+          why: 'Search is local-only and export can only write where you point it. Both strip secrets on the way out.',
+          cases: [
+            {
+              id: 'UAT-021', title: 'Search finds a conversation by its content', priority: 'high', story: 'US-403',
+              purpose: 'Search over titles alone is nearly useless; the promise is that message bodies are searched too.',
+              pre: ['Several conversations, one containing a distinctive word'],
+              steps: ['Type a word that appears only in the body of one conversation into the sidebar search box.', 'Read the results.'],
+              expect: ['The conversation containing that word is listed.', 'The matching text is highlighted in the excerpt.', 'Clearing the box restores the full list.']
+            },
+            {
+              id: 'UAT-022', title: 'Multiple words match in any order, and a quoted phrase does not', priority: 'medium', story: 'US-407',
+              purpose: 'Word-order-sensitive search fails people constantly. Quoting is how you ask for the strict version.',
+              pre: ['A conversation containing a sentence such as "roll out the deployment"'],
+              steps: ['Search for <code>deployment roll</code> — the words reversed and not adjacent.', 'Now search for <code>"roll deployment"</code> with the quotes.'],
+              expect: ['The unquoted search finds the conversation.', 'The quoted search does not, because that exact phrase is not present.']
+            },
+            {
+              id: 'UAT-023', title: 'Search is case-insensitive, including accents', priority: 'medium', story: 'US-403',
+              purpose: 'Case folding that only works for plain ASCII quietly fails everyone whose notes are not in English.',
+              pre: ['A conversation containing a word with an accent, e.g. café'],
+              steps: ['Search for the word in lower case.', 'Search again in capitals, e.g. <code>CAFÉ</code>.'],
+              expect: ['Both searches find the same conversation.']
+            },
+            {
+              id: 'UAT-024', title: 'Search makes no network call', priority: 'critical', story: 'US-403',
+              purpose: 'What you search for is at least as sensitive as what you wrote. It must not leave the machine.',
+              pre: ['Ability to disconnect from the network'],
+              steps: ['Turn off Wi-Fi or unplug the network.', 'Search your conversations.'],
+              expect: ['Search still works normally and returns the same results.'],
+              watch: 'Any error mentioning the network here is a fail.'
+            },
+            {
+              id: 'UAT-025', title: 'A conversation exports to Markdown and JSON', priority: 'high', story: 'US-404',
+              purpose: 'Export is the escape hatch that stops the app being a data prison.',
+              pre: ['A conversation with several messages'],
+              steps: ['Open the conversation and choose export as Markdown.', 'Save it via the system dialog.', 'Repeat as JSON.', 'Open both files in a text editor.'],
+              expect: ['A system save dialog appears — you choose the location, not the app.', 'Both files contain the full transcript, the model and timestamps.', 'Roles are clearly distinguished in the Markdown.']
+            },
+            {
+              id: 'UAT-026', title: 'A secret in a message is redacted in the export', priority: 'critical', story: 'US-404',
+              purpose: 'Exports get emailed and attached to tickets. A key that survives export is a key that leaks.',
+              pre: ['A scratch conversation'],
+              steps: ['Send a message containing a fake key such as <code>sk-ant-api03-AAAABBBBCCCCDDDDEEEEFFFF11112222</code>.', 'Export the conversation as both formats.', 'Search both files for that string.'],
+              expect: ['The fake key does not appear in either file.', 'The surrounding message is still readable.'],
+              watch: 'Also check the conversation title — it is derived from your first message.'
+            },
+            {
+              id: 'UAT-027', title: 'An awkward title still produces a usable file name', priority: 'medium', story: 'US-408',
+              purpose: 'A non-Latin or reserved name must not collapse into an unreadable id or an unopenable file.',
+              pre: ['Ability to rename or create conversations'],
+              steps: ['Create a conversation whose first message is in a non-Latin script, e.g. Japanese or Arabic.', 'Export it and look at the suggested file name.', 'If you are on Windows, also try one titled exactly <code>CON</code>.'],
+              expect: ['The suggested name is readable and related to the title, not a bare id.', 'It carries the correct extension.', 'A reserved Windows name is adjusted rather than used as-is.']
+            }
+          ]
+        },
+        {
+          id: 'agents', title: 'Agents, souls and the team', aid: 'team',
+          why: 'Agents are the point of the product. A team must be creatable, routable and comprehensible without reading the source.',
+          cases: [
+            {
+              id: 'UAT-031', title: 'An agent can be created and given a persona', priority: 'critical', story: 'Spec §4',
+              purpose: 'If creating an agent is confusing, nothing downstream will be used.',
+              pre: ['A working connection and model'],
+              steps: ['Go to <b>Agents</b> and create one.', 'Give it a name, a title, a role and a manager.', 'Give it a connection and a model.', 'Write a short SOUL.md persona, e.g. "You always answer in exactly two sentences."', 'Save.'],
+              expect: ['The agent appears in the list and on the team view.', 'Reopening it shows everything you typed.']
+            },
+            {
+              id: 'UAT-032', title: 'The persona actually changes the answer', priority: 'high', story: 'Spec §3',
+              purpose: 'A persona that is stored but not sent is a convincing illusion. This proves it reaches the model.',
+              pre: ['UAT-031 passed, with a distinctive persona'],
+              steps: ['Chat with that agent and ask an open question.', 'Compare with the same question asked in a plain direct chat.'],
+              expect: ['The agent obeys its persona, e.g. answers in exactly two sentences.', 'The plain chat does not.']
+            },
+            {
+              id: 'UAT-033', title: 'The team hierarchy is enforced', priority: 'medium', story: 'Spec §4',
+              purpose: 'Routing depends on the graph being valid. Invalid shapes should be refused at the point of editing, not at run time.',
+              pre: ['Several agents'],
+              steps: ['Try to give the app two orchestrators.', 'Try to make an agent report to itself.', 'Try to build a reporting cycle between two agents.'],
+              expect: ['Each attempt is refused with a reason.', 'The team view still renders correctly afterwards.']
+            },
+            {
+              id: 'UAT-034', title: 'Delegation reaches a specialist and comes back', priority: 'high', story: 'Spec §4',
+              purpose: 'Delegation is the headline capability; a user needs to see it happen rather than take it on trust.',
+              pre: ['An orchestrator with at least one specialist that has its own model'],
+              steps: ['Ask the orchestrator something clearly inside the specialist\'s remit.', 'Watch the run activity.', 'Open <b>Ops</b> and look at the runs list.'],
+              expect: ['The specialist is invoked.', 'Its answer is folded into the final reply.', 'Both runs are visible and attributable afterwards.']
+            },
+            {
+              id: 'UAT-035', title: 'An archived agent stops being offered', priority: 'medium', story: 'Spec §4',
+              purpose: 'Soft delete must be genuinely reversible and must not leave dangling references.',
+              pre: ['A disposable agent'],
+              steps: ['Archive it.', 'Check the chat agent picker and the team view.', 'Restore it.'],
+              expect: ['It disappears from the pickers but appears in a removed list.', 'Restoring brings it back intact.']
+            }
+          ]
+        },
+        {
+          id: 'images', title: 'Images for vision models', aid: null,
+          why: 'Attaching an image should be offered only when the selected model can actually see it, and refused with a reason when it cannot.',
+          cases: [
+            {
+              id: 'UAT-041', title: 'An image can be attached and is understood', priority: 'high', story: 'US-801',
+              purpose: 'Vision is only useful if the picture genuinely reaches the model.',
+              pre: ['A vision-capable model selected, e.g. a recent GPT or Claude model', 'A PNG or JPEG on disk'],
+              steps: ['In the composer, press the image button and choose a file.', 'Confirm a chip appears with the file name and size.', 'Ask "What is in this image?" and send.'],
+              expect: ['The reply describes the actual image.', 'The attachment is visible in the transcript afterwards.']
+            },
+            {
+              id: 'UAT-042', title: 'A model with no vision refuses with a reason', priority: 'high', story: 'US-801',
+              purpose: 'Silently dropping the image would produce a confidently wrong answer about a picture the model never saw.',
+              pre: ['A text-only model selected'],
+              steps: ['Look at the image button.', 'Hover it or read the message near the composer.'],
+              expect: ['Attaching is unavailable.', 'The reason names the model or the missing capability.']
+            },
+            {
+              id: 'UAT-043', title: 'An attachment can be removed before sending', priority: 'medium', story: 'US-801',
+              purpose: 'Attaching the wrong file is common; it must not force you to abandon the message.',
+              pre: ['A vision-capable model'],
+              steps: ['Attach two images.', 'Remove one using its remove control.', 'Send the message.'],
+              expect: ['Only the remaining image is sent.', 'The composer text is untouched by the removal.']
+            }
+          ]
+        },
+        {
+          id: 'voice-in', title: 'Speaking to an agent', aid: 'audio',
+          why: 'Dictation opens a microphone, which is the most invasive thing this app can do. Every case here is about consent, honesty about the destination, and a clean fallback to typing.',
+          cases: [
+            {
+              id: 'UAT-051', title: 'Dictation is off, and invisible, until you ask for it', priority: 'critical', story: 'US-1501',
+              purpose: 'An opt-in that is on by default is not an opt-in. On a fresh profile there should be no microphone anywhere.',
+              pre: ['A profile where voice has never been enabled'],
+              steps: ['Open the composer without changing any settings.', 'Look for a microphone control.', 'Open <b>Settings → Voice</b> and read the state of "Speak to an agent".'],
+              expect: ['No microphone control is shown in the composer.', 'The setting is off.', 'No microphone permission prompt has ever appeared.']
+            },
+            {
+              id: 'UAT-052', title: 'Turning it on states where the audio will go, before recording', priority: 'critical', story: 'US-1501',
+              purpose: 'Being told after the fact is not consent. The destination must be on screen before the first byte exists.',
+              pre: ['A transcription connection and model configured in Settings → Voice'],
+              steps: ['Turn on "Speak to an agent".', 'Return to the composer without pressing anything.', 'Read the line beneath the composer.'],
+              expect: ['A microphone control appears.', 'A line states where audio goes — either that it stays on this machine, naming the local address, or that it is uploaded, naming the host.'],
+              watch: 'Vagueness is a fail. "Audio may be processed" is not an acceptable sentence here.'
+            },
+            {
+              id: 'UAT-053', title: 'A remote transcriber needs a second, separate consent', priority: 'critical', story: 'US-1501, NFR-PRV-01',
+              purpose: 'This is the single most important refusal in the voice feature: enabling dictation must not, by itself, authorise audio leaving the machine.',
+              pre: ['Voice input on, with a transcription connection pointing at a non-local host'],
+              steps: ['Ensure "Allow audio to leave this machine" is <b>off</b>.', 'Try to record.', 'Read the refusal.', 'Now turn that second consent on and try again.'],
+              expect: ['With the second consent off, recording is refused.', 'The refusal names the exact host that would have received the audio.', 'It offers a local server as the alternative.', 'With it on, recording proceeds.'],
+              watch: 'If recording starts with only one consent given, this is a critical privacy failure.'
+            },
+            {
+              id: 'UAT-054', title: 'A local transcriber never needs the second consent', priority: 'high', story: 'US-1501',
+              purpose: 'Keeping everything on the machine should be the easy path, not the awkward one.',
+              pre: ['A transcription server running on 127.0.0.1'],
+              steps: ['Point the transcription connection at the local server.', 'Leave "Allow audio to leave this machine" off.', 'Record a short message.'],
+              expect: ['Recording works with the second consent still off.', 'The status line states that audio stays on this machine.']
+            },
+            {
+              id: 'UAT-055', title: 'Recording is unmistakable while it is happening', priority: 'critical', story: 'US-1501',
+              purpose: 'An open microphone that is not obvious is the thing users are right to fear.',
+              pre: ['Working dictation'],
+              steps: ['Press the microphone control and speak for a few seconds.', 'Look at the button and the status line.', 'Check your operating system\'s own recording indicator.'],
+              expect: ['The button visibly changes — colour and icon — and reports itself as pressed.', 'A live status line says the microphone is open.', 'The OS recording indicator is lit.']
+            },
+            {
+              id: 'UAT-056', title: 'The transcript lands in the box for review, and is not sent', priority: 'critical', story: 'US-1501',
+              purpose: 'Speech recognition is wrong often enough that auto-sending would be unusable and occasionally embarrassing.',
+              pre: ['Working dictation'],
+              steps: ['Record a sentence and stop.', 'Wait for transcription to finish.', 'Watch the composer without pressing anything else.'],
+              expect: ['The text appears in the message box.', 'Nothing is sent.', 'You can edit the text before sending.', 'If the box already had text, the transcript is appended rather than replacing it.']
+            },
+            {
+              id: 'UAT-057', title: 'Refusing at the OS prompt is recoverable', priority: 'high', story: 'US-1501',
+              purpose: 'A denial must produce an instruction, not a dead end — and trying again later must work.',
+              pre: ['Ability to reset microphone permission for the app in system settings'],
+              steps: ['Revoke microphone access for the app in your OS privacy settings.', 'Try to record.', 'Read the message.', 'Grant access again and retry.'],
+              expect: ['A clear message says access was refused and points at system privacy settings.', 'It states that nothing was recorded.', 'After granting access, recording works without restarting the app.']
+            },
+            {
+              id: 'UAT-058', title: 'Turning the setting off is the same as refusing', priority: 'critical', story: 'US-1501',
+              purpose: 'The permission gate lives in the main process. Switching the feature off must genuinely close the microphone, not just hide the button.',
+              pre: ['Dictation previously working'],
+              steps: ['Turn "Speak to an agent" off in Settings.', 'Return to the composer.'],
+              expect: ['The microphone control disappears.', 'No page in the app can open the microphone while the setting is off.']
+            },
+            {
+              id: 'UAT-059', title: 'A long recording stops itself and keeps what it heard', priority: 'medium', story: 'US-1501',
+              purpose: 'An unbounded recording is a memory problem and an unpleasant surprise.',
+              pre: ['Working dictation', 'A minute of patience'],
+              steps: ['Start recording and keep talking for over a minute.'],
+              expect: ['Recording stops on its own at about sixty seconds.', 'A message says so and tells you to send this turn and continue.', 'What you already said is still transcribed rather than thrown away.']
+            },
+            {
+              id: 'UAT-060', title: 'A dictated secret is redacted before it is stored', priority: 'high', story: 'US-1501',
+              purpose: 'People read keys aloud. The transcript becomes a message, and the first message becomes the conversation title.',
+              pre: ['Working dictation'],
+              steps: ['Read a fake key aloud, e.g. "s k dash a n t dash a p i zero three dash A A A A B B B B".', 'Send it.', 'Look at the conversation title and the stored message.'],
+              expect: ['Anything recognised as a secret is masked.', 'The rest of the sentence is intact.']
+            }
+          ]
+        },
+        {
+          id: 'voice-out', title: 'Hearing the reply', aid: null,
+          why: 'Synthesis is local-only: reply text must never be posted to a cloud speech service. Beyond that, it has to be pleasant — no reading punctuation aloud, and an instant stop.',
+          cases: [
+            {
+              id: 'UAT-071', title: 'Spoken replies are off until you turn them on', priority: 'high', story: 'US-1502',
+              purpose: 'Sound leaves the screen and reaches whoever is in the room. It is never a safe default.',
+              pre: ['A fresh profile'],
+              steps: ['Send a message without touching voice settings.'],
+              expect: ['Nothing is spoken.', 'The setting in Settings → Voice is off.']
+            },
+            {
+              id: 'UAT-072', title: 'Speech starts while the answer is still arriving', priority: 'high', story: 'US-1502',
+              purpose: 'Waiting for a long reply to finish before speaking a word defeats the purpose of listening.',
+              pre: ['"Read replies aloud" turned on'],
+              steps: ['Ask a long question.', 'Listen while the text is still being written on screen.'],
+              expect: ['Speech begins before the reply is complete.', 'It follows the text rather than repeating or skipping sentences.']
+            },
+            {
+              id: 'UAT-073', title: 'Cancelling silences it instantly', priority: 'critical', story: 'US-1502',
+              purpose: 'A voice you cannot stop is the worst possible failure mode for this feature.',
+              pre: ['Spoken replies on, a long answer in progress'],
+              steps: ['While it is speaking, press <b>Stop</b>.'],
+              expect: ['The voice stops immediately, not at the end of the sentence or paragraph.']
+            },
+            {
+              id: 'UAT-074', title: 'Code and Markdown are not read out character by character', priority: 'high', story: 'US-1502',
+              purpose: 'Hearing "hash hash space asterisk asterisk" is unusable. Skipping must be announced rather than silent.',
+              pre: ['Spoken replies on'],
+              steps: ['Ask for an answer containing a code block, a heading, bold text and a link.', 'Listen.'],
+              expect: ['The prose is read naturally.', 'The code block is announced as skipped rather than read out.', 'A URL is announced as a link rather than spelled out.', 'No asterisks, hashes or pipes are pronounced.']
+            },
+            {
+              id: 'UAT-075', title: 'Any message can be replayed on demand', priority: 'medium', story: 'US-1502',
+              purpose: 'Listening means missing things. Replay is what makes the feature usable rather than a demo.',
+              pre: ['A finished conversation, spoken replies on'],
+              steps: ['Find the replay control on an earlier assistant message.', 'Press it.', 'Press it again on a different message while the first is speaking.'],
+              expect: ['The chosen message is read.', 'Starting a second replay stops the first rather than overlapping it.']
+            },
+            {
+              id: 'UAT-076', title: 'Voice, rate and language are selectable', priority: 'medium', story: 'US-1502',
+              purpose: 'Default synthesiser voices are widely disliked, and the default rate is too slow for regular use.',
+              pre: ['Spoken replies on, more than one system voice installed'],
+              steps: ['In Settings → Voice, choose a different voice.', 'Change the rate to something fast.', 'Trigger a reply.'],
+              expect: ['The chosen voice is used.', 'The rate changes audibly.', 'The choices survive a restart.']
+            },
+            {
+              id: 'UAT-077', title: 'An agent can be given its own voice', priority: 'high', story: 'US-1502',
+              purpose: 'A team you can tell apart by ear is the difference between listening to a team and listening to one narrator.',
+              pre: ['Two agents, spoken replies on, at least two installed voices'],
+              steps: ['Open an agent and find the <b>Voice</b> field in its editor.', 'Pick a voice different from the one in Settings and save.', 'Chat with that agent and listen.', 'Now chat with a second agent that still says "Use the voice chosen in Settings".'],
+              expect: ['The first agent speaks in its own voice.', 'The second uses the global Settings voice.', 'Speaking rate and language stay the same for both — only the voice differs.']
+            },
+            {
+              id: 'UAT-078', title: 'Only locally installed voices are offered', priority: 'critical', story: 'US-1502',
+              purpose: 'A cloud voice would mean the reply text — potentially containing your work — being posted to a speech vendor.',
+              pre: ['Spoken replies on'],
+              steps: ['Open the voice list in Settings and in an agent editor.', 'Compare it with the voices your operating system has installed.', 'Optionally, disconnect from the network and trigger a spoken reply.'],
+              expect: ['Every voice offered is one your system already has.', 'No voice is described as premium, network, enhanced-online or similar.', 'Speech still works with the network disconnected.']
+            }
+          ]
+        },
+        {
+          id: 'handsfree', title: 'Hands-free conversation', aid: 'handsfree',
+          why: 'This mode holds a microphone open with no hand on it. Its refusals are the entire safety story, and there must always be one visible way out.',
+          cases: [
+            {
+              id: 'UAT-081', title: 'Silence ends the turn and sends it', priority: 'critical', story: 'US-1503',
+              purpose: 'The whole promise of the mode: talk, stop, and the turn goes without a keystroke.',
+              pre: ['Working dictation'],
+              steps: ['Press the hands-free control next to the microphone.', 'Speak a sentence.', 'Stop talking and do nothing at all.'],
+              expect: ['After a short pause the turn ends by itself.', 'The message is sent without you pressing anything.', 'The status line describes each stage: listening, then turning it into text, then waiting for the reply.']
+            },
+            {
+              id: 'UAT-082', title: 'The microphone is muted while the agent speaks', priority: 'critical', story: 'US-1503',
+              purpose: 'If the microphone stayed open, the spoken reply would be transcribed straight back in as your next turn — an endless loop with itself.',
+              pre: ['Hands-free on, spoken replies on'],
+              steps: ['Ask a question and let the agent begin speaking.', 'Read the status line while it speaks.', 'Stay completely silent throughout.'],
+              expect: ['The status line says the microphone is muted while the agent is speaking.', 'The recording indicator is off during the reply.', 'The reply is not echoed back as a new message.'],
+              watch: 'If the agent starts answering itself, fail this immediately and leave the mode.'
+            },
+            {
+              id: 'UAT-083', title: 'One control always exits and always closes the microphone', priority: 'critical', story: 'US-1503',
+              purpose: 'A continuous microphone loop with no obvious exit is unacceptable regardless of what else it does well.',
+              pre: ['Hands-free on'],
+              steps: ['While it is listening, find the exit control.', 'Press it.', 'Check the recording indicator.', 'Enter the mode again and press exit at a different stage — while it is transcribing or while the agent is speaking.'],
+              expect: ['The exit control is visible and enabled at every stage.', 'Pressing it leaves the mode immediately.', 'The recording indicator goes out every time.']
+            },
+            {
+              id: 'UAT-084', title: 'A tool approval pauses the loop', priority: 'critical', story: 'US-1503, US-1403',
+              purpose: 'Approving a side-effecting tool must stay a deliberate act. A spoken "yes" is not a decision the app should act on.',
+              pre: ['Hands-free on, an MCP server with a tool that requires approval'],
+              steps: ['Speak a request that will make the agent ask for that tool.', 'Wait for the approval to be raised.', 'Read the status line.', 'Say "yes, go ahead" out loud.'],
+              expect: ['The loop stops listening and says it is paused for an approval.', 'Speaking does not approve anything.', 'The loop resumes only after you approve or reject it by hand.']
+            },
+            {
+              id: 'UAT-085', title: 'A silent room does not send empty turns forever', priority: 'medium', story: 'US-1503',
+              purpose: 'An unattended loop that keeps reopening a microphone is exactly the runaway this bound exists to prevent.',
+              pre: ['Hands-free on'],
+              steps: ['Enter hands-free and say nothing at all.', 'Leave it for a few minutes.'],
+              expect: ['No empty messages are sent.', 'After a few fruitless turns the mode stops itself and says why.']
+            },
+            {
+              id: 'UAT-086', title: 'The mode does not survive a restart', priority: 'high', story: 'US-1503',
+              purpose: 'An app that starts up listening is an app nobody should trust.',
+              pre: ['Hands-free currently on'],
+              steps: ['With hands-free active, quit the app.', 'Start it again and look at the composer.'],
+              expect: ['Hands-free is off.', 'Nothing is listening until you ask again.']
+            }
+          ]
+        },
+        {
+          id: 'mcp', title: 'MCP servers and tool approvals', aid: 'approval',
+          why: 'This is where an agent stops talking and starts doing. The approval gate is the last line of defence, and credentials must never appear in a trace.',
+          cases: [
+            {
+              id: 'UAT-091', title: 'An MCP server can be added and its tools discovered', priority: 'high', story: 'US-1401, US-1402',
+              purpose: 'Discovery before use is what lets you see what an agent could do before it does it.',
+              pre: ['An MCP server available over stdio or HTTP'],
+              steps: ['Open <b>MCP</b> and add the server.', 'Press test or connect.', 'Read the discovered tool list.'],
+              expect: ['The connection reports success or a specific failure.', 'Tools are listed with names and descriptions.', 'Each tool shows whether it is read-only.']
+            },
+            {
+              id: 'UAT-092', title: 'A read-only tool runs without interrupting you', priority: 'medium', story: 'US-1403',
+              purpose: 'Approving every harmless read would train people to approve everything.',
+              pre: ['A connected MCP server with a read-only tool, granted to an agent'],
+              steps: ['Ask the agent something that needs that tool.', 'Watch the transcript.'],
+              expect: ['The tool runs without an approval prompt.', 'The call and its result appear in the transcript as plain, inert text.']
+            },
+            {
+              id: 'UAT-093', title: 'Anything with a side effect waits for you', priority: 'critical', story: 'US-1403',
+              purpose: 'The core safety property of the whole tool system.',
+              pre: ['A tool that is not declared read-only'],
+              steps: ['Ask the agent to do something requiring that tool.', 'Watch for the approval.', 'Reject it.', 'Ask again and approve it.'],
+              expect: ['The run pauses and asks.', 'Rejecting means the tool does not run, and the agent is told.', 'Approving lets exactly that one call proceed.'],
+              watch: 'A single side-effecting call that runs without asking is a critical failure.'
+            },
+            {
+              id: 'UAT-094', title: 'Tool output is rendered as text, never as markup', priority: 'critical', story: 'US-901',
+              purpose: 'Tool output comes from outside the app entirely. It is the least trustworthy content on the screen.',
+              pre: ['A tool whose output you can influence'],
+              steps: ['Arrange for the tool to return a string containing HTML, e.g. <code>&lt;b&gt;bold&lt;/b&gt;&lt;script&gt;alert(1)&lt;/script&gt;</code>.', 'Read the transcript.'],
+              expect: ['The literal characters are shown.', 'Nothing is bold, and no dialog appears.']
+            },
+            {
+              id: 'UAT-095', title: 'Credentials never appear in the trace', priority: 'critical', story: 'Spec §11',
+              purpose: 'Traces are the thing people paste into bug reports.',
+              pre: ['An MCP server configured with a token or header'],
+              steps: ['Use the server so a trace is recorded.', 'Open <b>Data → API traces</b> and read the records.', 'Also check <b>Data → MCP servers</b>.'],
+              expect: ['No token, header value or key is visible.', 'Redacted values are shown as a mask rather than omitted silently.']
+            }
+          ]
+        },
+        {
+          id: 'work', title: 'Projects, tasks and pipelines', aid: null,
+          why: 'Durable work is what separates this from a chat window. It must survive restarts and preserve partial results when something fails.',
+          cases: [
+            {
+              id: 'UAT-101', title: 'Tasks move across the board and stay moved', priority: 'medium', story: 'Spec §10',
+              purpose: 'A board that forgets is worse than no board.',
+              pre: ['A project'],
+              steps: ['Create a few tasks.', 'Drag one to In progress and one to Done.', 'Restart the app.'],
+              expect: ['The lanes are as you left them.', 'Nothing was silently reordered or lost.']
+            },
+            {
+              id: 'UAT-102', title: 'Deleting a project does not destroy its tasks', priority: 'medium', story: 'US-1201',
+              purpose: 'Cascading deletes turn a misclick into data loss.',
+              pre: ['A project with tasks'],
+              steps: ['Delete the project.', 'Look for its tasks.'],
+              expect: ['The tasks still exist, unfiled, rather than being deleted with the project.']
+            },
+            {
+              id: 'UAT-103', title: 'A pipeline runs its stages in order and keeps artifacts', priority: 'medium', story: 'Spec §10',
+              purpose: 'A multi-stage run is only auditable if each stage leaves evidence behind.',
+              pre: ['Two or more agents with models'],
+              steps: ['Build a pipeline of two or three stages with different owners.', 'Run it.', 'Open the execution and inspect each stage.'],
+              expect: ['Stages run in order.', 'Each stage stores its brief and its output.', 'A completed final stage moves the work to review.']
+            },
+            {
+              id: 'UAT-104', title: 'A failing stage preserves what came before it', priority: 'high', story: 'Spec §10',
+              purpose: 'Throwing away three successful stages because the fourth failed is the behaviour this is testing against.',
+              pre: ['A pipeline'],
+              steps: ['Break one middle stage — remove its agent\'s model, for example.', 'Run the pipeline.', 'Inspect the execution.'],
+              expect: ['The failure is reported clearly against the stage that failed.', 'Artifacts from earlier stages are still there.']
+            }
+          ]
+        },
+        {
+          id: 'schedules', title: 'Schedules, heartbeat and background execution', aid: 'background',
+          why: 'These run when nobody is watching, so they need to be predictable, bounded and honest about what they missed.',
+          cases: [
+            {
+              id: 'UAT-111', title: 'A recurrence can be built without knowing cron', priority: 'high', story: 'US-1601',
+              purpose: 'Cron syntax is a genuine barrier. The preview is what turns a guess into a decision.',
+              pre: ['An agent with a model'],
+              steps: ['Open <b>Ops → Schedules</b> and create one.', 'Use the <b>Repeats</b> menu — try every 30 minutes, then daily, then weekly.', 'Read the preview of the next three runs.', 'Try to clear every day from a weekly schedule.'],
+              expect: ['Each preset fills only the fields it needs.', 'The next three occurrences are shown in the chosen time zone before you save.', 'The last remaining weekday cannot be cleared, because that schedule would never fire.']
+            },
+            {
+              id: 'UAT-112', title: 'A raw cron expression is still accepted and validated', priority: 'medium', story: 'US-1601',
+              purpose: 'The escape hatch must remain, and it must fail loudly rather than silently storing nonsense.',
+              pre: ['The schedule form open'],
+              steps: ['Choose the custom cron option.', 'Enter a valid expression such as <code>*/15 * * * *</code>.', 'Then enter deliberate nonsense such as <code>banana</code>.'],
+              expect: ['The valid expression previews correctly and saves.', 'The invalid one is refused with a reason and cannot be saved.']
+            },
+            {
+              id: 'UAT-113', title: 'Run now works, and a schedule can be paused', priority: 'high', story: 'Spec §10',
+              purpose: 'Waiting half an hour to find out whether a schedule works is not a testing strategy.',
+              pre: ['A saved schedule'],
+              steps: ['Press <b>Run now</b>.', 'Watch the status column.', 'Pause the schedule and confirm it no longer shows a next run.'],
+              expect: ['The run starts immediately and its status updates through to a terminal state.', 'A paused schedule shows as paused and does not fire.']
+            },
+            {
+              id: 'UAT-114', title: 'A healthy team heartbeat costs nothing', priority: 'high', story: 'US-1602',
+              purpose: 'A sweep that calls the model for every agent every half hour would be ruinously expensive and pointless when nothing is wrong.',
+              pre: ['A team with no stalled or failed work', 'A team-targeted heartbeat schedule'],
+              steps: ['Run the heartbeat now.', 'Open <b>Data → API traces</b> and look for model calls from that sweep.'],
+              expect: ['The sweep completes and records a result.', 'No model call is made when nothing needs attention.']
+            },
+            {
+              id: 'UAT-115', title: 'The heartbeat escalates when something is actually wrong', priority: 'medium', story: 'US-1602',
+              purpose: 'The other half of the same promise: silence when healthy, a digest when not.',
+              pre: ['A heartbeat schedule'],
+              steps: ['Create a stalled or unassigned task so the sweep has something to find.', 'Run the heartbeat.', 'Read the digest.'],
+              expect: ['The orchestrator is invoked this time.', 'The digest names what it found.', 'Running it again with nothing changed does not produce a second identical digest.']
+            },
+            {
+              id: 'UAT-116', title: 'Closing the window stops schedules — unless you say otherwise', priority: 'critical', story: 'US-1603',
+              purpose: 'This is the behaviour users are most often surprised by, so the app must state it plainly in both positions.',
+              pre: ['An enabled schedule'],
+              steps: ['Open <b>Settings → Background execution</b> and read the description with the toggle off.', 'Turn it on and read it again.'],
+              expect: ['With it off, the text says closing the window quits the app and schedules stop.', 'With it on, the text says the app keeps running and a tray item stays on screen.', 'The description reflects how many schedules are actually enabled.']
+            },
+            {
+              id: 'UAT-117', title: 'Background mode keeps schedules firing, visibly', priority: 'critical', story: 'US-1603',
+              purpose: 'Anything running unattended must be visible and stoppable without hunting through a task manager.',
+              pre: ['Background execution on, a schedule set to fire within a few minutes'],
+              steps: ['Close the app window — do not quit.', 'Find the clock icon in the tray or menu bar.', 'Read its tooltip and open its menu.', 'Wait for the schedule to fire, then reopen the window and check the run.'],
+              expect: ['The app does not quit.', 'A tray item is visible and its tooltip says how many schedules are running.', 'The menu offers to open the window, stop background execution, and quit.', 'The scheduled run happened while the window was closed.']
+            },
+            {
+              id: 'UAT-118', title: 'Background execution can be stopped from the tray', priority: 'critical', story: 'US-1603',
+              purpose: 'With no window on screen, the tray menu is the only way out. It must actually work.',
+              pre: ['UAT-117 in progress, window closed'],
+              steps: ['Choose <b>Stop running in the background</b> from the tray menu.', 'Reopen the app and check Settings → Background execution.'],
+              expect: ['The tray item disappears.', 'The setting now reads as off — the tray and the settings page agree.']
+            },
+            {
+              id: 'UAT-119', title: 'Runs missed while closed are counted, not replayed', priority: 'high', story: 'US-1603',
+              purpose: 'Losing overnight runs silently is bad; firing seventeen of them at breakfast is worse. The app should do neither.',
+              pre: ['Background execution OFF', 'A frequent schedule, e.g. every 15 minutes'],
+              steps: ['Quit the app entirely and leave it closed for at least an hour.', 'Start it again.', 'Open <b>Ops → Schedules</b> and look at that schedule\'s row.', 'Then look at the runs list.'],
+              expect: ['The row reports how many runs were missed while the app was closed.', 'Hovering it explains that they were caught up as a single run.', 'Exactly one catch-up run appears — not one per missed occurrence.', 'The next run time is in the future.']
+            },
+            {
+              id: 'UAT-120', title: 'Launching twice does not run two schedulers', priority: 'high', story: 'US-1603',
+              purpose: 'Two running copies would fire every schedule twice, which is invisible until it has already happened.',
+              pre: ['Background execution on, window closed, tray item visible'],
+              steps: ['Launch the app again from the dock, Start menu or launcher.'],
+              expect: ['The existing window is brought back rather than a second app starting.', 'Only one tray item exists.']
+            }
+          ]
+        },
+        {
+          id: 'memory', title: 'Memory, skills and the LLM wiki', aid: null,
+          why: 'These are the things that make an agent feel like it knows you. They are also files on your disk that must never be silently overwritten.',
+          cases: [
+            {
+              id: 'UAT-131', title: 'A memory note reaches the agent', priority: 'high', story: 'Spec §6',
+              purpose: 'Memory that is stored but not used is the most common illusion in agent tools.',
+              pre: ['An agent with a model'],
+              steps: ['Open <b>Memory</b> and add a distinctive fact to the agent\'s baseline, e.g. "The project codename is Bluebird."', 'Start a new conversation with that agent and ask for the codename.'],
+              expect: ['The agent answers correctly from memory, without being told in the conversation.']
+            },
+            {
+              id: 'UAT-132', title: 'Compression proposes rather than destroys', priority: 'high', story: 'Spec §6',
+              purpose: 'Automatic memory rewriting without review is how notes quietly lose their meaning.',
+              pre: ['A memory file long enough to trigger a compression proposal'],
+              steps: ['Trigger or wait for a compression proposal.', 'Read it.', 'Reject it, and check the original.', 'Accept one and check what happened to the original.'],
+              expect: ['A proposal is shown for review rather than applied.', 'Rejecting changes nothing.', 'Accepting archives the original rather than deleting it.']
+            },
+            {
+              id: 'UAT-133', title: 'A skill can be imported and is used in order', priority: 'medium', story: 'Spec §5',
+              purpose: 'Skills are instructions; their order determines behaviour.',
+              pre: ['A Markdown skill file'],
+              steps: ['Import the skill.', 'Assign two skills to an agent in a specific order.', 'Run the agent and observe.'],
+              expect: ['The skill appears in the catalog.', 'The assigned order is preserved after saving and reopening.']
+            },
+            {
+              id: 'UAT-134', title: 'The LLM wiki is read, not written', priority: 'high', story: 'Spec §6',
+              purpose: 'The wiki is your own folder of notes. The app reading it is useful; the app editing it is alarming.',
+              pre: ['A wiki folder referenced in Settings'],
+              steps: ['Note the modification times of a few wiki files.', 'Run several agent conversations that use wiki context.', 'Check the modification times again.'],
+              expect: ['The agent demonstrably used the wiki content.', 'No wiki file was modified by the app.']
+            }
+          ]
+        },
+        {
+          id: 'settings', title: 'Settings, themes and updates', aid: null,
+          why: 'Preferences must persist, and the one preference that fetches remote code must be opt-in and honest about it.',
+          cases: [
+            {
+              id: 'UAT-141', title: 'All six themes apply and persist', priority: 'medium', story: 'US-701',
+              purpose: 'A theme that reverts on restart, or one with unreadable text, is a daily irritation.',
+              pre: ['The app open'],
+              steps: ['Switch through every theme in Settings, including both light ones.', 'On each, visit Chat, Agents and Ops.', 'Restart the app.'],
+              expect: ['Every theme is legible — text against background, and disabled controls still distinguishable.', 'The chosen theme survives the restart.']
+            },
+            {
+              id: 'UAT-142', title: 'Prompt presets can be saved and applied', priority: 'medium', story: 'US-601',
+              purpose: 'Re-typing a system prompt and temperature for every conversation is the friction presets exist to remove.',
+              pre: ['A working connection'],
+              steps: ['Create a preset with a system prompt, temperature and max tokens.', 'Start a conversation and apply the preset from the composer.', 'Restart the app and check the preset still exists.'],
+              expect: ['The preset can be applied from the chat screen, not only created in settings.', 'Only presets belonging to the selected connection are offered.', 'It survives a restart.']
+            },
+            {
+              id: 'UAT-143', title: 'Automatic updates are off until you turn them on', priority: 'critical', story: 'US-1002',
+              purpose: 'An update is remote code delivery. It must never be fetched without being asked for.',
+              pre: ['A fresh profile'],
+              steps: ['Open <b>Settings → Updates</b> without changing anything.', 'Read the toggle state and the description.', 'Press <b>Check now</b> once, deliberately.'],
+              expect: ['The automatic check is off by default.', 'The description says plainly that turning it on contacts a remote server.', 'A manual check reports a clear status and does not freeze the page.']
+            },
+            {
+              id: 'UAT-144', title: 'An update error says something useful and nothing sensitive', priority: 'medium', story: 'US-1002',
+              purpose: 'Updater errors are famous for echoing internal URLs and stack traces at the user.',
+              pre: ['Ability to disconnect the network'],
+              steps: ['Disconnect the network.', 'Press <b>Check now</b>.', 'Read the status.'],
+              expect: ['A short, readable message appears.', 'It is not a stack trace and does not run off the screen.']
+            }
+          ]
+        },
+        {
+          id: 'ops', title: 'Operations, traces and local data', aid: null,
+          why: 'Everything the app did should be inspectable afterwards, without any of it having been sent anywhere.',
+          cases: [
+            {
+              id: 'UAT-151', title: 'Every run is visible after the fact', priority: 'high', story: 'Spec §10',
+              purpose: 'If a scheduled or delegated run cannot be inspected later, nothing about the system is debuggable.',
+              pre: ['Several runs, including a scheduled one and a delegated one'],
+              steps: ['Open <b>Ops</b> and read the runs list.', 'Open one run and read its detail.'],
+              expect: ['Each run shows its agent, status, timing and outcome.', 'Delegated and scheduled runs are attributable to their parent or schedule.']
+            },
+            {
+              id: 'UAT-152', title: 'Traces record what happened, not what was said', priority: 'critical', story: 'Spec §11',
+              purpose: 'A trace that stores whole prompts is a second copy of everything sensitive you have ever typed.',
+              pre: ['Several completed runs'],
+              steps: ['Open <b>Data → API traces</b>.', 'Read several records closely.'],
+              expect: ['Request counts, flags and a short bounded response preview are present.', 'Full prompts and injected memory are not.', 'Traces can be cleared.']
+            },
+            {
+              id: 'UAT-153', title: 'The data explorer is read-only', priority: 'high', story: 'US-1203',
+              purpose: 'An inspection tool that can edit is no longer an inspection tool.',
+              pre: ['Some data in the app'],
+              steps: ['Open <b>Data</b> and visit several tabs.', 'Try to change a value anywhere.'],
+              expect: ['Every tab renders its records.', 'Nothing is editable.']
+            },
+            {
+              id: 'UAT-154', title: 'The app recovers from a hard kill', priority: 'high', story: 'US-1201',
+              purpose: 'Power loss and force-quit happen. Losing or corrupting the database when they do is not acceptable.',
+              pre: ['An active conversation'],
+              steps: ['While a reply is streaming, force-quit the app — kill the process rather than closing the window.', 'Start it again.', 'Open the conversation.'],
+              expect: ['The app starts normally.', 'Earlier messages are intact.', 'The interrupted reply is either present as a partial or cleanly absent, not corrupt.']
+            }
+          ]
+        },
+        {
+          id: 'a11y', title: 'Accessibility and resilience', aid: null,
+          why: 'The features above have to work for someone using a keyboard, a screen reader, or a small window — and has to degrade honestly when the network is gone.',
+          cases: [
+            {
+              id: 'UAT-161', title: 'The app is usable at a small window size', priority: 'medium', story: 'Spec §9',
+              purpose: 'Side-by-side working is the normal case for a tool like this.',
+              pre: ['The app open'],
+              steps: ['Resize the window to roughly 900 × 600.', 'Visit Chat, Agents, Ops and Settings.'],
+              expect: ['Nothing is clipped or unreachable.', 'The composer and its controls remain usable.', 'No horizontal scrolling is needed to reach a primary control.']
+            },
+            {
+              id: 'UAT-162', title: 'The composer is fully keyboard operable', priority: 'medium', story: 'Spec §9',
+              purpose: 'Voice and mouse are not the only ways in.',
+              pre: ['A working conversation'],
+              steps: ['Using only Tab, Shift+Tab, Enter and Space, reach and operate every composer control.', 'Send a message with Enter and insert a newline with Shift+Enter.'],
+              expect: ['Every control can be reached and activated.', 'Focus is always visible.', 'Enter sends and Shift+Enter adds a line.']
+            },
+            {
+              id: 'UAT-163', title: 'Status changes are announced, not only drawn', priority: 'high', story: 'US-1501',
+              purpose: 'An open microphone that is only communicated by colour is invisible to a screen-reader user.',
+              pre: ['A screen reader running, dictation on'],
+              steps: ['With the screen reader active, start and stop a recording.', 'Trigger a dictation refusal.'],
+              expect: ['The recording state is announced.', 'The refusal reason is announced, not just shown.']
+            },
+            {
+              id: 'UAT-164', title: 'Losing the network fails honestly', priority: 'high', story: 'Spec §11',
+              purpose: 'The local-first claim means local things must keep working when the network does not.',
+              pre: ['A working conversation'],
+              steps: ['Disconnect the network.', 'Try to send a message.', 'Then search conversations, export one, browse agents and read memory.'],
+              expect: ['Sending fails with a clear, specific message.', 'Search, export, agents, memory and the data explorer all still work.', 'The app does not hang or crash.']
+            }
+          ]
+        }
+      ];
+
+      // ---------------------------------------------------------------------
+      // Rendering and state.
+      // ---------------------------------------------------------------------
+      const KEY = 'acp-uat-v1';
+      const state = load();
+
+      function load() {
+        try {
+          return JSON.parse(localStorage.getItem(KEY) || '{}') || {};
+        } catch {
+          return {};
+        }
+      }
+      function save() {
+        try {
+          localStorage.setItem(KEY, JSON.stringify(state));
+        } catch {
+          /* A full or blocked storage must not stop the tester working. */
+        }
+      }
+      function esc(value) {
+        return String(value).replace(/[&<>"]/g, (c) =>
+          ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
+        );
+      }
+
+      const allCases = SUITES.flatMap((s) => s.cases.map((c) => ({ ...c, suite: s.id })));
+      document.getElementById('case-count').textContent = allCases.length;
+
+      const VERDICTS = [
+        ['pass', 'Pass'],
+        ['fail', 'Fail'],
+        ['blocked', 'Blocked'],
+        ['skipped', 'Skip']
+      ];
+
+      // Build the DOM.
+      const host = document.getElementById('suites');
+      const toc = document.getElementById('toc-list');
+      SUITES.forEach((suite, index) => {
+        const aid = suite.aid ? AIDS[suite.aid] : null;
+        const section = document.createElement('section');
+        section.className = 'suite';
+        section.id = suite.id;
+        section.innerHTML = `
+          <div class="suite-head">
+            <div class="suite-num">${index + 1}</div>
+            <div>
+              <h2>${esc(suite.title)}</h2>
+              <p>${suite.why}</p>
+            </div>
+            <div class="suite-prog" data-prog="${suite.id}"></div>
+          </div>
+          ${aid ? `<div class="aid"><h3>${esc(aid.title)}</h3><p class="cap">${aid.cap}</p>${aid.svg}</div>` : ''}
+          <div data-cases="${suite.id}"></div>`;
+        host.appendChild(section);
+
+        const list = section.querySelector(`[data-cases="${suite.id}"]`);
+        suite.cases.forEach((c) => {
+          const saved = state[c.id] || {};
+          const el = document.createElement('article');
+          el.className = 'case';
+          el.dataset.id = c.id;
+          el.dataset.priority = c.priority;
+          el.dataset.status = saved.status || '';
+          el.dataset.text = (c.title + ' ' + c.purpose + ' ' + c.id).toLowerCase();
+          el.innerHTML = `
+            <div class="case-head">
+              <svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2 L8 6 L4 10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+              <span class="cid">${c.id}</span>
+              <span class="ctitle">${esc(c.title)}</span>
+              <span class="story">${esc(c.story)}</span>
+              <span class="pill p-${c.priority}">${c.priority}</span>
+              <span class="pill p-${saved.status || 'none'}" data-badge>${saved.status ? saved.status : ''}</span>
+            </div>
+            <div class="case-body">
+              <div class="why"><b>Why this matters.</b> ${c.purpose}</div>
+              ${c.pre && c.pre.length ? `<h4 class="lbl">Before you begin</h4><ul class="plain pre">${c.pre.map((p) => `<li>${p}</li>`).join('')}</ul>` : ''}
+              <h4 class="lbl">Steps</h4>
+              <ol class="steps">${c.steps.map((s, i) => `<li><span class="n">${i + 1}</span><span>${s}</span></li>`).join('')}</ol>
+              <h4 class="lbl">This passes when</h4>
+              <ul class="plain expect">${c.expect.map((e) => `<li>${e}</li>`).join('')}</ul>
+              ${c.watch ? `<div class="trap"><b>Watch out.</b> ${c.watch}</div>` : ''}
+              <div class="verdict">
+                ${VERDICTS.map(([v, label]) => `<button class="vbtn" data-v="${v}" aria-pressed="${saved.status === v}">${label}</button>`).join('')}
+                <span class="pre" data-when>${saved.at ? 'Recorded ' + saved.at : ''}</span>
+              </div>
+              <textarea class="notes" placeholder="Notes, actual result, screenshot reference…">${esc(saved.notes || '')}</textarea>
+              <p class="req">A failure needs a note: what did you see instead?</p>
+            </div>`;
+          list.appendChild(el);
+        });
+
+        toc.insertAdjacentHTML(
+          'beforeend',
+          `<li><a href="#${suite.id}">${esc(suite.title)}</a></li>`
+        );
+      });
+
+      // ---- interaction ----
+      host.addEventListener('click', (event) => {
+        const head = event.target.closest('.case-head');
+        if (head) {
+          head.parentElement.classList.toggle('open');
+          return;
+        }
+        const vbtn = event.target.closest('.vbtn');
+        if (!vbtn) return;
+        const card = vbtn.closest('.case');
+        const id = card.dataset.id;
+        const value = vbtn.dataset.v;
+        const entry = (state[id] = state[id] || {});
+        // Pressing the current verdict again clears it, so a misclick is undoable.
+        entry.status = entry.status === value ? '' : value;
+        entry.at = entry.status ? new Date().toLocaleString() : '';
+        card.dataset.status = entry.status;
+        card.querySelectorAll('.vbtn').forEach((b) =>
+          b.setAttribute('aria-pressed', String(b.dataset.v === entry.status))
+        );
+        const badge = card.querySelector('[data-badge]');
+        badge.className = 'pill p-' + (entry.status || 'none');
+        badge.textContent = entry.status || '';
+        card.querySelector('[data-when]').textContent = entry.at ? 'Recorded ' + entry.at : '';
+        save();
+        refresh();
+      });
+
+      host.addEventListener('input', (event) => {
+        if (!event.target.classList.contains('notes')) return;
+        const id = event.target.closest('.case').dataset.id;
+        state[id] = state[id] || {};
+        state[id].notes = event.target.value;
+        save();
+      });
+
+      // ---- environment fields ----
+      ['tester', 'build', 'os', 'date'].forEach((field) => {
+        const input = document.getElementById('env-' + field);
+        input.value = (state.__env && state.__env[field]) || '';
+        input.addEventListener('input', () => {
+          state.__env = state.__env || {};
+          state.__env[field] = input.value;
+          save();
+        });
+      });
+
+      // ---- progress ----
+      function refresh() {
+        const counts = { pass: 0, fail: 0, blocked: 0, skipped: 0 };
+        allCases.forEach((c) => {
+          const st = (state[c.id] || {}).status;
+          if (st && counts[st] !== undefined) counts[st] += 1;
+        });
+        const total = allCases.length;
+        const track = document.getElementById('track').children;
+        const order = ['pass', 'fail', 'blocked', 'skipped'];
+        order.forEach((k, i) => (track[i].style.width = (counts[k] / total) * 100 + '%'));
+        const done = order.reduce((sum, k) => sum + counts[k], 0);
+        document.getElementById('tally').innerHTML =
+          `<b>${done}</b>/${total} run · <b>${counts.pass}</b> pass · <b>${counts.fail}</b> fail · <b>${counts.blocked}</b> blocked · <b>${counts.skipped}</b> skipped`;
+
+        SUITES.forEach((suite) => {
+          const ran = suite.cases.filter((c) => (state[c.id] || {}).status).length;
+          const failed = suite.cases.filter((c) => (state[c.id] || {}).status === 'fail').length;
+          const node = document.querySelector(`[data-prog="${suite.id}"]`);
+          node.textContent = `${ran}/${suite.cases.length}` + (failed ? ` · ${failed} failed` : '');
+          node.style.color = failed ? 'var(--cp-danger)' : ran === suite.cases.length ? 'var(--cp-success)' : '';
+        });
+      }
+
+      // ---- filtering ----
+      const q = document.getElementById('q');
+      const fStatus = document.getElementById('f-status');
+      const fPriority = document.getElementById('f-priority');
+      function applyFilters() {
+        const text = q.value.trim().toLowerCase();
+        const status = fStatus.value;
+        const priority = fPriority.value;
+        document.querySelectorAll('.case').forEach((card) => {
+          const st = (state[card.dataset.id] || {}).status || '';
+          let show = true;
+          if (text && !card.dataset.text.includes(text)) show = false;
+          if (status === 'untested' && st) show = false;
+          else if (status && status !== 'untested' && st !== status) show = false;
+          if (priority === 'critical' && card.dataset.priority !== 'critical') show = false;
+          if (priority === 'high' && card.dataset.priority === 'medium') show = false;
+          card.classList.toggle('hidden', !show);
+        });
+        document.querySelectorAll('section.suite').forEach((section) => {
+          const any = section.querySelector('.case:not(.hidden)');
+          section.classList.toggle('hidden', !any);
+        });
+      }
+      [q, fStatus, fPriority].forEach((el) => el.addEventListener('input', applyFilters));
+
+      document.getElementById('expand').addEventListener('click', () =>
+        document.querySelectorAll('.case').forEach((c) => c.classList.add('open'))
+      );
+      document.getElementById('collapse').addEventListener('click', () =>
+        document.querySelectorAll('.case').forEach((c) => c.classList.remove('open'))
+      );
+
+      document.getElementById('reset').addEventListener('click', () => {
+        if (!confirm('Clear every verdict and note on this page? This cannot be undone.')) return;
+        localStorage.removeItem(KEY);
+        location.reload();
+      });
+
+      // ---- report ----
+      document.getElementById('export').addEventListener('click', () => {
+        const env = state.__env || {};
+        const counts = { pass: 0, fail: 0, blocked: 0, skipped: 0, untested: 0 };
+        const lines = [];
+        lines.push('# Agent Control Panel — UAT report', '');
+        lines.push(`- Tester: ${env.tester || '(not recorded)'}`);
+        lines.push(`- Build: ${env.build || '(not recorded)'}`);
+        lines.push(`- OS: ${env.os || '(not recorded)'}`);
+        lines.push(`- Date: ${env.date || new Date().toISOString().slice(0, 10)}`);
+        lines.push('');
+
+        const body = [];
+        SUITES.forEach((suite) => {
+          body.push('', `## ${suite.title}`, '');
+          suite.cases.forEach((c) => {
+            const entry = state[c.id] || {};
+            const st = entry.status || 'untested';
+            counts[st] = (counts[st] || 0) + 1;
+            const mark = { pass: '✅', fail: '❌', blocked: '⛔️', skipped: '➖', untested: '⬜️' }[st];
+            body.push(`- ${mark} **${c.id}** ${c.title} — ${st}`);
+            if (entry.notes && entry.notes.trim()) {
+              body.push(`  - Note: ${entry.notes.trim().replace(/\n+/g, ' ')}`);
+            }
+          });
+        });
+
+        lines.push(
+          `**Result:** ${counts.pass} passed · ${counts.fail} failed · ${counts.blocked} blocked · ${counts.skipped} skipped · ${counts.untested} not run (of ${allCases.length}).`
+        );
+        const failures = allCases.filter((c) => (state[c.id] || {}).status === 'fail');
+        if (failures.length) {
+          lines.push('', '## Failures', '');
+          failures.forEach((c) => {
+            lines.push(`- **${c.id}** ${c.title} (${c.priority}, ${c.story})`);
+            const note = (state[c.id] || {}).notes;
+            lines.push(`  - ${note && note.trim() ? note.trim().replace(/\n+/g, ' ') : 'No note recorded.'}`);
+          });
+        }
+        lines.push(...body);
+
+        document.getElementById('report-text').value = lines.join('\n');
+        document.getElementById('report').showModal();
+      });
+
+      document.getElementById('report-close').addEventListener('click', () =>
+        document.getElementById('report').close()
+      );
+      document.getElementById('report-copy').addEventListener('click', async () => {
+        const area = document.getElementById('report-text');
+        area.select();
+        try {
+          await navigator.clipboard.writeText(area.value);
+          document.getElementById('report-copy').textContent = 'Copied';
+          setTimeout(() => (document.getElementById('report-copy').textContent = 'Copy to clipboard'), 1500);
+        } catch {
+          document.execCommand('copy');
+        }
+      });
+
+      refresh();
+      applyFilters();
+    </script>
+  </body>
+</html>

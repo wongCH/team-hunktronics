@@ -76,7 +76,8 @@ beforeEach(() => {
       voiceInputEnabled: false,
       voiceConnectionId: null,
       voiceModel: null,
-      voiceRemoteAudioAllowed: false
+      voiceRemoteAudioAllowed: false,
+      backgroundSchedulesEnabled: false
     }
   });
   useChatStore.setState({

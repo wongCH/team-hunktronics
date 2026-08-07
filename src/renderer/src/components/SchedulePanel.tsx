@@ -8,11 +8,31 @@ import {
   JENNIFER_HEARTBEAT_ID
 } from '@shared/jenniferHeartbeat';
 import { api } from '@/lib/api';
+import { describeMissedRuns } from '@shared/background';
 import { useAppStore } from '@/store/useAppStore';
 import { Modal } from './Modal';
 import { HeartbeatDigest } from './HeartbeatDigest';
 import { RecurrenceEditor } from './RecurrenceEditor';
 import { ActivityIcon, PlusIcon, RefreshIcon, TrashIcon } from './icons';
+
+/**
+ * What a schedule lost while the app was closed (US-1603).
+ *
+ * Shown on the row rather than in a notification, because the point is that the loss is
+ * discoverable later: it is a fact about the schedule until the next launch replaces it.
+ *
+ * Exported prop-driven so the tests can pin the wording without the store.
+ */
+export function MissedRuns({ schedule }: { schedule: AgentSchedule }) {
+  const summary = describeMissedRuns(schedule, (at) => new Date(at).toLocaleString());
+  if (!summary) return null;
+  return (
+    <div className="text-[10px] text-amber-300 mt-1 max-w-48" title={summary}>
+      {schedule.missedRuns === 1 ? '1 run missed' : `${schedule.missedRuns} runs missed`} while
+      closed
+    </div>
+  );
+}
 
 function emptySchedule(agents: AgentConfig[]): AgentSchedule {
   const now = Date.now();
@@ -315,6 +335,7 @@ export function SchedulePanel() {
                             {schedule.lastError}
                           </div>
                         )}
+                        <MissedRuns schedule={schedule} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-2">

@@ -18,6 +18,7 @@ import type {
   LocalDataQuery,
   LocalDataResult,
   McpAuth,
+  McpAuthResult,
   McpServer,
   McpToolCallResult,
   McpToolCatalog,
@@ -65,6 +66,7 @@ import {
   McpHub,
   redact
 } from './mcpService';
+import { authorizeMcpServer, serializeTokens } from './mcpOAuth';
 import { ToolPolicyBroker } from './toolPolicy';
 import { normalizeImages, readImageAttachment } from './imageAttachments';
 import { boundTranscript, validateTranscriptionRequest } from './transcription';
@@ -124,6 +126,12 @@ interface Deps {
    * and every test — starts with the updater disabled (US-1002).
    */
   isPackaged?: boolean;
+  /**
+   * Called after settings are saved, so a preference with a process-level effect — today
+   * only background execution (US-1603) — takes hold without a restart. Injected rather
+   * than reaching for `app` here, which keeps this module free of the Electron lifecycle.
+   */
+  onSettingsChanged?: (settings: AppSettings) => void;
 }
 
 function parseSkill(
@@ -310,7 +318,8 @@ export function registerIpc({
   vault,
   memory,
   llmWiki,
-  isPackaged = false
+  isPackaged = false,
+  onSettingsChanged
 }: Deps): IpcRuntime {
   const activeStreams = new Map<string, AbortController>();
   let deviceFlow: DeviceFlowHandle | null = null;
@@ -790,13 +799,22 @@ export function registerIpc({
   /**
    * Validate the credential *shape* only. `hasSecret` is always reset here: the renderer
    * cannot assert that a secret exists, the handler recomputes it from the vault.
+   *
+   * The OAuth fields are equally untrusted. Endpoints and the issuer are NOT taken from the
+   * renderer at all — they are written by the sign-in handler from discovered metadata, so
+   * a saved record can never redirect a future token request somewhere else (US-1401). Only
+   * the client id, scope and an operator-supplied issuer hint survive a save.
    */
-  function validateMcpAuth(input: unknown, transport: McpTransport): McpAuth | undefined {
+  function validateMcpAuth(
+    input: unknown,
+    transport: McpTransport,
+    existing?: McpAuth
+  ): McpAuth | undefined {
     if (!input || typeof input !== 'object') return undefined;
     const value = input as Partial<McpAuth>;
     const type = value.type;
     if (type === undefined || type === 'none') return undefined;
-    if (type !== 'bearer' && type !== 'header' && type !== 'env') {
+    if (type !== 'bearer' && type !== 'header' && type !== 'env' && type !== 'oauth') {
       throw new Error('Invalid MCP authentication type.');
     }
     if (transport === 'http' && type === 'env') {
@@ -814,10 +832,49 @@ export function registerIpc({
       if (!SAFE_ENV_NAME.test(name)) throw new Error('Invalid authentication variable name.');
       return { type, name, hasSecret: false };
     }
+    if (type === 'oauth') {
+      const text = (raw: unknown, max: number): string | undefined => {
+        const trimmed = typeof raw === 'string' ? raw.trim() : '';
+        if (!trimmed) return undefined;
+        if (trimmed.length > max || CONTROL_CHARS.test(trimmed)) {
+          throw new Error('Invalid OAuth setting.');
+        }
+        return trimmed;
+      };
+      const clientId = text(value.clientId, 400);
+      const scope = text(value.scope, 1000);
+      const issuer = text(value.issuer, 2000);
+      if (issuer && !/^https:\/\//i.test(issuer)) {
+        throw new Error('An OAuth issuer must be an https URL.');
+      }
+      // Endpoints and expiry are carried over from what sign-in discovered, never accepted
+      // from the renderer. Changing the client id or issuer invalidates them.
+      const rediscover = existing?.clientId !== clientId || existing?.issuer !== issuer;
+      return {
+        type,
+        hasSecret: false,
+        ...(clientId ? { clientId } : {}),
+        ...(scope ? { scope } : {}),
+        ...(issuer ? { issuer } : {}),
+        ...(rediscover
+          ? {}
+          : {
+              ...(existing?.authorizationEndpoint
+                ? { authorizationEndpoint: existing.authorizationEndpoint }
+                : {}),
+              ...(existing?.tokenEndpoint ? { tokenEndpoint: existing.tokenEndpoint } : {}),
+              ...(existing?.resourceMetadata
+                ? { resourceMetadata: existing.resourceMetadata }
+                : {}),
+              ...(existing?.expiresAt ? { expiresAt: existing.expiresAt } : {}),
+              ...(existing?.authorizedAt ? { authorizedAt: existing.authorizedAt } : {})
+            })
+      };
+    }
     return { type, hasSecret: false };
   }
 
-  function validateMcpServer(input: unknown): McpServer {
+  function validateMcpServer(input: unknown, existing?: McpServer): McpServer {
     if (!input || typeof input !== 'object') throw new Error('Invalid MCP server payload.');
     const value = input as Partial<McpServer>;
     const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : randomUUID();
@@ -852,7 +909,7 @@ export function registerIpc({
       return Object.keys(out).length ? out : undefined;
     };
 
-    const auth = validateMcpAuth(value.auth, transport);
+    const auth = validateMcpAuth(value.auth, transport, existing?.auth);
     // Opt-in only, and never inferred: leaving this off keeps every tool behind the
     // approval gate regardless of what the remote server claims about itself.
     const trustAnnotations = value.trustAnnotations === true;
@@ -1495,7 +1552,9 @@ export function registerIpc({
   ipcMain.handle(IPC.mcpServersList, () => store.listMcpServers());
 
   ipcMain.handle(IPC.mcpServersSave, async (_e, input: unknown) => {
-    const validated = validateMcpServer(input);
+    const id = typeof (input as { id?: unknown })?.id === 'string' ? (input as { id: string }).id : '';
+    const existing = id ? (await store.listMcpServers()).find((item) => item.id === id) : undefined;
+    const validated = validateMcpServer(input, existing);
     // Older builds kept a bearer token or API key in the plaintext header map. Move it into
     // the encrypted vault on the next save so no credential value stays in mcp-servers.json.
     const legacy = extractLegacyCredential(validated);
@@ -1540,6 +1599,62 @@ export function registerIpc({
     const id = mcpServerId(input);
     await vault.clearSecret(mcpSecretKey(id));
     return persistMcpSecretState(id, false);
+  });
+
+  /**
+   * Interactive OAuth 2.1 sign-in for one HTTP MCP server (US-1401).
+   *
+   * The whole flow runs in the main process: the renderer asks for it and is told the
+   * outcome, but never sees a code, a token or the loopback port. The browser that opens is
+   * the user's own, so they can read the address bar and see who is asking for consent.
+   *
+   * Endpoints are written here from what discovery returned rather than from the payload,
+   * and the tokens go straight into the vault slot this server already uses.
+   */
+  ipcMain.handle(IPC.mcpServersAuthorize, async (_e, input: unknown): Promise<McpAuthResult> => {
+    const id = mcpServerId(input);
+    const server = (await store.listMcpServers()).find((item) => item.id === id);
+    if (!server) throw new Error('MCP server not found.');
+    if (server.auth?.type !== 'oauth') {
+      throw new Error('Set Authentication to "Sign in with OAuth 2.1" before signing in.');
+    }
+    try {
+      const result = await authorizeMcpServer(server, {
+        openExternal: (url) => shell.openExternal(url),
+        clientName: 'Agent Control Panel'
+      });
+      await vault.setSecret(mcpSecretKey(id), serializeTokens(result.tokens));
+      mcpHub.invalidate(id);
+      const now = Date.now();
+      const saved = await store.saveMcpServer({
+        ...server,
+        auth: {
+          ...server.auth,
+          hasSecret: true,
+          issuer: result.issuer.issuer,
+          clientId: result.clientId,
+          authorizationEndpoint: result.issuer.authorizationEndpoint,
+          tokenEndpoint: result.issuer.tokenEndpoint,
+          ...(result.tokens.scope ? { scope: result.tokens.scope } : {}),
+          ...(result.tokens.expiresAt ? { expiresAt: result.tokens.expiresAt } : {}),
+          authorizedAt: now
+        },
+        updatedAt: now
+      });
+      return {
+        ok: true,
+        message: `Signed in to ${result.issuer.issuer}. Tokens are held in the encrypted vault.`,
+        servers: saved
+      };
+    } catch (error) {
+      // A failed or abandoned sign-in changes nothing: no partial credential is stored, and
+      // the message is already written to be shown verbatim.
+      return {
+        ok: false,
+        message: redact((error as Error).message).slice(0, 600),
+        servers: await store.listMcpServers()
+      };
+    }
   });
 
   /**
@@ -1801,6 +1916,20 @@ export function registerIpc({
   ipcMain.handle(IPC.toolActionsAuthorize, (_event, request: unknown) =>
     toolPolicy.authorize(validateToolActionRequest(request))
   );
+  /**
+   * Captured tool evidence, read-only (US-1403).
+   *
+   * The store already drops expired records, so this can never hand back evidence past its
+   * 24-hour life. The content is third-party data that was sanitized and redacted when it
+   * was captured; it is display and model input only, and nothing here re-runs a tool.
+   */
+  ipcMain.handle(IPC.toolEvidenceList, (_event, runId: unknown): Promise<ToolEvidence[]> => {
+    if (runId === undefined || runId === null) return store.listToolEvidence();
+    if (typeof runId !== 'string' || !runId.trim() || runId.length > 200) {
+      throw new Error('Invalid run id.');
+    }
+    return store.listToolEvidence(runId.trim());
+  });
   ipcMain.handle(IPC.approvalsList, () => store.listApprovals());
   ipcMain.handle(IPC.approvalsDecide, (_event, approvalId: unknown, approved: unknown) => {
     if (typeof approvalId !== 'string' || !approvalId.trim() || approvalId.length > 200) {
@@ -1981,7 +2110,8 @@ export function registerIpc({
     const consents = [
       ['speakRepliesEnabled', 'Reading replies aloud'],
       ['voiceInputEnabled', 'Speaking to an agent'],
-      ['voiceRemoteAudioAllowed', 'Sending audio off this machine']
+      ['voiceRemoteAudioAllowed', 'Sending audio off this machine'],
+      ['backgroundSchedulesEnabled', 'Running schedules in the background']
     ] as const;
     for (const [key, label] of consents) {
       if (patch[key] !== undefined && typeof patch[key] !== 'boolean') {
@@ -2013,9 +2143,13 @@ export function registerIpc({
   }
 
   ipcMain.handle(IPC.settingsGet, () => store.getSettings());
-  ipcMain.handle(IPC.settingsSet, (_e, patch: unknown) =>
-    store.setSettings(validateSettingsPatch(patch))
-  );
+  ipcMain.handle(IPC.settingsSet, async (_e, patch: unknown) => {
+    const settings = await store.setSettings(validateSettingsPatch(patch));
+    // The saved value is what is applied, never the patch: a rejected or clamped field must
+    // not take effect at process level (US-1603).
+    onSettingsChanged?.(settings);
+    return settings;
+  });
 
   // ---- GitHub device flow ----
   ipcMain.handle(

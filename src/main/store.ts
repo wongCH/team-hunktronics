@@ -209,7 +209,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   voiceInputEnabled: false,
   voiceConnectionId: null,
   voiceModel: null,
-  voiceRemoteAudioAllowed: false
+  voiceRemoteAudioAllowed: false,
+  // Acting while nobody is watching is its own consent (US-1603): closing the window quits
+  // the app until the user says otherwise.
+  backgroundSchedulesEnabled: false
 };
 
 /** Plaintext (non-secret) persistence for connections, conversations, and settings. */
@@ -2104,7 +2107,10 @@ export class Store {
       voiceConnectionId:
         typeof partial.voiceConnectionId === 'string' ? partial.voiceConnectionId : null,
       voiceModel: typeof partial.voiceModel === 'string' ? partial.voiceModel : null,
-      voiceRemoteAudioAllowed: partial.voiceRemoteAudioAllowed === true
+      voiceRemoteAudioAllowed: partial.voiceRemoteAudioAllowed === true,
+      // And for acting unattended: a corrupt or hand-edited settings file cannot leave an
+      // agent running in the background (US-1603).
+      backgroundSchedulesEnabled: partial.backgroundSchedulesEnabled === true
     };
     if (JSON.stringify(partial) !== JSON.stringify(settings)) {
       await writeJson(this.settingsFile, settings);

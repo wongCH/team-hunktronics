@@ -642,7 +642,7 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.6.0</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.7.0</strong></div>
             <div class="meta-item"><span>Package version</span><strong>0.1.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
@@ -752,6 +752,19 @@
                     <code>conversations:save</code> payload validation.
                   </td>
                 </tr>
+                <tr>
+                  <td class="mono">0.7.0</td>
+                  <td>2026-08-07</td>
+                  <td>
+                    Accuracy pass covering everything delivered since 0.6.0: term-wise and
+                    cross-message search with portable export names; signed and notarized macOS
+                    builds with an opt-in updater and a CI pipeline; image attachments for vision
+                    models and provider-native tool calling; the preset recurrence builder and the
+                    deterministic team heartbeat; opt-in dictation, spoken replies and hands-free
+                    conversation; and opt-in background execution with launch-time reconciliation of
+                    missed schedule occurrences.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -759,7 +772,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>430</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>1,379</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -2279,7 +2292,7 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
               Cron expressions are evaluated with an IANA timezone through <code>cron-parser</code>.
             </li>
             <li>
-              The main process polls every 30 seconds while the app is open and supports manual
+              The main process polls every 30 seconds while the app is running and supports manual
               run-now.
             </li>
             <li>
@@ -2292,7 +2305,29 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
               distinct idempotency keys.
             </li>
             <li>
-              There is no OS daemon; schedules do not run while the desktop application is closed.
+              A recurrence can be built from presets (15/30-minute intervals, hourly, daily, weekly)
+              or written as raw cron; either way the expression is validated and the next three
+              occurrences are previewed in the selected zone before save.
+            </li>
+            <li>
+              A schedule may target the whole team rather than one agent. That sweep is
+              deterministic — it walks the active team graph and durable task/run state with no
+              model call per agent — and only invokes the orchestrator when it finds stalled,
+              failed or unassigned work, so a healthy cycle costs no tokens.
+            </li>
+            <li>
+              At launch the scheduler reconciles occurrences that fell due while the process was
+              not running. The count, the first missed occurrence and the reconciliation time are
+              recorded on the schedule, and the backlog is coalesced into a single catch-up run
+              rather than replayed. The walk is capped at 500 occurrences so a one-minute cron and a
+              long absence cannot stall startup, and every failure on this path is swallowed.
+            </li>
+            <li>
+              There is still no OS daemon. Schedules run only while this process runs — but an
+              opt-in background mode (off by default) keeps the process alive after its last window
+              closes, held open by a tray control that can reopen the window, turn the mode off, or
+              quit. A single-instance lock ensures a second launch reuses the running instance
+              instead of starting a rival scheduler.
             </li>
           </ul>
 
@@ -2577,9 +2612,26 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
             <li>Configured targets: macOS arm64 DMG and ZIP, verified against Electron 43.</li>
             <li>Category: developer tools; dark mode enabled.</li>
             <li>
-              Signing, hardened runtime, entitlements, notarization, auto-update, Windows, and Linux
-              packages are not configured.
+              Hardened runtime is on with a single entitlement
+              (<code>com.apple.security.cs.allow-jit</code>) for the app and its helpers. The signing
+              identity is resolved from the keychain or <code>CSC_LINK</code> and is never
+              hardcoded; an <code>afterSign</code> hook notarizes and staples the app before the DMG
+              and ZIP are produced, reading <code>APPLE_ID</code>,
+              <code>APPLE_APP_SPECIFIC_PASSWORD</code> and <code>APPLE_TEAM_ID</code> from the
+              environment and skipping cleanly when any is absent — so a build with no Apple
+              credentials still succeeds.
             </li>
+            <li>
+              CI runs typecheck, formatting, tests and a build on pull requests, and produces a
+              packaged build on tagged releases with auto-discovery and notarization disabled, so no
+              job needs a secret.
+            </li>
+            <li>
+              Updates are opt-in and off by default: when enabled the app checks a remote feed over
+              HTTPS, downloads in the background and asks before restarting. Update errors are
+              redacted and bounded before they reach the renderer.
+            </li>
+            <li>Windows and Linux packages are not configured.</li>
           </ul>
         </section>
 
@@ -2615,15 +2667,38 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 <tr>
                   <td>Schedules</td>
                   <td>
-                    Cron/timezone, app-open polling, four-run burst cap, bounded retries, manual
-                    run-now, status.
+                    Cron/timezone, preset recurrence builder with occurrence preview, deterministic
+                    team heartbeat sweeps, 30-second polling, four-run burst cap, bounded retries,
+                    manual run-now, status, and launch-time reconciliation of missed occurrences.
                   </td>
-                  <td>No OS background daemon while the application is closed.</td>
+                  <td>
+                    Still no OS daemon or launch agent. The opt-in background mode keeps this
+                    process alive behind a tray control rather than installing a service, and a
+                    backlog of missed occurrences is coalesced into one catch-up run, never replayed.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Voice</td>
+                  <td>
+                    Opt-in dictation through the platform recorder with main-process transcription,
+                    opt-in spoken replies using only locally installed voices with a per-agent voice
+                    override, and a hands-free loop that ends a turn on sustained silence.
+                  </td>
+                  <td>
+                    No bundled speech model. Transcription needs an OpenAI-compatible endpoint, and
+                    audio leaving the machine requires a second, separate consent. Speaking rate and
+                    language stay global; only the voice is per agent. Hands-free is session-local
+                    and pauses for tool approvals rather than answering them.
+                  </td>
                 </tr>
                 <tr>
                   <td>Release</td>
-                  <td>Local macOS arm64 DMG/ZIP packaging.</td>
-                  <td>Unsigned and unnotarized; no production release pipeline.</td>
+                  <td>
+                    Signed and notarized macOS arm64 DMG/ZIP packaging with hardened runtime, an
+                    opt-in updater, and a CI pipeline that builds and tests on pull requests and
+                    packages on tags.
+                  </td>
+                  <td>No Windows installer (US-1003) and no Linux packages (US-1004).</td>
                 </tr>
                 <tr>
                   <td>Collaboration</td>
@@ -2641,25 +2716,26 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 <tr>
                   <td>Conversation search</td>
                   <td>
-                    Local literal-substring matching over titles and message bodies, redacted
-                    highlight-annotated excerpts, bounded result and excerpt counts.
+                    Local term-wise matching over titles, message bodies and adjacent message pairs,
+                    with quoted phrases, redacted highlight-annotated excerpts, and bounded result,
+                    term and excerpt counts.
                   </td>
                   <td>
-                    No SQLite FTS5 index (deferred to US-1201), no term-wise or cross-message matching
-                    (US-407), no signal that a hit was redacted (US-405) or that excerpts were truncated
-                    (US-406).
+                    No SQLite FTS5 index: its tokenizer folds differently from the renderer
+                    highlighter, which would desync the redacted-hit counts, and it cannot express
+                    the cross-message join. Matching stays literal — no stemming, ranking or fuzzy
+                    matching.
                   </td>
                 </tr>
                 <tr>
                   <td>Conversation export</td>
                   <td>
                     Markdown and JSON transcripts for a single conversation, written to an
-                    OS-dialog-chosen path with redaction and heading escaping.
+                    OS-dialog-chosen path with redaction, heading escaping, timestamp clamping, and
+                    portable file names that survive Windows reserved device names and non-Latin
+                    titles.
                   </td>
-                  <td>
-                    No bulk or scripted export, no import path, and no handling of Windows reserved
-                    device names or non-Latin file-name stems (US-408).
-                  </td>
+                  <td>No bulk or scripted export, and no import path.</td>
                 </tr>
                 <tr>
                   <td>Input validation</td>
@@ -2747,8 +2823,50 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 </tr>
                 <tr>
                   <td>Schedules</td>
-                  <td class="mono">src/main/scheduleService.ts</td>
-                  <td class="mono">scheduleService.test.ts</td>
+                  <td class="mono">
+                    src/main/scheduleService.ts, teamHeartbeat.ts, src/shared/cronRecurrence.ts,
+                    components/SchedulePanel.tsx, RecurrenceEditor.tsx
+                  </td>
+                  <td class="mono">
+                    scheduleService.test.ts, scheduleIpc.test.ts, teamHeartbeat.test.ts,
+                    cronRecurrence.test.ts, SchedulePanel.test.tsx
+                  </td>
+                </tr>
+                <tr>
+                  <td>Background execution and missed-run reconciliation</td>
+                  <td class="mono">
+                    src/shared/background.ts, src/main/backgroundSchedules.ts, scheduleService.ts,
+                    index.ts, pages/SettingsPage.tsx
+                  </td>
+                  <td class="mono">backgroundSchedules.test.ts, SettingsPage.test.tsx</td>
+                </tr>
+                <tr>
+                  <td>Voice: dictation, spoken replies, hands-free</td>
+                  <td class="mono">
+                    src/shared/voice.ts, src/main/transcription.ts, lib/microphone.ts, lib/speech.ts,
+                    components/Composer.tsx, components/AgentEditor.tsx
+                  </td>
+                  <td class="mono">
+                    voice.test.ts, transcription.test.ts, microphone.test.ts, Composer.test.tsx,
+                    AgentEditor.test.tsx
+                  </td>
+                </tr>
+                <tr>
+                  <td>Vision attachments</td>
+                  <td class="mono">
+                    src/main/imageAttachments.ts, src/shared/vision.ts, providers/*
+                  </td>
+                  <td class="mono">
+                    imageAttachments.test.ts, providers.test.ts, useChatStoreAttachments.test.ts
+                  </td>
+                </tr>
+                <tr>
+                  <td>Signing, notarization, and updates</td>
+                  <td class="mono">
+                    build/notarize.cjs, electron-builder.yml, src/main/updateService.ts,
+                    .github/workflows/ci.yml
+                  </td>
+                  <td class="mono">notarize.test.ts, updateService.test.ts</td>
                 </tr>
                 <tr>
                   <td>Tool policy</td>
@@ -2780,7 +2898,7 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.6.0, updated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.7.0, updated
           2026-08-07. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>

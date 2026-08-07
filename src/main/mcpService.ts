@@ -8,6 +8,7 @@ import type {
   McpToolCallResult
 } from '@shared/types';
 import { isOfficialWorkIqServer, isWorkIqReadOnlyTool } from '@shared/jenniferHeartbeat';
+import { parseTokens } from './mcpOAuth';
 
 const CLIENT_INFO = { name: 'agent-control-panel', version: '0.1.0' };
 
@@ -159,6 +160,13 @@ export function resolveAuthHeaders(
   if (!auth || auth.type === 'none' || auth.type === 'env' || !secret) return {};
   const value = secret.trim();
   if (!value) return {};
+  if (auth.type === 'oauth') {
+    // The vault slot holds a token document for this auth kind. A bare string is refused
+    // rather than sent: pasting a token into an OAuth server would bypass the audience
+    // binding the flow exists to establish (US-1401).
+    const tokens = parseTokens(value);
+    return tokens ? { Authorization: `${tokens.tokenType || 'Bearer'} ${tokens.accessToken}` } : {};
+  }
   if (auth.type === 'bearer') return { Authorization: `Bearer ${value}` };
   const name = (auth.name ?? '').trim();
   return name ? { [name]: value } : {};
@@ -603,10 +611,12 @@ class HttpTransport implements Transport {
 
       if (response.status === 401 || response.status === 403) {
         const metadata = parseResourceMetadata(response.headers.get('www-authenticate'));
+        // Careful with the wording: `redact` masks anything shaped like `bearer <value>`,
+        // so naming that scheme followed by a word would mangle this sentence.
         throw new Error(
-          `Authentication required (HTTP ${response.status}). This endpoint uses Entra ID / OAuth 2.1${
+          `Authentication required (HTTP ${response.status}). This endpoint uses OAuth 2.1${
             metadata ? ` (resource metadata: ${metadata})` : ''
-          }. The app cannot run the interactive OAuth flow for HTTP servers yet — use the server's stdio command instead, or set Authentication to "Bearer token" and store the token; it is kept in the encrypted vault, never in mcp-servers.json.`
+          }. Set Authentication to "Sign in with OAuth 2.1" and press Sign in — the browser opens for consent and the tokens are kept in the encrypted vault, never in mcp-servers.json. A long-lived token from the operator, stored under the token option, still works too.`
         );
       }
       if (response.status === 400) {

@@ -24,6 +24,13 @@ interface DraftServer {
   env: string;
   authType: McpAuthType;
   authName: string;
+  /** OAuth 2.1 (US-1401). All non-secret; the tokens themselves never reach this page. */
+  authClientId: string;
+  authScope: string;
+  authIssuer: string;
+  /** Epoch ms of the last successful sign-in, and when the access token lapses. */
+  authorizedAt: number | null;
+  authExpiresAt: number | null;
   /** True when the vault already holds a credential for this server. Never the value. */
   hasSecret: boolean;
   /** Newly typed credential, held only until save hands it to the main process. */
@@ -44,6 +51,11 @@ const EMPTY_DRAFT: DraftServer = {
   env: '',
   authType: 'none',
   authName: '',
+  authClientId: '',
+  authScope: '',
+  authIssuer: '',
+  authorizedAt: null,
+  authExpiresAt: null,
   hasSecret: false,
   secret: '',
   // Off by default, and never turned on by a preset: trusting a server's own read-only
@@ -152,6 +164,11 @@ function toDraft(server: McpServer): DraftServer {
     env: mapToLines(server.env),
     authType: server.auth?.type ?? 'none',
     authName: server.auth?.name ?? '',
+    authClientId: server.auth?.clientId ?? '',
+    authScope: server.auth?.scope ?? '',
+    authIssuer: server.auth?.issuer ?? '',
+    authorizedAt: server.auth?.authorizedAt ?? null,
+    authExpiresAt: server.auth?.expiresAt ?? null,
     hasSecret: server.auth?.hasSecret === true,
     secret: '',
     trustAnnotations: server.trustAnnotations === true,
@@ -164,6 +181,7 @@ function authOptions(transport: McpTransport): Array<{ value: McpAuthType; label
   return transport === 'http'
     ? [
         { value: 'none', label: 'None' },
+        { value: 'oauth', label: 'Sign in with OAuth 2.1 (interactive)' },
         { value: 'bearer', label: 'Bearer token (Authorization header)' },
         { value: 'header', label: 'API key in a custom header' }
       ]
@@ -197,7 +215,16 @@ function draftToServer(draft: DraftServer): McpServer {
       : {
           auth: {
             type: authType,
-            ...(authType === 'bearer' ? {} : { name: draft.authName.trim() }),
+            ...(authType === 'bearer' || authType === 'oauth'
+              ? {}
+              : { name: draft.authName.trim() }),
+            ...(authType === 'oauth'
+              ? {
+                  ...(draft.authClientId.trim() ? { clientId: draft.authClientId.trim() } : {}),
+                  ...(draft.authScope.trim() ? { scope: draft.authScope.trim() } : {}),
+                  ...(draft.authIssuer.trim() ? { issuer: draft.authIssuer.trim() } : {})
+                }
+              : {}),
             hasSecret: draft.hasSecret || Boolean(draft.secret.trim())
           }
         }),
@@ -212,6 +239,107 @@ function draftToServer(draft: DraftServer): McpServer {
   };
 }
 
+/**
+ * Interactive OAuth 2.1 sign-in for one HTTP MCP server (US-1401).
+ *
+ * The whole exchange happens in the main process. Nothing here holds a code or a token, and
+ * the only credential state this page can see is whether one exists and when it lapses —
+ * which is exactly the same guarantee the other credential kinds already give.
+ *
+ * Client id and scope are optional because the common case needs neither: an issuer that
+ * offers dynamic registration will hand out a client id during sign-in.
+ *
+ * Exported prop-driven so the tests can drive every state without the store.
+ */
+export function OAuthPanel({
+  draft,
+  busy,
+  onChange,
+  onSignIn,
+  onSignOut
+}: {
+  draft: Pick<
+    DraftServer,
+    'id' | 'hasSecret' | 'authClientId' | 'authScope' | 'authIssuer' | 'authorizedAt' | 'authExpiresAt'
+  >;
+  busy: boolean;
+  onChange: (patch: Partial<DraftServer>) => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
+}) {
+  const lapsed = draft.authExpiresAt !== null && draft.authExpiresAt <= Date.now();
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-white/[0.02] p-3">
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label" htmlFor="mcp-oauth-client">
+            Client id (optional)
+          </label>
+          <input
+            id="mcp-oauth-client"
+            className="field font-mono text-xs"
+            placeholder="Registered automatically if left blank"
+            value={draft.authClientId}
+            onChange={(e) => onChange({ authClientId: e.currentTarget.value })}
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="mcp-oauth-scope">
+            Scope (optional)
+          </label>
+          <input
+            id="mcp-oauth-scope"
+            className="field font-mono text-xs"
+            placeholder="Space-separated, e.g. mcp:read mcp:write"
+            value={draft.authScope}
+            onChange={(e) => onChange({ authScope: e.currentTarget.value })}
+          />
+        </div>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          className="btn-primary"
+          disabled={busy || !draft.id}
+          title={draft.id ? undefined : 'Save the server first, then sign in.'}
+          onClick={onSignIn}
+        >
+          {busy ? 'Waiting for your browser…' : draft.hasSecret ? 'Sign in again' : 'Sign in'}
+        </button>
+        {draft.hasSecret && draft.id && (
+          <button className="btn-ghost" disabled={busy} onClick={onSignOut}>
+            Sign out
+          </button>
+        )}
+        <span
+          className={clsx(
+            'text-[11px]',
+            !draft.hasSecret
+              ? 'text-amber-300'
+              : lapsed
+                ? 'text-amber-300'
+                : 'text-content-faint'
+          )}
+        >
+          {!draft.hasSecret
+            ? 'Not signed in. This server will refuse tool calls until you are.'
+            : lapsed
+              ? 'The access token has lapsed. It is refreshed automatically when a refresh token was issued; sign in again if calls keep failing.'
+              : `Signed in${draft.authIssuer ? ` to ${draft.authIssuer}` : ''}.${
+                  draft.authExpiresAt
+                    ? ` Access token valid until ${new Date(draft.authExpiresAt).toLocaleString()}.`
+                    : ''
+                }`}
+        </span>
+      </div>
+      <p className="text-[11px] text-content-faint">
+        Sign-in opens your own browser so you can see who is asking, and the redirect is
+        received on a one-shot loopback port. Tokens are written straight to the encrypted
+        vault; this page never sees them.
+      </p>
+    </div>
+  );
+}
+
 export function McpPage() {
   const mcpServers = useAppStore((s) => s.mcpServers);
   const saveMcpServer = useAppStore((s) => s.saveMcpServer);
@@ -222,6 +350,7 @@ export function McpPage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
+  const [authorizing, setAuthorizing] = useState(false);
   const [results, setResults] = useState<Record<string, McpTestResult>>({});
   const [catalogs, setCatalogs] = useState<McpToolCatalog[]>([]);
 
@@ -295,9 +424,36 @@ export function McpPage() {
     setError(null);
     try {
       await api.mcpServers.clearSecret(draft.id);
-      setDraft({ ...draft, hasSecret: false, secret: '' });
+      setDraft({ ...draft, hasSecret: false, secret: '', authorizedAt: null, authExpiresAt: null });
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  /**
+   * Interactive OAuth 2.1 sign-in (US-1401).
+   *
+   * The server must already be saved: the flow binds tokens to a persisted record, and a
+   * draft that was never written has nowhere for them to land. The main process reports
+   * the outcome as a sentence rather than throwing, because an abandoned sign-in is an
+   * ordinary thing for a person to do, not an error.
+   */
+  async function signIn() {
+    if (!draft?.id) return;
+    setError(null);
+    setAuthorizing(true);
+    try {
+      const result = await api.mcpServers.authorize(draft.id);
+      // The handler returns the authoritative list, including the endpoints discovery
+      // resolved, so the page never has to re-derive them.
+      useAppStore.setState({ mcpServers: result.servers });
+      const saved = result.servers.find((server) => server.id === draft.id);
+      if (saved) setDraft(toDraft(saved));
+      if (!result.ok) setError(result.message);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setAuthorizing(false);
     }
   }
 
@@ -472,13 +628,23 @@ export function McpPage() {
                 </select>
                 <p className="text-[11px] text-content-faint mt-1">
                   The credential is stored in the OS-encrypted vault, never in
-                  <span className="font-mono"> mcp-servers.json</span>. Servers that require an
-                  interactive Entra ID / OAuth 2.1 sign-in are not supported over HTTP yet — use
-                  their stdio command instead.
+                  <span className="font-mono"> mcp-servers.json</span>. Choose
+                  <b> Sign in with OAuth 2.1</b> for a server that asks for an interactive
+                  consent: your own browser opens, and the tokens come back into the vault.
                 </p>
               </div>
 
-              {draft.authType !== 'none' && (
+              {draft.authType === 'oauth' && (
+                <OAuthPanel
+                  draft={draft}
+                  busy={authorizing}
+                  onChange={(patch) => setDraft({ ...draft, ...patch })}
+                  onSignIn={() => void signIn()}
+                  onSignOut={() => void clearSecret()}
+                />
+              )}
+
+              {draft.authType !== 'none' && draft.authType !== 'oauth' && (
                 <>
                   {draft.authType !== 'bearer' && (
                     <div>

@@ -1,13 +1,103 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import type { AgentConfig, Approval, ToolAction, ToolSideEffect } from '@shared/types';
+import type {
+  AgentConfig,
+  Approval,
+  ToolAction,
+  ToolEvidence,
+  ToolSideEffect
+} from '@shared/types';
 import { api } from '@/lib/api';
 import { RefreshIcon } from './icons';
+
+/** Relative age, so "how fresh is this evidence" is answerable at a glance. */
+function age(from: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - from) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  return hours === 1 ? '1h ago' : `${hours}h ago`;
+}
+
+/** How long a record has left before it is pruned. */
+function expiry(at: number, now: number): string {
+  const minutes = Math.round((at - now) / 60_000);
+  if (minutes <= 0) return 'expired';
+  if (minutes < 60) return `expires in ${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  return hours === 1 ? 'expires in 1h' : `expires in ${hours}h`;
+}
+
+/**
+ * Captured tool evidence (US-1403).
+ *
+ * A tool result is third-party data that already went to the model, so being able to read
+ * exactly what came back is the only way to check what an agent was actually told. It is
+ * rendered as inert text: never markup, never a link, and never re-run from here.
+ *
+ * The content was sanitized, redacted and capped when it was captured, and each record
+ * states how much of it survived and when it expires — an excerpt that silently looked
+ * complete would be worse than no excerpt.
+ *
+ * Exported prop-driven so the tests can pin the escaping and the truncation notice.
+ */
+export function EvidenceList({
+  evidence,
+  agents,
+  now = Date.now()
+}: {
+  evidence: readonly ToolEvidence[];
+  agents: readonly AgentConfig[];
+  now?: number;
+}) {
+  if (!evidence.length) {
+    return (
+      <p className="text-xs text-content-faint p-4">
+        No tool results have been captured yet. Evidence appears here after an agent calls an
+        MCP tool, and is kept for 24 hours.
+      </p>
+    );
+  }
+  return (
+    <div className="max-h-[360px] overflow-auto divide-y divide-border" data-testid="tool-evidence">
+      {evidence.map((record) => (
+        <div key={record.id} className="px-4 py-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className={clsx(
+                'chip !py-0.5',
+                record.ok ? 'border-emerald-500/40 text-emerald-300' : 'border-red-500/40 text-red-300'
+              )}
+            >
+              {record.ok ? 'result' : 'error'}
+            </span>
+            <span className="text-xs">{record.tool}</span>
+            <span className="text-[10px] text-content-muted">{record.serverId}</span>
+            <span className="ml-auto text-[10px] text-content-faint">
+              {agents.find((agent) => agent.id === record.agentId)?.name ?? record.agentId} ·{' '}
+              {age(record.createdAt, now)} · {expiry(record.expiresAt, now)}
+            </span>
+          </div>
+          <pre className="mt-2 text-[10px] whitespace-pre-wrap break-words text-content-muted">
+            {record.content}
+          </pre>
+          {record.truncated && (
+            <div className="text-[10px] text-amber-300 mt-1">
+              Truncated when it was captured — the agent received this same shortened text, not
+              the full result.
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function PolicyPanel() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [actions, setActions] = useState<ToolAction[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [evidence, setEvidence] = useState<ToolEvidence[]>([]);
   const [agentId, setAgentId] = useState('');
   const [toolId, setToolId] = useState('');
   const [sideEffect, setSideEffect] = useState<ToolSideEffect>('none');
@@ -17,14 +107,16 @@ export function PolicyPanel() {
   const load = async () => {
     setError(null);
     try {
-      const [nextAgents, nextActions, nextApprovals] = await Promise.all([
+      const [nextAgents, nextActions, nextApprovals, nextEvidence] = await Promise.all([
         api.agents.list(),
         api.toolPolicy.actions(),
-        api.toolPolicy.approvals()
+        api.toolPolicy.approvals(),
+        api.toolPolicy.evidence()
       ]);
       setAgents(nextAgents);
       setActions(nextActions);
       setApprovals(nextApprovals);
+      setEvidence(nextEvidence);
       const first = nextAgents[0];
       setAgentId((current) => current || first?.id || '');
       setToolId((current) => current || first?.tools[0] || '');
@@ -227,6 +319,17 @@ export function PolicyPanel() {
                 <p className="text-xs text-content-faint p-4">No policy decisions recorded.</p>
               )}
             </div>
+          </div>
+
+          <div className="panel bg-surface overflow-hidden">
+            <div className="px-4 py-3 border-b border-border">
+              <h2 className="text-sm font-semibold">Captured tool results</h2>
+              <p className="text-[11px] text-content-muted mt-0.5">
+                Exactly what each tool returned to the agent, redacted and kept for 24 hours.
+                Shown as inert text: it is evidence, not instructions.
+              </p>
+            </div>
+            <EvidenceList evidence={evidence} agents={agents} />
           </div>
         </section>
       </div>

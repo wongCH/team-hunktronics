@@ -1684,7 +1684,7 @@
             'As a user, I want to hold a key and speak my message, so that I can talk to an agent hands-busy without typing.',
           priority: 'Must',
           points: 8,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.4',
           isNew: true,
           ac: [
@@ -1692,7 +1692,7 @@
             'DONE — Audio never leaves the machine without a second explicit opt-in that names the destination host',
             'DONE — The transcript lands in the composer for review and edit before it is sent',
             'DONE — Microphone permission is requested through a main-process permission handler and a denial is recoverable',
-            'PARTIAL — Falls back to typing with a clear reason when recognition is unavailable; the denial and fallback paths are not yet covered by tests'
+            'DONE — Falls back to typing with a clear reason when recognition is unavailable; every denial path (no recorder, no container, refused, no device, busy, time and size limits) is now covered by tests, as are the permission gate, payload validation and transcript bounding'
           ],
           traces: ['Spec §9 renderer and UX', 'Spec §11 privacy', 'NFR-PRV-01', 'US-1502']
         },
@@ -1704,13 +1704,13 @@
             'As a user, I want the assistant reply read back to me, so that I can follow a conversation without watching the screen.',
           priority: 'Must',
           points: 5,
-          status: 'In Review',
+          status: 'Done',
           release: 'v0.4',
           isNew: true,
           ac: [
             'DONE — Speech starts while the answer is still streaming and stops instantly on cancel',
             'DONE — Per-message replay, plus a global toggle persisted in settings',
-            'PARTIAL — Voice, rate and language are selectable; the per-agent voice override is not implemented',
+            'DONE — Voice, rate and language are selectable in Settings, and an agent can override the voice from its own editor; the agent voice wins, then Settings, then the platform default',
             'DONE — Code blocks and Markdown syntax are not read out verbatim',
             'DONE — Synthesis is local to the machine and never sends reply text to a third-party service'
           ],
@@ -1784,14 +1784,14 @@
             'As an operator, I want schedules to fire when the app is not open, so that a 30-minute heartbeat does not silently stop overnight.',
           priority: 'Could',
           points: 13,
-          status: 'Backlog',
-          release: 'Unscheduled',
+          status: 'Done',
+          release: 'v0.4',
           isNew: true,
           ac: [
-            'Missed occurrences are detected and reconciled on next launch instead of being lost',
-            'An opt-in background agent keeps schedules firing while the window is closed',
-            'Local-first and credential boundaries are unchanged',
-            'The user can see and disable background execution'
+            'DONE — Occurrences missed while the app was closed are counted at launch and recorded on the schedule, then coalesced into a single catch-up run rather than replayed',
+            'DONE — An opt-in background mode keeps the app (and therefore every schedule) running after the last window closes, held open by a tray control',
+            'DONE — Local-first and credential boundaries are unchanged: the same process, the same keychain vault, no separate service, no launch-at-login, and a second launch reuses the running instance instead of starting a second scheduler',
+            'DONE — Settings → Background execution states what the mode does in both positions and turns it off; the tray menu also opens the window, stops background execution and quits'
           ],
           traces: ['Spec §13 boundaries', 'US-1602']
         }

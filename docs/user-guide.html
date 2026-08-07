@@ -700,8 +700,9 @@
             <div class="card">
               <h4>⏰ Runs on its own</h4>
               <p>
-                CRON schedules with retries, timezone control and a read-only tool mode, plus
-                multi-stage pipelines with per-stage artifacts.
+                CRON or preset schedules with retries, timezone control and a read-only tool mode,
+                multi-stage pipelines with per-stage artifacts, and an optional background mode that
+                keeps them firing after you close the window.
               </p>
             </div>
           </div>
@@ -1494,11 +1495,46 @@ contradictions: [other-page-slug]   # optional
           <div class="callout warn">
             <span>⚠️</span>
             <p>
-              <b>Schedules only run while the app is open.</b> There is no background service and no
-              system agent. Quit Agent Control Panel and nothing fires; a run that was due while the
-              app was closed is not replayed on the next launch.
+              <b>Schedules only run while the app is running.</b> By default, closing the window
+              quits the app and nothing fires. That default can be changed — see
+              <b>Background execution</b> below — but it is off until you turn it on.
             </p>
           </div>
+
+          <h3>Keep schedules running with the window closed <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            <b>Settings → Background execution</b> is off by default. Turn it on and closing the
+            window no longer quits the app: it keeps running, a clock icon appears in the system
+            tray or menu bar, and schedules keep firing. The tray tooltip says how many schedules
+            are armed, and its menu offers <b>Open Agent Control Panel</b>, <b>Stop running in the
+            background</b> and <b>Quit</b> — so there is always a way to see it and a way to end
+            it, even with no window on screen. Launching the app again while it is in the tray
+            reopens the existing window rather than starting a second copy, so a schedule can never
+            be fired twice by two running instances.
+          </p>
+
+          <div class="callout warn">
+            <span>🤖</span>
+            <p>
+              <b>This is a consent, not a convenience.</b> With it on, agents start runs, spend
+              tokens and use tools while nobody is watching. Nothing about the local-first
+              boundaries changes — it is the same app, the same OS-keychain vault and the same
+              local files, with no separate background service and nothing registered to launch at
+              login — but the app is now acting unattended, so it is never implied by simply having
+              a schedule.
+            </p>
+          </div>
+
+          <h3>What happens to runs missed while the app was closed <span class="badge new">new</span></h3>
+          <p style="font-size: 14px">
+            At every launch the app works out which occurrences fell due while it was not running
+            and records the count on each schedule; the row in <b>Operations → Schedules</b> shows
+            <i>17 runs missed while closed</i>, with the full explanation and the time of the first
+            missed occurrence in its tooltip. The backlog is then <b>coalesced into a single
+            catch-up run</b>, not replayed: firing a half-hourly heartbeat sixteen times at
+            breakfast would be a burst of duplicate work, not a recovery. The count stays visible
+            until the next launch replaces it.
+          </p>
 
           <h3>Build a recurrence without writing CRON <span class="badge new">new</span></h3>
           <p style="font-size: 14px">
@@ -2242,11 +2278,15 @@ contradictions: [other-page-slug]   # optional
             </p>
           </div>
 
-          <div class="callout warn">
-            <span>⚠️</span>
+          <div class="callout">
+            <span>🗣️</span>
             <p>
-              There is no per-agent voice override — the voice, rate and language you choose under
-              <b>Settings → Voice</b> apply to the whole app.
+              <b>One agent can have its own voice.</b> Open an agent and use the <b>Voice</b> field
+              in its editor to pick any locally installed voice; leave it on
+              <i>Use the voice chosen in Settings</i> and it follows the global choice. The agent's
+              voice wins, then the Settings voice, then the platform default. <b>Rate</b> and
+              <b>Language</b> stay global — only the voice itself is per agent, so a whole team can
+              be told apart by ear without maintaining a speech configuration per member.
             </p>
           </div>
         </section>
@@ -2327,6 +2367,16 @@ contradictions: [other-page-slug]   # optional
                   <td><b>Schedules with read-only mode</b></td>
                   <td>CRON + timezone + retries, plus a tool mode that blocks all mutations for unattended runs.</td>
                   <td><a href="#schedules">§11</a></td>
+                </tr>
+                <tr>
+                  <td><b>Background execution</b> <span class="badge new">new</span></td>
+                  <td>Opt-in tray mode that keeps schedules firing with the window closed, and counts occurrences missed while the app was shut.</td>
+                  <td><a href="#schedules">§11</a></td>
+                </tr>
+                <tr>
+                  <td><b>Voice in and out</b> <span class="badge new">new</span></td>
+                  <td>Opt-in dictation, replies read aloud by local voices only, and a hands-free loop that sends on silence and pauses for approvals.</td>
+                  <td><a href="#voice">§20</a></td>
                 </tr>
                 <tr>
                   <td><b>Jennifer heartbeat</b> <span class="badge new">new</span></td>

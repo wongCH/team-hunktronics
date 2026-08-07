@@ -16,6 +16,7 @@ const COLLECTIONS: Array<{ id: LocalDataCollection; label: string }> = [
   { id: 'pipeline-executions', label: 'Pipeline runs' },
   { id: 'artifacts', label: 'Artifacts' },
   { id: 'tool-actions', label: 'Tool actions' },
+  { id: 'tool-evidence', label: 'Tool evidence' },
   { id: 'approvals', label: 'Approvals' },
   { id: 'traces', label: 'API traces' },
   { id: 'settings', label: 'Settings' }
