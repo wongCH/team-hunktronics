@@ -1,12 +1,42 @@
 import { create } from 'zustand';
-import type { ChatImage, ChatMessage, Conversation, ToolCallEvent } from '@shared/types';
+import type {
+  AppSettings,
+  ChatImage,
+  ChatMessage,
+  Conversation,
+  ToolCallEvent
+} from '@shared/types';
 import { IMAGE_LIMITS } from '@shared/types';
+import { SPEECH_RATE } from '@shared/voice';
 import { api } from '@/lib/api';
+import { getReplySpeaker, type SpeakOptions } from '@/lib/speech';
 import { useAppStore } from './useAppStore';
 import { useAgentStore } from './useAgentStore';
 
 /** Upper bound on the tool rows kept for one run, so a loop cannot grow the store. */
 const MAX_TOOL_ACTIVITY = 32;
+
+/** Shown when a replay is asked for while spoken replies are switched off. */
+export const SPEECH_DISABLED_NOTICE =
+  'Reading replies aloud is off. Turn it on in Settings → Voice.';
+
+/**
+ * Which voice, rate and language one reply is read in (US-1502).
+ *
+ * A per-agent voice wins over the global choice, so two agents can be told apart by ear;
+ * everything else follows Settings. Pure so the precedence is pinned by a test rather than
+ * inferred from a component.
+ */
+export function resolveSpeechOptions(
+  settings: AppSettings | null | undefined,
+  agentVoiceUri: string | null | undefined
+): SpeakOptions {
+  return {
+    voiceUri: agentVoiceUri ?? settings?.speechVoiceUri ?? null,
+    rate: settings?.speechRate ?? SPEECH_RATE.default,
+    lang: settings?.speechLang ?? null
+  };
+}
 
 /** Longest message shown for a failed attachment, so a provider or OS error cannot flood the UI. */
 export const MAX_ATTACH_ERROR_CHARS = 300;
@@ -110,6 +140,14 @@ interface ChatState {
   attachments: ChatImage[];
   /** Bounded reason the last attachment attempt failed, shown next to the composer. */
   attachmentError: string | null;
+  /**
+   * What is being read aloud right now (US-1502), or null when the app is silent. Also the
+   * only thing that puts a stop control on screen, so it is never possible to be speaking
+   * without an obvious way to stop.
+   */
+  speakingKey: string | null;
+  /** Why nothing was read aloud, shown next to the replay control. */
+  speechNotice: string | null;
   error: string | null;
   initialized: boolean;
 
@@ -129,6 +167,10 @@ interface ChatState {
   clearAttachments: () => void;
   sendMessage: (text: string) => Promise<void>;
   stop: () => void;
+  /** Reads one finished assistant message aloud from the beginning (US-1502). */
+  speakMessage: (index: number) => void;
+  /** Silences the app immediately, whatever is speaking. */
+  stopSpeaking: () => void;
 }
 
 function patchConversation(
@@ -170,6 +212,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   toolActivity: {},
   attachments: [],
   attachmentError: null,
+  speakingKey: null,
+  speechNotice: null,
   error: null,
   initialized: false,
 
@@ -189,6 +233,34 @@ export const useChatStore = create<ChatState>((set, get) => ({
         event.run.id === state.runId || event.run.idempotencyKey === state.pendingRunKey;
       if (!matches) return;
 
+      /**
+       * Speaks the reply that just grew (US-1502).
+       *
+       * Only the assistant message the user can see is ever handed over — tool output and
+       * assembled system context never pass through here — and the opt-in is re-read on
+       * every chunk, so switching it off mid-reply stops the reply.
+       */
+      const speakReply = (conversationId: string, final: boolean): void => {
+        const speaker = getReplySpeaker();
+        const app = useAppStore.getState();
+        const conversation = get().conversations.find((item) => item.id === conversationId);
+        const last = conversation?.messages[conversation.messages.length - 1];
+        if (conversation && last?.role === 'assistant') {
+          const agent = conversation.agentId
+            ? useAgentStore.getState().agents.find((item) => item.id === conversation.agentId)
+            : undefined;
+          speaker.push({
+            key: `${conversation.id}:stream`,
+            raw: last.content,
+            final,
+            enabled: app.settings?.speakRepliesEnabled === true,
+            options: resolveSpeechOptions(app.settings, agent?.voiceUri),
+            onIdle: () => set({ speakingKey: null })
+          });
+        }
+        if (get().speakingKey !== speaker.key) set({ speakingKey: speaker.key });
+      };
+
       if (event.type === 'chunk' && event.delta) {
         set({
           runId: event.run.id,
@@ -202,6 +274,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             return { ...c, messages, updatedAt: Date.now() };
           })
         });
+        speakReply(event.run.conversationId, false);
         return;
       }
 
@@ -225,6 +298,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         event.type === 'state' &&
         ['completed', 'failed', 'cancelled'].includes(event.run.status)
       ) {
+        // A cancelled or failed run stops instantly; a completed one is allowed to finish
+        // the sentence it was already reading.
+        if (event.run.status === 'completed') speakReply(event.run.conversationId, true);
+        else {
+          getReplySpeaker().stop();
+          set({ speakingKey: null });
+        }
         set({
           error: event.run.status === 'failed' ? event.run.error : null,
           isStreaming: false,
@@ -247,6 +327,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   newConversation: async () => {
     if (get().isStreaming) return;
+    get().stopSpeaking();
     const conv = makeConversation();
     try {
       const conversations = await api.conversations.save(conv);
@@ -264,6 +345,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   clearConversation: async () => {
     const { activeId, conversations, isStreaming } = get();
     if (!activeId || isStreaming) return;
+    get().stopSpeaking();
     const conversation = conversations.find((item) => item.id === activeId);
     if (!conversation || conversation.messages.length === 0) return;
 
@@ -282,6 +364,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   openAgentConversation: async (agentId) => {
+    get().stopSpeaking();
     const existing = findDirectAgentConversation(get().conversations, agentId);
     if (existing) {
       set({ activeId: existing.id, selectedAgentId: agentId, error: null });
@@ -312,6 +395,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   selectConversation: (id) => {
+    // Moving to another conversation must silence whatever the last one was saying.
+    get().stopSpeaking();
     const conversation = get().conversations.find((item) => item.id === id);
     set({ activeId: id, selectedAgentId: conversation?.agentId ?? null, error: null });
   },
@@ -341,6 +426,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteConversation: async (id) => {
+    get().stopSpeaking();
     const conversations = await api.conversations.delete(id);
     set((s) => ({
       conversations,
@@ -397,6 +483,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   sendMessage: async (text) => {
     const content = text.trim();
     if (!content || get().isStreaming) return;
+    // A new turn supersedes the last reply: stop reading it before this one starts.
+    get().stopSpeaking();
 
     const app = useAppStore.getState();
     const selectedAgentId = get().selectedAgentId;
@@ -486,5 +574,41 @@ export const useChatStore = create<ChatState>((set, get) => ({
   stop: () => {
     const { runId } = get();
     if (runId) void api.runs.cancel(runId);
+  },
+
+  speakMessage: (index) => {
+    const { activeId, conversations } = get();
+    const conversation = conversations.find((item) => item.id === activeId);
+    const message = conversation?.messages[index];
+    // Only a finished assistant turn the user can already read is ever spoken.
+    if (!conversation || message?.role !== 'assistant' || !message.content.trim()) return;
+
+    const app = useAppStore.getState();
+    const speaker = getReplySpeaker();
+    if (app.settings?.speakRepliesEnabled !== true) {
+      set({ speechNotice: SPEECH_DISABLED_NOTICE });
+      return;
+    }
+    const reason = speaker.unavailableReason();
+    if (reason) {
+      set({ speechNotice: reason });
+      return;
+    }
+    const agent = conversation.agentId
+      ? useAgentStore.getState().agents.find((item) => item.id === conversation.agentId)
+      : undefined;
+    speaker.replay({
+      key: `${conversation.id}:${index}`,
+      text: message.content,
+      enabled: true,
+      options: resolveSpeechOptions(app.settings, agent?.voiceUri),
+      onIdle: () => set({ speakingKey: null })
+    });
+    set({ speakingKey: speaker.key, speechNotice: null });
+  },
+
+  stopSpeaking: () => {
+    getReplySpeaker().stop();
+    set({ speakingKey: null });
   }
 }));

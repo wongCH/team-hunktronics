@@ -146,10 +146,19 @@ export function getSpeechReader(): SpeechReader {
 export class SpeechSession {
   private cursor = 0;
   private stopped = false;
+  /** Passages handed to the synthesiser that have not reported back yet. */
+  private outstanding = 0;
+  private complete = false;
+  private idled = false;
 
   constructor(
     private readonly reader: SpeechReader,
-    private readonly options: SpeakOptions = {}
+    private readonly options: SpeakOptions = {},
+    /**
+     * Called once, when the last passage of a finished reply has actually been spoken.
+     * A stop control must disappear when the sound ends, not when the text does.
+     */
+    private readonly onIdle?: () => void
   ) {}
 
   /** Feeds the reply so far; returns the passage that was spoken, if any. */
@@ -157,17 +166,134 @@ export class SpeechSession {
     if (this.stopped) return '';
     const next = pendingSpeech(raw, this.cursor, final);
     this.cursor = next.cursor;
-    if (!next.text) return '';
-    return this.reader.speak(next.text, this.options) ? next.text : '';
+    if (final) this.complete = true;
+    let spoken = '';
+    if (next.text) {
+      this.outstanding += 1;
+      if (this.reader.speak(next.text, this.options, () => this.settle())) spoken = next.text;
+      else this.outstanding -= 1;
+    }
+    this.notifyIfIdle();
+    return spoken;
   }
 
   /** Cancels the synthesiser and refuses every later chunk of this reply. */
   stop(): void {
     this.stopped = true;
+    this.outstanding = 0;
     this.reader.cancel();
   }
 
   get isStopped(): boolean {
     return this.stopped;
   }
+
+  /** True while a passage is queued or being spoken. */
+  get isSpeaking(): boolean {
+    return !this.stopped && this.outstanding > 0;
+  }
+
+  private settle(): void {
+    if (this.outstanding > 0) this.outstanding -= 1;
+    this.notifyIfIdle();
+  }
+
+  private notifyIfIdle(): void {
+    if (this.idled || this.stopped || !this.complete || this.outstanding > 0) return;
+    this.idled = true;
+    this.onIdle?.();
+  }
+}
+
+export interface SpeakReplyInput {
+  /** Identifies what is being spoken; a different key supersedes whatever came before. */
+  key: string;
+  /** The global opt-in. Speech never starts when this is false. */
+  enabled: boolean;
+  options?: SpeakOptions;
+  /** Called when the reply has finished being spoken on its own. */
+  onIdle?: () => void;
+}
+
+/**
+ * The one thing in the renderer allowed to make noise (US-1502).
+ *
+ * It holds at most one {@link SpeechSession}, so starting a new reply, replaying an old one,
+ * or navigating away all silence whatever was speaking rather than layering voices. Consent
+ * is re-checked on every call instead of captured when a reply started, so turning the
+ * setting off mid-reply stops it.
+ */
+export class ReplySpeaker {
+  private session: SpeechSession | null = null;
+  private activeKey: string | null = null;
+
+  constructor(private readonly reader: SpeechReader) {}
+
+  /** What is being spoken right now, or null when the app is silent. */
+  get key(): string | null {
+    return this.activeKey;
+  }
+
+  /** Why nothing can be read aloud on this machine, or null when it can. */
+  unavailableReason(): string | null {
+    return this.reader.unavailableReason();
+  }
+
+  /**
+   * Speaks whatever has become safe to say in a reply that is still arriving. Returns true
+   * when a passage was actually handed to the synthesiser.
+   */
+  push(input: SpeakReplyInput & { raw: string; final: boolean }): boolean {
+    if (!input.enabled) {
+      this.stop();
+      return false;
+    }
+    if (this.activeKey !== input.key || !this.session) {
+      this.begin(input);
+    }
+    return this.session!.push(input.raw, input.final) !== '';
+  }
+
+  /**
+   * Reads one finished message from its beginning. The global opt-in still applies: the
+   * replay control is only offered when replies may be spoken at all.
+   */
+  replay(input: SpeakReplyInput & { text: string }): boolean {
+    if (!input.enabled) {
+      this.stop();
+      return false;
+    }
+    this.begin(input);
+    return this.session!.push(input.text, true) !== '';
+  }
+
+  /** Silences the app immediately. Safe to call when nothing is speaking. */
+  stop(): void {
+    this.session?.stop();
+    this.session = null;
+    this.activeKey = null;
+  }
+
+  private begin(input: SpeakReplyInput): void {
+    this.stop();
+    this.activeKey = input.key;
+    this.session = new SpeechSession(this.reader, input.options ?? {}, () => {
+      if (this.activeKey === input.key) {
+        this.session = null;
+        this.activeKey = null;
+      }
+      input.onIdle?.();
+    });
+  }
+}
+
+let sharedSpeaker: ReplySpeaker | null = null;
+
+/**
+ * The renderer-wide {@link ReplySpeaker}. Cached for the same reason the reader is: two
+ * speakers would each believe they owned the synthesiser and neither stop would be total.
+ */
+export function getReplySpeaker(): ReplySpeaker {
+  if (!sharedSpeaker) sharedSpeaker = new ReplySpeaker(getSpeechReader());
+  return sharedSpeaker;
 }

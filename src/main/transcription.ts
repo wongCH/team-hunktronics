@@ -64,3 +64,28 @@ export function boundTranscript(raw: string): string {
     ? collapsed.slice(0, VOICE_LIMITS.maxTranscriptChars)
     : collapsed;
 }
+
+/**
+ * Whether Chromium may grant one renderer permission request (US-1501).
+ *
+ * Electron grants most permissions by default, which would let any page in the renderer
+ * open the microphone or the camera. This is the opposite: everything is denied, and audio
+ * capture is granted only while the user's own dictation opt-in is on. A denial here is
+ * exactly what the composer surfaces as "permission refused", so turning the setting off
+ * is genuinely the same as refusing at the OS prompt.
+ */
+export function allowMediaPermission(input: {
+  permission: string;
+  /** `AppSettings.voiceInputEnabled`. */
+  voiceInputEnabled: boolean;
+  /** Media kinds Chromium is asking for; absent means it did not say. */
+  mediaTypes?: readonly string[] | null;
+}): boolean {
+  if (input.permission !== 'media' && input.permission !== 'audioCapture') return false;
+  if (!input.voiceInputEnabled) return false;
+  const kinds = input.mediaTypes ?? [];
+  // Video is never part of dictation, so a combined request is refused outright rather
+  // than half-granted.
+  if (kinds.includes('video')) return false;
+  return input.permission === 'audioCapture' || kinds.includes('audio');
+}

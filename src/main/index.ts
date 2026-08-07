@@ -8,6 +8,7 @@ import { ScheduleService } from './scheduleService';
 import { sweepTeam } from './teamHeartbeat';
 import { PipelineService } from './pipelineService';
 import { LlmWikiService } from './llmWikiService';
+import { allowMediaPermission } from './transcription';
 import type { McpHub } from './mcpService';
 
 app.setName('Agent Control Panel');
@@ -17,6 +18,19 @@ let scheduleService: ScheduleService | null = null;
 let activeMcpHub: McpHub | null = null;
 let activeStore: Store | null = null;
 let memoryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
+/** Last read of the dictation opt-in, for the synchronous permission check handler. */
+let voiceConsent = false;
+
+async function refreshVoiceConsent(): Promise<boolean> {
+  try {
+    const settings = await activeStore?.getSettings();
+    voiceConsent = settings?.voiceInputEnabled === true;
+  } catch {
+    // Unreadable settings are not consent.
+    voiceConsent = false;
+  }
+  return voiceConsent;
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -38,6 +52,34 @@ function createWindow(): void {
   });
 
   mainWindow.on('ready-to-show', () => mainWindow?.show());
+
+  // Security: nothing the renderer asks Chromium for is granted by default. Only audio
+  // capture is reachable, and only while the user's dictation opt-in is on (US-1501) —
+  // otherwise the microphone cannot be opened even by a page that asks for it.
+  const permissions = mainWindow.webContents.session;
+  permissions.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    void refreshVoiceConsent().then((voiceInputEnabled) =>
+      callback(
+        allowMediaPermission({
+          permission,
+          voiceInputEnabled,
+          mediaTypes: (details as { mediaTypes?: string[] }).mediaTypes
+        })
+      )
+    );
+  });
+  permissions.setPermissionCheckHandler((_contents, permission, _origin, details) => {
+    // This one must answer synchronously, so it uses the value the request handler last
+    // read. Chromium always runs the request handler first for a capture prompt, so the
+    // cached answer is the one the user just consented (or refused) to.
+    const mediaType = (details as { mediaType?: string }).mediaType;
+    return allowMediaPermission({
+      permission,
+      voiceInputEnabled: voiceConsent,
+      mediaTypes: mediaType ? [mediaType] : []
+    });
+  });
+  void refreshVoiceConsent();
 
   // Security: block in-app navigation and route external links to the OS browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {

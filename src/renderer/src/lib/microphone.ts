@@ -136,6 +136,13 @@ export class MicrophoneCapture {
   private mediaType: VoiceAudioType | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private overflowed = false;
+  /**
+   * Resolves once the platform recorder has actually stopped. Wired at start rather than
+   * at stop, because the hard time and size limits end a turn on their own — without this
+   * the caller's later `stop()` would ask an already-inactive recorder to stop again.
+   */
+  private stopped: Promise<void> | null = null;
+  private stopRequested = false;
 
   constructor(
     private readonly host: RecorderHost | null,
@@ -181,15 +188,27 @@ export class MicrophoneCapture {
     this.chunks = [];
     this.bytes = 0;
     this.overflowed = false;
+    this.stopRequested = false;
 
     recorder.ondataavailable = (event) => {
       void this.absorb(event.data);
     };
+    this.stopped = new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+      recorder.onerror = () => resolve();
+    });
     recorder.start(250);
     this.timer = setTimeout(() => {
       this.onAutoStop?.(RECORDING_TOO_LONG_MESSAGE);
-      this.recorder?.stop();
+      this.requestStop();
     }, VOICE_LIMITS.maxRecordingMs);
+  }
+
+  /** Asks the platform recorder to stop exactly once, whoever asked first. */
+  private requestStop(): void {
+    if (this.stopRequested) return;
+    this.stopRequested = true;
+    this.recorder?.stop();
   }
 
   private async absorb(blob: BlobLike): Promise<void> {
@@ -198,7 +217,7 @@ export class MicrophoneCapture {
       // Refuse to grow past the ceiling rather than buffering and truncating later.
       this.overflowed = true;
       this.onAutoStop?.(RECORDING_TOO_LONG_MESSAGE);
-      this.recorder.stop();
+      this.requestStop();
       return;
     }
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -211,13 +230,10 @@ export class MicrophoneCapture {
    * captured. The buffer is dropped before returning either way.
    */
   async stop(): Promise<CapturedAudio | null> {
-    const recorder = this.recorder;
-    if (!recorder) return null;
-    await new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve();
-      recorder.onerror = () => resolve();
-      recorder.stop();
-    });
+    if (!this.recorder) return null;
+    const stopped = this.stopped ?? Promise.resolve();
+    this.requestStop();
+    await stopped;
     const mediaType = this.mediaType;
     const chunks = this.chunks;
     const bytes = this.bytes;
@@ -235,14 +251,14 @@ export class MicrophoneCapture {
 
   /** Abandons the turn: the microphone is released and the buffer is discarded unencoded. */
   cancel(): void {
-    const recorder = this.recorder;
+    this.requestStop();
     this.teardown();
-    recorder?.stop();
   }
 
   private teardown(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.stopped = null;
     if (this.recorder) {
       this.recorder.ondataavailable = null;
       this.recorder.onstop = null;

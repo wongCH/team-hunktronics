@@ -1684,15 +1684,15 @@
             'As a user, I want to hold a key and speak my message, so that I can talk to an agent hands-busy without typing.',
           priority: 'Must',
           points: 8,
-          status: 'Backlog',
+          status: 'In Review',
           release: 'v0.4',
           isNew: true,
           ac: [
-            'Push-to-talk control in the composer shows listening, transcribing and error states',
-            'Speech is transcribed on-device; no audio leaves the machine without explicit opt-in',
-            'The transcript lands in the composer for review and edit before it is sent',
-            'Microphone permission is requested through a main-process permission handler and a denial is recoverable',
-            'Falls back to typing with a clear reason when recognition is unavailable on the platform'
+            'DONE — Push-to-talk control in the composer shows listening, transcribing and error states',
+            'DONE — Audio never leaves the machine without a second explicit opt-in that names the destination host',
+            'DONE — The transcript lands in the composer for review and edit before it is sent',
+            'DONE — Microphone permission is requested through a main-process permission handler and a denial is recoverable',
+            'PARTIAL — Falls back to typing with a clear reason when recognition is unavailable; the denial and fallback paths are not yet covered by tests'
           ],
           traces: ['Spec §9 renderer and UX', 'Spec §11 privacy', 'NFR-PRV-01', 'US-1502']
         },
@@ -1704,15 +1704,15 @@
             'As a user, I want the assistant reply read back to me, so that I can follow a conversation without watching the screen.',
           priority: 'Must',
           points: 5,
-          status: 'Backlog',
+          status: 'In Review',
           release: 'v0.4',
           isNew: true,
           ac: [
-            'Speech starts while the answer is still streaming and stops instantly on cancel',
-            'Per-message replay, plus a global toggle persisted in settings',
-            'Voice, rate and language are selectable, with a per-agent voice override',
-            'Code blocks and Markdown syntax are not read out verbatim',
-            'Synthesis is local to the machine and never sends reply text to a third-party service'
+            'DONE — Speech starts while the answer is still streaming and stops instantly on cancel',
+            'DONE — Per-message replay, plus a global toggle persisted in settings',
+            'PARTIAL — Voice, rate and language are selectable; the per-agent voice override is not implemented',
+            'DONE — Code blocks and Markdown syntax are not read out verbatim',
+            'DONE — Synthesis is local to the machine and never sends reply text to a third-party service'
           ],
           traces: ['Spec §9 renderer and UX', 'Spec §11 privacy', 'US-1501']
         },

@@ -8,7 +8,7 @@ import { useChatStore } from '@/store/useChatStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useAgentStore } from '@/store/useAgentStore';
 import { getAgentIcon } from './AgentIconPicker';
-import { BotIcon, ImageIcon, UserIcon } from './icons';
+import { BotIcon, ImageIcon, SpeakerIcon, StopIcon, UserIcon } from './icons';
 
 const TOOL_STATUS_LABEL: Record<ToolCallStatus, string> = {
   'awaiting-approval': 'Waiting for your approval',
@@ -90,6 +90,62 @@ export function MessageAttachments({
           <span className="max-w-[14rem] truncate">{image.name}</span>
         </span>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Read-aloud controls for the newest assistant reply (US-1502).
+ *
+ * Nothing here starts on its own: the block is only rendered when the user has turned
+ * spoken replies on, and while something is being spoken the stop control replaces the
+ * replay control so there is always one obvious way to silence the app. When the platform
+ * has no on-device voice the reason is stated instead of the control failing quietly.
+ *
+ * Exported prop-driven so the tests can drive every state: zustand serves its *initial*
+ * snapshot under `renderToStaticMarkup`, so a store-connected component cannot be.
+ */
+export function SpeechControls({
+  enabled,
+  speaking,
+  notice,
+  compact,
+  onReplay,
+  onStop
+}: {
+  enabled: boolean;
+  speaking: boolean;
+  notice: string | null;
+  compact: boolean;
+  onReplay: () => void;
+  onStop: () => void;
+}) {
+  if (!enabled) return null;
+  return (
+    <div className={clsx(compact ? 'pl-9' : 'pl-11')} data-testid="speech-controls">
+      {speaking ? (
+        <button
+          type="button"
+          className="btn-ghost !px-2 !py-1 text-[11px] text-neon"
+          aria-label="Stop reading this reply aloud"
+          onClick={onStop}
+        >
+          <StopIcon className="h-3.5 w-3.5" /> Stop reading
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn-ghost !px-2 !py-1 text-[11px] text-content-muted"
+          aria-label="Read this reply aloud"
+          onClick={onReplay}
+        >
+          <SpeakerIcon className="h-3.5 w-3.5" /> Read aloud
+        </button>
+      )}
+      <span role="status" className="sr-only">
+        {speaking ? 'Reading the reply aloud.' : 'Not reading anything aloud.'}
+      </span>
+      {notice && <p className="mt-1 text-[11px] text-amber-300">{notice}</p>}
     </div>
   );
 }
@@ -203,6 +259,11 @@ function Welcome({ compact }: { compact: boolean }) {
 export function MessageList({ compact = false }: { compact?: boolean }) {
   const { conversations, activeId, isStreaming, streamConversationId } = useChatStore();
   const toolCalls = useChatStore((state) => (activeId ? (state.toolActivity[activeId] ?? []) : []));
+  const speakingKey = useChatStore((state) => state.speakingKey);
+  const speechNotice = useChatStore((state) => state.speechNotice);
+  const speakMessage = useChatStore((state) => state.speakMessage);
+  const stopSpeaking = useChatStore((state) => state.stopSpeaking);
+  const speakRepliesEnabled = useAppStore((state) => state.settings?.speakRepliesEnabled === true);
   const conv = conversations.find((c) => c.id === activeId);
   const agent = useAgentStore((state) =>
     state.agents.find((candidate) => candidate.id === conv?.agentId && !candidate.archived)
@@ -212,6 +273,10 @@ export function MessageList({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [conv?.messages]);
+
+  // Leaving the transcript silences it: sound that outlives the screen it came from is a
+  // surprise, and the stop control is no longer on screen to be pressed.
+  useEffect(() => stopSpeaking, [stopSpeaking]);
 
   if (!conv || conv.messages.length === 0) return <Welcome compact={compact} />;
 
@@ -239,6 +304,16 @@ export function MessageList({ compact = false }: { compact?: boolean }) {
                 agentIcon={agent ? getAgentIcon(agent.icon, agent.role) : undefined}
                 compact={compact}
               />
+              {isLast && m.role === 'assistant' && m.content.trim() !== '' && (
+                <SpeechControls
+                  enabled={speakRepliesEnabled}
+                  speaking={speakingKey !== null}
+                  notice={speechNotice}
+                  compact={compact}
+                  onReplay={() => speakMessage(i)}
+                  onStop={stopSpeaking}
+                />
+              )}
             </div>
           );
         })}

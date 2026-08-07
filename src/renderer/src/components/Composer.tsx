@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
+import clsx from 'clsx';
 import type { ChatImage } from '@shared/types';
 import { IMAGE_LIMITS } from '@shared/types';
 import { checkVisionSupport } from '@shared/vision';
-import { useChatStore } from '@/store/useChatStore';
+import {
+  checkTranscriptionSupport,
+  describeAudioDestination,
+  type TranscriptionSupport
+} from '@shared/voice';
+import { boundedMessage, useChatStore } from '@/store/useChatStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useAgentStore } from '@/store/useAgentStore';
-import { ImageIcon, SendIcon, StopIcon, XIcon } from './icons';
+import { api } from '@/lib/api';
+import {
+  MicrophoneCapture,
+  NO_MICROPHONE_API_MESSAGE,
+  browserRecorderHost
+} from '@/lib/microphone';
+import { ImageIcon, MicIcon, SendIcon, StopIcon, XIcon } from './icons';
 
 /** Human-readable size for one attachment chip. */
 function formatBytes(byteLength: number): string {
@@ -56,6 +68,112 @@ export function AttachmentList({
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Where one dictation turn has got to (US-1501). */
+export type DictationPhase = 'idle' | 'recording' | 'transcribing';
+
+/**
+ * Push-to-talk button (US-1501).
+ *
+ * Rendered only when the user has turned dictation on, and refused with a reason — never
+ * silently — when the platform cannot record or the chosen connection cannot transcribe.
+ * While the microphone is open the button is unmistakably live: it turns red, pulses, and
+ * reports itself as pressed, so it is never ambiguous whether something is listening.
+ *
+ * Exported prop-driven so the tests can drive every state; zustand serves its *initial*
+ * snapshot under `renderToStaticMarkup`, so a store-connected component cannot be.
+ */
+export function MicrophoneButton({
+  enabled,
+  phase,
+  reason,
+  onStart,
+  onStop
+}: {
+  enabled: boolean;
+  phase: DictationPhase;
+  /** Why recording cannot start, or null when it can. */
+  reason: string | null;
+  onStart: () => void;
+  onStop: () => void;
+}) {
+  if (!enabled) return null;
+  const recording = phase === 'recording';
+  const label = recording
+    ? 'Stop recording'
+    : phase === 'transcribing'
+      ? 'Turning your recording into text'
+      : 'Record a message';
+  return (
+    <button
+      type="button"
+      data-testid="composer-microphone"
+      className={clsx(
+        'btn-ghost !p-2',
+        recording && 'animate-pulse !text-red-300 !border-red-500/50 !bg-red-500/10'
+      )}
+      title={reason ?? label}
+      aria-label={label}
+      aria-pressed={recording}
+      aria-describedby="acp-dictation-hint"
+      disabled={(!recording && reason !== null) || phase === 'transcribing'}
+      onClick={recording ? onStop : onStart}
+    >
+      {recording ? <StopIcon className="w-4 h-4" /> : <MicIcon className="w-4 h-4" />}
+    </button>
+  );
+}
+
+/**
+ * The spoken half of the composer's status line (US-1501).
+ *
+ * The recording indicator is a live region, so the microphone being open is announced and
+ * not merely drawn. Errors are shown verbatim from the main process or from the recorder's
+ * own actionable messages, and where the audio goes is stated before anything is recorded.
+ */
+export function DictationStatus({
+  enabled,
+  phase,
+  reason,
+  error,
+  destination
+}: {
+  enabled: boolean;
+  phase: DictationPhase;
+  reason: string | null;
+  error: string | null;
+  destination: string;
+}) {
+  if (!enabled) return null;
+  return (
+    <div data-testid="dictation-status">
+      <p role="status" aria-live="polite" className="mt-1.5 px-1 text-[11px]">
+        {phase === 'recording' && (
+          <span className="text-red-300">
+            <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-400 align-middle animate-pulse" />
+            Recording — the microphone is open. Press stop when you have finished.
+          </span>
+        )}
+        {phase === 'transcribing' && (
+          <span className="text-content-muted">Turning your recording into text…</span>
+        )}
+        {phase === 'idle' && <span className="text-content-faint">{destination}</span>}
+      </p>
+      {error && (
+        <p role="alert" className="mt-1 px-1 text-[11px] text-red-300">
+          {error}
+        </p>
+      )}
+      {!error && reason && phase === 'idle' && (
+        <p className="mt-1 px-1 text-[11px] text-amber-300">{reason}</p>
+      )}
+      <span id="acp-dictation-hint" className="sr-only">
+        {reason ??
+          `${destination} The transcript lands in the message box for you to read and edit; nothing is sent until you send it.`}
+      </span>
+    </div>
   );
 }
 
@@ -110,6 +228,112 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     void initAgents();
   }, [initAgents]);
 
+  // ---- Push-to-talk (US-1501) ----
+  const [phase, setPhase] = useState<DictationPhase>('idle');
+  const [dictationError, setDictationError] = useState<string | null>(null);
+  // Whether this platform can record at all. Read once: it cannot change while the app runs.
+  const [platformCanRecord] = useState(() => {
+    const host = browserRecorderHost();
+    return host !== null && host.preferredType() !== null;
+  });
+  const captureRef = useRef<MicrophoneCapture | null>(null);
+  const finishRef = useRef<() => Promise<void>>(async () => {});
+  const finishingRef = useRef(false);
+
+  const voiceEnabled = settings?.voiceInputEnabled === true;
+  const voiceConnection = connections.find((item) => item.id === settings?.voiceConnectionId);
+  // The same shared decision the main process re-makes, so the composer can never offer a
+  // microphone the handler would refuse — or promise "on device" for an endpoint that is not.
+  const dictation: TranscriptionSupport = checkTranscriptionSupport({
+    enabled: voiceEnabled,
+    providerType: voiceConnection?.providerType ?? null,
+    connectionName: voiceConnection?.label ?? null,
+    baseUrl: voiceConnection?.baseUrl ?? null,
+    model: settings?.voiceModel ?? null,
+    allowRemoteAudio: settings?.voiceRemoteAudioAllowed === true
+  });
+  const dictationReason = !dictation.ok
+    ? dictation.message
+    : platformCanRecord
+      ? null
+      : NO_MICROPHONE_API_MESSAGE;
+
+  function microphone(): MicrophoneCapture {
+    if (!captureRef.current) {
+      captureRef.current = new MicrophoneCapture(browserRecorderHost(), (message) => {
+        // The recorder ended the turn on its own at a hard limit; finish it the same way a
+        // deliberate stop would, so the audio captured so far is not thrown away.
+        setDictationError(message);
+        void finishRef.current();
+      });
+    }
+    return captureRef.current;
+  }
+
+  // Leaving the composer must release the microphone; an open capture with no control on
+  // screen is exactly the state a recording indicator is meant to make impossible.
+  useEffect(
+    () => () => {
+      captureRef.current?.cancel();
+      captureRef.current = null;
+    },
+    []
+  );
+
+  async function finishDictation(): Promise<void> {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    setPhase('transcribing');
+    try {
+      const audio = await microphone().stop();
+      const connectionId = settings?.voiceConnectionId;
+      const model = settings?.voiceModel;
+      if (!audio || !connectionId || !model) {
+        setDictationError(audio ? dictation.message : 'Nothing was recorded.');
+        return;
+      }
+      const result = await api.voice.transcribe({
+        connectionId,
+        model,
+        mediaType: audio.mediaType,
+        data: audio.data,
+        byteLength: audio.byteLength
+      });
+      if (!result.ok || !result.text) {
+        setDictationError(result.message);
+        return;
+      }
+      // Never auto-sent: the transcript is dropped into the box for the user to read,
+      // correct and send themselves.
+      setText((current) => (current.trim() ? `${current.trimEnd()} ${result.text}` : result.text));
+      setDictationError(null);
+      taRef.current?.focus();
+    } catch (reason) {
+      setDictationError(boundedMessage(reason));
+    } finally {
+      finishingRef.current = false;
+      setPhase('idle');
+    }
+  }
+
+  useEffect(() => {
+    finishRef.current = finishDictation;
+  });
+
+  async function startDictation(): Promise<void> {
+    if (phase !== 'idle' || dictationReason) return;
+    setDictationError(null);
+    try {
+      // This call is what raises the platform's own permission prompt; a refusal comes back
+      // as an actionable sentence rather than a DOM exception.
+      await microphone().start();
+      setPhase('recording');
+    } catch (reason) {
+      setDictationError(boundedMessage(reason));
+      setPhase('idle');
+    }
+  }
+
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
@@ -150,6 +374,13 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             >
               <ImageIcon className="w-4 h-4" />
             </button>
+            <MicrophoneButton
+              enabled={voiceEnabled}
+              phase={phase}
+              reason={isStreaming ? 'Wait for the current reply to finish.' : dictationReason}
+              onStart={() => void startDictation()}
+              onStop={() => void finishDictation()}
+            />
             <textarea
               ref={taRef}
               rows={1}
@@ -192,6 +423,13 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             {vision.message}
           </p>
         )}
+        <DictationStatus
+          enabled={voiceEnabled}
+          phase={phase}
+          reason={dictationReason}
+          error={dictationError}
+          destination={describeAudioDestination(dictation)}
+        />
         <span id="acp-attach-hint" className="sr-only">
           {attachHint}
         </span>
