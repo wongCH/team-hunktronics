@@ -1,14 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { ChatImage, ChatMessage } from '@shared/types';
 import { trimUrl } from './types';
 import { getProvider } from './index';
 import {
   openaiListModels,
   openaiChatStream,
   openaiResponsesStream,
+  toOpenAIMessages,
+  toResponsesInput,
   OpenAICompatibleProvider
 } from './openai-compatible';
-import { OllamaProvider } from './ollama';
-import { AnthropicProvider } from './anthropic';
+import { OllamaProvider, toOllamaMessages } from './ollama';
+import { AnthropicProvider, toAnthropicContent } from './anthropic';
 import { GitHubModelsProvider } from './github-models';
 import type { StreamCallbacks } from './types';
 
@@ -362,5 +365,202 @@ describe('Anthropic provider (US-301)', () => {
     expect(sent.system).toBe('Be terse.');
     expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
     expect(sent).toMatchObject({ stream: true, max_tokens: 512 });
+  });
+});
+
+/**
+ * Backlog coverage: US-801 (vision attachments) at the provider-adapter level. The bytes
+ * are already sanitized by `imageAttachments`; what matters here is that each provider
+ * receives its own documented wire shape and that a text-only turn is untouched.
+ */
+describe('image encoding per provider (US-801)', () => {
+  const PNG: ChatImage = {
+    mediaType: 'image/png',
+    data: 'iVBORw0KGgoAAAA=',
+    byteLength: 12,
+    name: 'chart.png'
+  };
+  const JPEG: ChatImage = {
+    mediaType: 'image/jpeg',
+    data: '/9j/4AAQSkZJRg==',
+    byteLength: 12,
+    name: 'photo.jpg'
+  };
+  const withImages: ChatMessage = {
+    role: 'user',
+    content: 'What is in these?',
+    images: [PNG, JPEG]
+  };
+  const textOnly: ChatMessage[] = [
+    { role: 'system', content: 'Be terse.' },
+    { role: 'user', content: 'hi' }
+  ];
+
+  describe('OpenAI family', () => {
+    it('emits image_url content parts with a data URL carrying the media type', () => {
+      expect(toOpenAIMessages([withImages])).toEqual([
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'What is in these?' },
+            { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.data}` } },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${JPEG.data}` } }
+          ]
+        }
+      ]);
+    });
+
+    it('omits the text part when the turn is images only', () => {
+      const [message] = toOpenAIMessages([{ role: 'user', content: '', images: [PNG] }]) as Array<{
+        content: Array<{ type: string }>;
+      }>;
+      expect(message.content.map((part) => part.type)).toEqual(['image_url']);
+    });
+
+    it('leaves text-only messages as plain strings', () => {
+      expect(toOpenAIMessages(textOnly)).toEqual(textOnly);
+      expect(toOpenAIMessages([{ role: 'user', content: 'hi', images: [] }])).toEqual([
+        { role: 'user', content: 'hi' }
+      ]);
+    });
+
+    it('uses the Responses part names on the /responses endpoint', () => {
+      expect(toResponsesInput([withImages])).toEqual([
+        {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: 'What is in these?' },
+            { type: 'input_image', image_url: `data:image/png;base64,${PNG.data}` },
+            { type: 'input_image', image_url: `data:image/jpeg;base64,${JPEG.data}` }
+          ]
+        }
+      ]);
+      expect(toResponsesInput(textOnly)).toEqual(textOnly);
+    });
+
+    it('sends the encoded parts in a real /chat/completions body', async () => {
+      fetchMock.mockResolvedValue({ ok: true, body: sseBody(['[DONE]']) });
+      await openaiChatStream(
+        { baseUrl: 'https://api.test/v1', headers: {} },
+        'gpt-4o',
+        [withImages],
+        undefined,
+        new AbortController().signal,
+        collector()
+      );
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(sent.messages).toEqual(toOpenAIMessages([withImages]));
+    });
+
+    it('sends the encoded parts in a real /responses body', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        body: sseBody([JSON.stringify({ type: 'response.completed' })])
+      });
+      await openaiResponsesStream(
+        { baseUrl: 'https://api.test/v1', headers: {} },
+        'gpt-5.6-sol',
+        [withImages],
+        undefined,
+        new AbortController().signal,
+        collector()
+      );
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(sent.input).toEqual(toResponsesInput([withImages]));
+    });
+  });
+
+  describe('Anthropic', () => {
+    it('emits base64 image blocks with an explicit media type, before the text block', () => {
+      expect(toAnthropicContent(withImages)).toEqual([
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.data } },
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: JPEG.data } },
+        { type: 'text', text: 'What is in these?' }
+      ]);
+    });
+
+    it('never prefixes the payload with a data URL', () => {
+      const blocks = toAnthropicContent(withImages) as Array<{
+        source?: { data?: string };
+      }>;
+      for (const block of blocks) {
+        expect(block.source?.data ?? '').not.toContain('data:');
+        expect(block.source?.data ?? '').not.toContain('base64,');
+      }
+    });
+
+    it('omits the text block when the turn is images only', () => {
+      expect(toAnthropicContent({ role: 'user', content: '', images: [PNG] })).toEqual([
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.data } }
+      ]);
+    });
+
+    it('keeps a text-only turn as a plain string', () => {
+      expect(toAnthropicContent({ role: 'user', content: 'hi' })).toBe('hi');
+      expect(toAnthropicContent({ role: 'user', content: 'hi', images: [] })).toBe('hi');
+    });
+
+    it('sends the blocks in a real /v1/messages body', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        body: sseBody([JSON.stringify({ type: 'message_stop' })])
+      });
+      await new AnthropicProvider().streamChat(
+        { apiKey: 'sk-ant-1' },
+        'claude-3-5-sonnet-latest',
+        [{ role: 'system', content: 'Be terse.' }, withImages],
+        undefined,
+        new AbortController().signal,
+        collector()
+      );
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(sent.messages).toEqual([{ role: 'user', content: toAnthropicContent(withImages) }]);
+      // The system prompt is still lifted out and never becomes an image block.
+      expect(sent.system).toBe('Be terse.');
+    });
+  });
+
+  describe('Ollama', () => {
+    it('keeps the plain content string and carries bare base64 in an images array', () => {
+      expect(toOllamaMessages([withImages])).toEqual([
+        {
+          role: 'user',
+          content: 'What is in these?',
+          images: [PNG.data, JPEG.data]
+        }
+      ]);
+    });
+
+    it('never adds a data URL prefix or a media type', () => {
+      const [message] = toOllamaMessages([withImages]) as Array<{ images: string[] }>;
+      for (const data of message.images) {
+        expect(data).not.toContain('data:');
+        expect(data).not.toContain('image/');
+      }
+    });
+
+    it('omits the images key entirely for a text-only turn', () => {
+      expect(toOllamaMessages(textOnly)).toEqual(textOnly);
+      expect(toOllamaMessages([{ role: 'user', content: 'hi', images: [] }])).toEqual([
+        { role: 'user', content: 'hi' }
+      ]);
+    });
+
+    it('sends the array in a real /api/chat body', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        body: ndjsonBody([JSON.stringify({ done: true })])
+      });
+      await new OllamaProvider().streamChat(
+        { baseUrl: 'http://localhost:11434' },
+        'llava:13b',
+        [withImages],
+        undefined,
+        new AbortController().signal,
+        collector()
+      );
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(sent.messages).toEqual(toOllamaMessages([withImages]));
+    });
   });
 });

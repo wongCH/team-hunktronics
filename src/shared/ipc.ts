@@ -1,5 +1,5 @@
 // IPC channel names and streaming payload contracts shared by main + preload + renderer.
-import type { ApiTrace, RunEvent } from './types';
+import type { ApiTrace, RunEvent, UpdateStatus } from './types';
 
 export const IPC = {
   vaultStatus: 'vault:status',
@@ -18,6 +18,7 @@ export const IPC = {
   secretsClear: 'secrets:clear',
   secretsHas: 'secrets:has',
   modelsList: 'models:list',
+  imagesAttach: 'images:attach',
   chatSend: 'chat:send',
   chatCancel: 'chat:cancel',
   chatChunk: 'chat:chunk',
@@ -91,6 +92,10 @@ export const IPC = {
   localDataQuery: 'localData:query',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
+  updatesStatus: 'updates:status',
+  updatesCheck: 'updates:check',
+  updatesRestart: 'updates:restart',
+  updateStatusEvent: 'updates:event',
   githubStartDeviceFlow: 'github:startDeviceFlow',
   githubDeviceCode: 'github:deviceCode',
   githubCancelDeviceFlow: 'github:cancelDeviceFlow',
@@ -114,6 +119,9 @@ export interface ChatErrorPayload {
 export interface TraceUpdatePayload {
   trace: ApiTrace;
 }
+
+/** Read-only updater lifecycle push (US-1002). Carries no URL and no credential. */
+export type UpdateStatusPayload = UpdateStatus;
 
 export type RunEventPayload = RunEvent;
 

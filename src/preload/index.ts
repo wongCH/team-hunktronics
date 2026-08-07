@@ -7,7 +7,8 @@ import type {
   DeviceCodePayload,
   DeviceFlowResult,
   RunEventPayload,
-  TraceUpdatePayload
+  TraceUpdatePayload,
+  UpdateStatusPayload
 } from '@shared/ipc';
 import type {
   AgentTask,
@@ -16,6 +17,7 @@ import type {
   AgentPipeline,
   ApiTrace,
   AppSettings,
+  ChatImage,
   ChatRequest,
   ConnectionConfig,
   ContextRunDiagnostic,
@@ -48,6 +50,7 @@ import type {
   ToolActionRequest,
   StartRunCommand,
   TestResult,
+  UpdateStatus,
   VaultStatus,
   AgentConfig
 } from '@shared/types';
@@ -94,6 +97,22 @@ const api = {
   },
   models: {
     list: (id: string): Promise<ModelInfo[]> => ipcRenderer.invoke(IPC.modelsList, id)
+  },
+  images: {
+    /**
+     * Opens the OS file dialog and returns sanitized attachments (US-801). The renderer
+     * never supplies a path; `attached` only tells the main process how many images the
+     * composer already holds so it can enforce the per-message cap.
+     */
+    attach: (attached: number): Promise<ChatImage[]> =>
+      ipcRenderer.invoke(IPC.imagesAttach, attached)
+  },
+  updates: {
+    status: (): Promise<UpdateStatus> => ipcRenderer.invoke(IPC.updatesStatus),
+    check: (): Promise<UpdateStatus> => ipcRenderer.invoke(IPC.updatesCheck),
+    restart: (): Promise<UpdateStatus> => ipcRenderer.invoke(IPC.updatesRestart),
+    onStatus: (cb: (p: UpdateStatusPayload) => void): Unsubscribe =>
+      subscribe(IPC.updateStatusEvent, cb)
   },
   chat: {
     send: (req: ChatRequest): Promise<{ streamId: string }> =>

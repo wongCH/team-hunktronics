@@ -96,7 +96,8 @@ class FakeStore {
     activeConnectionId: null,
     activeModel: null,
     llmWikiPath: null,
-    githubClientId: 'Iv1.default'
+    githubClientId: 'Iv1.default',
+    autoUpdateEnabled: false
   };
   async listConnections() {
     return this.connections;

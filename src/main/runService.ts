@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type {
   AgentConfig,
+  ChatImage,
   ChatMessage,
   ChatParams,
   ConnectionConfig,
@@ -17,6 +18,7 @@ import type {
   StartRunCommand
 } from '@shared/types';
 import { assembleContext, type ContextAssemblyResult } from './contextAssembler';
+import { assertVisionSupport } from './imageAttachments';
 import { resolveContextBudget } from './modelBudgets';
 import { presetParams, presetPrompt } from './promptPresets';
 import { validateToolArguments } from './toolSchema';
@@ -326,6 +328,12 @@ interface RunContext {
   params?: ChatParams;
   history: ChatMessage[];
   userContent: string;
+  /**
+   * Images attached to this turn (US-801). Held on the run context so every pass
+   * (initial, tool round, synthesis) sends the same attachments and counts them against
+   * the same budget, rather than the model losing sight of the image after one round.
+   */
+  images?: ChatImage[];
   /** Resolved from the connection override, then the model table, then the provider floor. */
   contextWindow: number;
   completionReserve: number;
@@ -865,6 +873,11 @@ export class RunService {
     const connection = await this.deps.getConnection(connectionId);
     if (!connection) throw new Error('Connection not found.');
 
+    // Images are refused before the run exists, so an unsupported target produces one clear
+    // error instead of a queued run that later fails with a provider parse error (US-801).
+    const images = command.images ?? [];
+    if (images.length) assertVisionSupport(connection.providerType, model);
+
     const createdAt = this.now();
     const runId = this.createId();
     const run: RunView = {
@@ -971,6 +984,7 @@ export class RunService {
         params: presetParams(activePreset, connection.providerType),
         history: conversation.messages,
         userContent,
+        images: images.length ? images : undefined,
         contextWindow: budget.contextWindow,
         completionReserve: budget.completionReserve
       };

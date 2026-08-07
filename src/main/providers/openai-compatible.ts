@@ -29,6 +29,44 @@ export function resetOpenAICapabilityCache(): void {
   noNativeToolModels.clear();
 }
 
+/**
+ * OpenAI-family vision encoding (US-801): a message with attachments becomes an array of
+ * content parts, with each image inlined as a `data:` URL. Text-only messages keep the
+ * plain string form so nothing changes for the overwhelmingly common case.
+ */
+export function toOpenAIMessages(messages: ChatMessage[]): unknown[] {
+  return messages.map((message) => {
+    if (!message.images?.length) return { role: message.role, content: message.content };
+    return {
+      role: message.role,
+      content: [
+        ...(message.content ? [{ type: 'text', text: message.content }] : []),
+        ...message.images.map((image) => ({
+          type: 'image_url',
+          image_url: { url: `data:${image.mediaType};base64,${image.data}` }
+        }))
+      ]
+    };
+  });
+}
+
+/** The same encoding for the `/responses` endpoint, which uses its own part type names. */
+export function toResponsesInput(messages: ChatMessage[]): unknown[] {
+  return messages.map((message) => {
+    if (!message.images?.length) return { role: message.role, content: message.content };
+    return {
+      role: message.role,
+      content: [
+        ...(message.content ? [{ type: 'input_text', text: message.content }] : []),
+        ...message.images.map((image) => ({
+          type: 'input_image',
+          image_url: `data:${image.mediaType};base64,${image.data}`
+        }))
+      ]
+    };
+  });
+}
+
 function isLocalQwenThinkingModel(opts: OpenAICompatOptions, model: string): boolean {
   try {
     const url = new URL(opts.baseUrl);
@@ -68,7 +106,7 @@ export async function openaiResponsesStream(
 ): Promise<void> {
   const body: Record<string, unknown> = {
     model,
-    input: messages,
+    input: toResponsesInput(messages),
     stream: true
   };
   if (params?.temperature !== undefined) body.temperature = params.temperature;
@@ -114,7 +152,7 @@ export async function openaiChatStream(
   const send = async (withTools: boolean): Promise<Response> => {
     const body: Record<string, unknown> = {
       model,
-      messages,
+      messages: toOpenAIMessages(messages),
       stream: true
     };
     if (params?.temperature !== undefined) body.temperature = params.temperature;

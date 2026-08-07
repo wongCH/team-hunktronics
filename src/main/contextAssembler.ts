@@ -1,6 +1,7 @@
-import type { ChatMessage, ContextItemKind } from '@shared/types';
+import type { ChatImage, ChatMessage, ContextItemKind } from '@shared/types';
 import { MIN_CONTEXT_WINDOW } from '@shared/types';
 import { completionReserveFor } from './modelBudgets';
+import { estimateImageTokens } from './imageAttachments';
 
 export interface ContextAssemblyInput {
   identity?: string;
@@ -30,6 +31,12 @@ export interface ContextAssemblyInput {
   durableContext?: string;
   history: ChatMessage[];
   userContent: string;
+  /**
+   * Images attached to the current turn (US-801). They are counted against the same
+   * model-aware budget as text through {@link estimateImageTokens}, so an attachment can
+   * never silently overflow the window: it either fits or the run fails closed.
+   */
+  images?: ChatImage[];
   contextWindow?: number;
   completionReserve?: number;
 }
@@ -82,7 +89,11 @@ export function estimateTokens(content: string): number {
 }
 
 function messageTokens(message: ChatMessage): number {
-  return estimateTokens(message.content) + 4;
+  const images = (message.images ?? []).reduce(
+    (total, image) => total + estimateImageTokens(image.byteLength),
+    0
+  );
+  return estimateTokens(message.content) + 4 + images;
 }
 
 /**
@@ -161,7 +172,11 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
   if (input.presetPrompt?.trim()) {
     addFixed('preset', 'preset', input.presetPrompt.trim(), 'user');
   }
-  const current: ChatMessage = { role: 'user', content: input.userContent.trim() };
+  const current: ChatMessage = {
+    role: 'user',
+    content: input.userContent.trim(),
+    ...(input.images?.length ? { images: input.images } : {})
+  };
   const currentItem: ContextItem = { id: 'input', kind: 'input', tokens: messageTokens(current) };
   let fixedTokens =
     fixed.reduce((total, entry) => total + entry.item.tokens, 0) + currentItem.tokens;

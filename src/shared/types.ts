@@ -150,9 +150,55 @@ export interface ToolCallEvent {
   evidenceId?: string;
 }
 
+/**
+ * Image formats a vision request may carry (US-801).
+ *
+ * The list is an allow-list, not a preference: anything that does not sniff to one of
+ * these from its magic bytes is rejected outright rather than forwarded to a provider.
+ */
+export const SUPPORTED_IMAGE_MEDIA_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp'
+] as const;
+
+export type ImageMediaType = (typeof SUPPORTED_IMAGE_MEDIA_TYPES)[number];
+
+/** Hard bounds on attached image data. Enforced in the main process, mirrored in the UI. */
+export const IMAGE_LIMITS = {
+  /** Largest single decoded image. */
+  maxBytes: 5 * 1024 * 1024,
+  /** Most images one message may carry. */
+  maxPerMessage: 4,
+  /** Ceiling on the decoded image bytes in a single request. */
+  maxTotalBytes: 12 * 1024 * 1024,
+  /** Longest display file name kept for an attachment. */
+  maxNameLength: 120
+} as const;
+
+/**
+ * One image attached to a user message (US-801).
+ *
+ * Every field is produced by the main process: `mediaType` is sniffed from magic bytes and
+ * `data` holds the re-encoded, metadata-stripped bytes. An image is UNTRUSTED input — it is
+ * never interpreted as an instruction and never influences tool authorization or autonomy.
+ */
+export interface ChatImage {
+  mediaType: ImageMediaType;
+  /** Base64 of the sanitized bytes. Never logged and never written to a trace. */
+  data: string;
+  /** Decoded byte length, used for the size caps and the context budget estimate. */
+  byteLength: number;
+  /** Display-only file name, stripped of control characters and bounded. */
+  name: string;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
+  /** Vision attachments (US-801). Present only on user turns that carry images. */
+  images?: ChatImage[];
 }
 
 /**
@@ -234,6 +280,11 @@ export interface StartRunCommand {
   idempotencyKey: string;
   /** Restrict the run to tools whose descriptors explicitly declare read-only behavior. */
   toolMode?: 'read-only';
+  /**
+   * Images attached to this turn (US-801). Re-validated in the main process from their
+   * magic bytes before the run starts; the renderer's claimed media type is never trusted.
+   */
+  images?: ChatImage[];
 }
 
 export interface RunView {
@@ -837,6 +888,28 @@ export interface AppSettings {
   llmWikiPath: string | null;
   /** OAuth client id used for GitHub device-flow login (advanced/experimental). */
   githubClientId: string;
+  /**
+   * Opt-in background update checks (US-1002). Defaults to false: an update is remote code
+   * delivery, so nothing is fetched until the user asks for it.
+   */
+  autoUpdateEnabled: boolean;
+}
+
+/** Lifecycle of the in-app updater, surfaced read-only to the renderer (US-1002). */
+export type UpdateState =
+  'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
+
+export interface UpdateStatus {
+  state: UpdateState;
+  /** Why the updater is inert, or what it is currently doing. Never a credential. */
+  message: string;
+  /** True only when a packaged build has an HTTPS feed and the user opted in. */
+  enabled: boolean;
+  /** Version offered by the feed, when one has been announced. */
+  version?: string;
+  /** 0-100 while downloading. */
+  percent?: number;
+  checkedAt?: number;
 }
 
 export type LlmWikiState = 'ready' | 'found' | 'unconfigured' | 'missing' | 'invalid';

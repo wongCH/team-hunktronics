@@ -9,6 +9,7 @@ import type {
   AgentTask,
   ApiTrace,
   AppSettings,
+  ChatImage,
   ChatRequest,
   ConnectionConfig,
   Conversation,
@@ -35,7 +36,7 @@ import type {
   ToolEvidence,
   TestResult
 } from '@shared/types';
-import { AGENT_ICONS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
+import { AGENT_ICONS, IMAGE_LIMITS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '@shared/types';
 import { IPC } from '@shared/ipc';
 import type { DeviceFlowResult } from '@shared/ipc';
@@ -55,6 +56,13 @@ import {
   McpHub
 } from './mcpService';
 import { ToolPolicyBroker } from './toolPolicy';
+import { normalizeImages, readImageAttachment } from './imageAttachments';
+import {
+  resolveUpdatePolicy,
+  UpdateService,
+  UPDATE_FEED_ENV,
+  type AutoUpdaterLike
+} from './updateService';
 import { TOOL_EVIDENCE_TTL_MS, sanitizeToolResult, summarizeToolResult } from './toolResult';
 import { validateToolArguments } from './toolSchema';
 import { clampChatParams, validatePromptPreset } from './promptPresets';
@@ -94,6 +102,11 @@ interface Deps {
   vault: Vault;
   memory: MemoryService;
   llmWiki: LlmWikiService;
+  /**
+   * `app.isPackaged`. Passed in rather than read from `electron` so a development build —
+   * and every test — starts with the updater disabled (US-1002).
+   */
+  isPackaged?: boolean;
 }
 
 function parseSkill(
@@ -127,6 +140,8 @@ export interface IpcRuntime {
   runService: RunService;
   /** Pooled MCP client sessions; dispose on quit so child processes do not leak. */
   mcpHub: McpHub;
+  /** In-app updater (US-1002). Inert unless packaged, opted in, and given an HTTPS feed. */
+  updateService: UpdateService;
 }
 
 export function registerScheduleIpc(store: Store, scheduler: ScheduleService): void {
@@ -226,7 +241,14 @@ export function registerPipelineIpc(store: Store, pipelines: PipelineService): v
   ipcMain.handle(IPC.artifactsList, () => store.listArtifacts());
 }
 
-export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps): IpcRuntime {
+export function registerIpc({
+  getWindow,
+  store,
+  vault,
+  memory,
+  llmWiki,
+  isPackaged = false
+}: Deps): IpcRuntime {
   const activeStreams = new Map<string, AbortController>();
   let deviceFlow: DeviceFlowHandle | null = null;
 
@@ -255,7 +277,17 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     if (!idempotencyKey || idempotencyKey.length > 200) throw new Error('Invalid idempotency key.');
     if (command.agentId !== undefined && !agentId) throw new Error('Invalid agent id.');
     if (command.toolMode !== undefined && !toolMode) throw new Error('Invalid run tool mode.');
-    return { conversationId, userContent, idempotencyKey, agentId, toolMode };
+    // Attachments are re-derived from their bytes here: the renderer's claimed media type,
+    // size, and name are all discarded (US-801).
+    const images = normalizeImages(command.images);
+    return {
+      conversationId,
+      userContent,
+      idempotencyKey,
+      agentId,
+      toolMode,
+      images: images.length ? images : undefined
+    };
   }
 
   const toolPolicy = new ToolPolicyBroker({
@@ -1711,12 +1743,105 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     store.queryLocalData(query)
   );
 
-  // ---- Settings ----
-  ipcMain.handle(IPC.settingsGet, () => store.getSettings());
-  ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<AppSettings>) => {
-    delete patch.llmWikiPath;
-    return store.setSettings(patch);
+  // ---- Image attachments (US-801) ----
+  /**
+   * The only thing the renderer may say about an attachment is how many it already holds,
+   * so the per-message cap is enforced here rather than trusted from the UI. A path is
+   * never accepted: it always comes from the Electron dialog the user just answered.
+   */
+  function validateAttachedCount(input: unknown): number {
+    if (input === undefined || input === null) return 0;
+    if (
+      typeof input !== 'number' ||
+      !Number.isInteger(input) ||
+      input < 0 ||
+      input > IMAGE_LIMITS.maxPerMessage
+    ) {
+      throw new Error('Invalid attachment count.');
+    }
+    return input;
+  }
+
+  ipcMain.handle(IPC.imagesAttach, async (_e, attached: unknown): Promise<ChatImage[]> => {
+    const remaining = IMAGE_LIMITS.maxPerMessage - validateAttachedCount(attached);
+    if (remaining <= 0) {
+      throw new Error(`Attach at most ${IMAGE_LIMITS.maxPerMessage} images to one message.`);
+    }
+    const options: OpenDialogOptions = {
+      title: 'Attach images',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }]
+    };
+    const window = getWindow();
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths.length) return [];
+    if (result.filePaths.length > remaining) {
+      throw new Error(`Attach at most ${IMAGE_LIMITS.maxPerMessage} images to one message.`);
+    }
+    const read: ChatImage[] = [];
+    for (const filePath of result.filePaths) {
+      // The extension filter above is a convenience only; the format is decided by the
+      // magic bytes inside readImageAttachment.
+      read.push(await readImageAttachment(filePath));
+    }
+    // Run the same normalisation the run command uses, so the per-request byte ceiling is
+    // enforced by one implementation instead of two.
+    return normalizeImages(read);
   });
+
+  // ---- In-app updates (US-1002) ----
+  const updateService = new UpdateService({
+    getPolicy: async () =>
+      resolveUpdatePolicy({
+        isPackaged,
+        optedIn: (await store.getSettings()).autoUpdateEnabled,
+        feedUrl: process.env[UPDATE_FEED_ENV]
+      }),
+    // Imported lazily so a build without the module still starts, and so the updater is
+    // only ever constructed after a policy has allowed the check.
+    loadUpdater: async () => {
+      const mod = (await import('electron-updater')) as unknown as {
+        autoUpdater?: AutoUpdaterLike;
+        default?: { autoUpdater?: AutoUpdaterLike };
+      };
+      const updater = mod.autoUpdater ?? mod.default?.autoUpdater;
+      if (!updater) throw new Error('The updater module is unavailable in this build.');
+      return updater;
+    },
+    onStatus: (status) => send(IPC.updateStatusEvent, status)
+  });
+
+  ipcMain.handle(IPC.updatesStatus, () => updateService.getStatus());
+  ipcMain.handle(IPC.updatesCheck, () => updateService.check());
+  ipcMain.handle(IPC.updatesRestart, () => updateService.restartAndInstall());
+
+  // ---- Settings ----
+  /**
+   * The renderer may propose preferences, never authority. `llmWikiPath` is owned by the
+   * llm-wiki handlers and is dropped here, and `autoUpdateEnabled` must be an explicit
+   * boolean so a truthy string can never opt a user into remote code delivery (US-1002).
+   */
+  function validateSettingsPatch(input: unknown): Partial<AppSettings> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new Error('Invalid settings payload.');
+    }
+    const patch: Partial<AppSettings> = { ...(input as Partial<AppSettings>) };
+    delete patch.llmWikiPath;
+    if (patch.autoUpdateEnabled !== undefined && typeof patch.autoUpdateEnabled !== 'boolean') {
+      throw new Error('Automatic updates must be turned on or off explicitly.');
+    }
+    if (patch.experimentalCopilot !== undefined && typeof patch.experimentalCopilot !== 'boolean') {
+      throw new Error('The experimental Copilot backend must be turned on or off explicitly.');
+    }
+    return patch;
+  }
+
+  ipcMain.handle(IPC.settingsGet, () => store.getSettings());
+  ipcMain.handle(IPC.settingsSet, (_e, patch: unknown) =>
+    store.setSettings(validateSettingsPatch(patch))
+  );
 
   // ---- GitHub device flow ----
   ipcMain.handle(
@@ -1757,5 +1882,5 @@ export function registerIpc({ getWindow, store, vault, memory, llmWiki }: Deps):
     return { ok: true };
   });
 
-  return { runService, mcpHub };
+  return { runService, mcpHub, updateService };
 }

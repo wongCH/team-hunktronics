@@ -65,12 +65,13 @@ app.whenReady().then(() => {
   const vault = new Vault(userDataDir);
   const memory = new MemoryService(userDataDir);
   const llmWiki = new LlmWikiService();
-  const { runService, mcpHub } = registerIpc({
+  const { runService, mcpHub, updateService } = registerIpc({
     getWindow: () => mainWindow,
     store,
     vault,
     memory,
-    llmWiki
+    llmWiki,
+    isPackaged: app.isPackaged
   });
   activeMcpHub = mcpHub;
   scheduleService = new ScheduleService({
@@ -125,6 +126,10 @@ app.whenReady().then(() => {
   );
 
   createWindow();
+
+  // Opt-in only, and non-fatal by construction: a disabled or failing updater resolves to
+  // a status message rather than throwing into startup (US-1002).
+  void updateService.check();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

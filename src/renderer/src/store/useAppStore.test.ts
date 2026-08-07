@@ -35,7 +35,8 @@ const settings: AppSettings = {
   activeConnectionId: 'connection-1',
   activeModel: 'gpt-4o',
   llmWikiPath: null,
-  githubClientId: 'client-id'
+  githubClientId: 'client-id',
+  autoUpdateEnabled: false
 };
 
 function connection(id: string, overrides: Partial<ConnectionConfig> = {}): ConnectionConfig {

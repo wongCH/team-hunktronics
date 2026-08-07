@@ -8,6 +8,22 @@ const ANTHROPIC_VERSION = '2023-06-01';
 const DEFAULT_BASE = 'https://api.anthropic.com';
 const DEFAULT_MAX_TOKENS = 4096;
 
+/**
+ * Anthropic vision encoding (US-801): images are explicit `image` blocks carrying a
+ * base64 source and an explicit `media_type`, and they are placed BEFORE the text block
+ * as the Messages API documents. Text-only turns keep the plain string form.
+ */
+export function toAnthropicContent(message: ChatMessage): unknown {
+  if (!message.images?.length) return message.content;
+  return [
+    ...message.images.map((image) => ({
+      type: 'image',
+      source: { type: 'base64', media_type: image.mediaType, data: image.data }
+    })),
+    ...(message.content ? [{ type: 'text', text: message.content }] : [])
+  ];
+}
+
 export class AnthropicProvider implements Provider {
   readonly type = 'anthropic' as const;
   readonly supportsNativeTools = true;
@@ -48,7 +64,7 @@ export class AnthropicProvider implements Provider {
       .join('\n\n');
     const convo = messages
       .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+      .map((m) => ({ role: m.role as 'user' | 'assistant', content: toAnthropicContent(m) }));
 
     const body: Record<string, unknown> = {
       model,

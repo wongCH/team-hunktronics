@@ -195,7 +195,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   activeConnectionId: null,
   activeModel: null,
   llmWikiPath: null,
-  githubClientId: DEFAULT_GITHUB_CLIENT_ID
+  githubClientId: DEFAULT_GITHUB_CLIENT_ID,
+  // Updates are a remote code-delivery path, so the check is opt-in (US-1002).
+  autoUpdateEnabled: false
 };
 
 /** Plaintext (non-secret) persistence for connections, conversations, and settings. */
@@ -2078,7 +2080,9 @@ export class Store {
       githubClientId:
         typeof partial.githubClientId === 'string'
           ? partial.githubClientId
-          : DEFAULT_SETTINGS.githubClientId
+          : DEFAULT_SETTINGS.githubClientId,
+      // Anything other than an explicit `true` leaves the update check off.
+      autoUpdateEnabled: partial.autoUpdateEnabled === true
     };
     if (JSON.stringify(partial) !== JSON.stringify(settings)) {
       await writeJson(this.settingsFile, settings);

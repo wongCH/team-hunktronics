@@ -6,6 +6,23 @@ import { OllamaToolCallAccumulator, toOllamaTools } from './toolCalls';
 
 const DEFAULT_BASE = 'http://localhost:11434';
 
+/**
+ * Ollama vision encoding (US-801): the message keeps its plain `content` string and the
+ * attachments ride alongside it in a bare `images` array of base64 payloads, with no
+ * data-URL prefix and no media type — that is the shape `/api/chat` expects.
+ */
+export function toOllamaMessages(messages: ChatMessage[]): unknown[] {
+  return messages.map((message) =>
+    message.images?.length
+      ? {
+          role: message.role,
+          content: message.content,
+          images: message.images.map((image) => image.data)
+        }
+      : { role: message.role, content: message.content }
+  );
+}
+
 export class OllamaProvider implements Provider {
   readonly type = 'ollama' as const;
   readonly supportsNativeTools = true;
@@ -34,7 +51,7 @@ export class OllamaProvider implements Provider {
 
     const body: Record<string, unknown> = {
       model,
-      messages,
+      messages: toOllamaMessages(messages),
       stream: true,
       options: options_
     };
