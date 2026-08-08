@@ -1,6 +1,6 @@
 {
   "name": "agent-control-panel",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "AI Agent Control Panel — a multi-backend LLM desktop app with encrypted key storage",
   "main": "./out/main/index.js",
   "author": "team-hunktronics",

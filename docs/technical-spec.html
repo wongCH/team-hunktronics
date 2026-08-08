@@ -642,8 +642,8 @@
           </p>
           <div class="meta">
             <div class="meta-item"><span>Document</span><strong>ACP-TS-002</strong></div>
-            <div class="meta-item"><span>Spec revision</span><strong>0.7.3</strong></div>
-            <div class="meta-item"><span>Package version</span><strong>0.2.0</strong></div>
+            <div class="meta-item"><span>Spec revision</span><strong>0.7.5</strong></div>
+            <div class="meta-item"><span>Package version</span><strong>0.3.0</strong></div>
             <div class="meta-item"><span>Status</span><strong>Current implementation</strong></div>
             <div class="meta-item"><span>License</span><strong>MIT</strong></div>
           </div>
@@ -809,6 +809,17 @@
                     that already have a root orchestrator.
                   </td>
                 </tr>
+                <tr>
+                  <td class="mono">0.7.5</td>
+                  <td>2026-08-08</td>
+                  <td>
+                    Recorded the <code>afterPack</code> ad-hoc signing hook. A macOS build with no
+                    Developer ID certificate previously shipped only Electron's linker-signed
+                    signature over rewritten resources, which Gatekeeper reports as a damaged
+                    bundle; the hook now re-signs and verifies every macOS bundle so an
+                    uncertificated build fails the ordinary, recoverable way.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -816,7 +827,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>1,513</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>1,521</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -2821,6 +2832,15 @@ const ONBOARDING_STEPS = [
               credentials still succeeds.
             </li>
             <li>
+              An <code>afterPack</code> hook ad-hoc signs and then verifies every macOS bundle
+              before the DMG and ZIP are produced. Without it a build that reaches no signing step
+              ships Electron's linker-signed signature — which covers the executable only — over
+              resources electron-builder has rewritten, and macOS reports the result as a damaged
+              bundle with no way forward rather than as an unidentified developer. The hook takes
+              no credentials, runs before the signing step so a Developer ID build overwrites it,
+              and fails the build if verification does not pass.
+            </li>
+            <li>
               CI runs typecheck, formatting, tests and a build on pull requests, and produces a
               packaged build on tagged releases. Signing is optional and additive: the tag-gated
               macOS job derives both switches from whether the credentials exist, so the same job
@@ -3017,9 +3037,11 @@ const ONBOARDING_STEPS = [
                     their own runners.
                   </td>
                   <td>
-                    Windows and Linux builds are unsigned, so SmartScreen warns on first run and
-                    there is no Linux repository to update from. Neither has been smoke-tested on
-                    real hardware yet (US-1003, US-1004).
+                    Without Apple credentials the macOS build is ad-hoc signed only, so Gatekeeper
+                    still requires the user to allow it on first launch. Windows and Linux builds
+                    are unsigned, so SmartScreen warns on first run and there is no Linux repository
+                    to update from. Neither has been smoke-tested on real hardware yet (US-1003,
+                    US-1004).
                   </td>
                 </tr>
                 <tr>
@@ -3211,10 +3233,13 @@ const ONBOARDING_STEPS = [
                 <tr>
                   <td>Signing, notarization, packaging and updates</td>
                   <td class="mono">
-                    build/notarize.cjs, build/icon.png, electron-builder.yml,
+                    build/notarize.cjs, build/adhoc-sign.cjs, build/icon.png, electron-builder.yml,
                     src/main/updateService.ts, src/main/vault.ts, .github/workflows/ci.yml
                   </td>
-                  <td class="mono">notarize.test.ts, packaging.test.ts, updateService.test.ts, vault.test.ts</td>
+                  <td class="mono">
+                    notarize.test.ts, adhocSign.test.ts, packaging.test.ts, updateService.test.ts,
+                    vault.test.ts
+                  </td>
                 </tr>
                 <tr>
                   <td>Tool policy</td>
@@ -3250,8 +3275,8 @@ const ONBOARDING_STEPS = [
         </section>
 
         <footer>
-          Agent Control Panel technical specification ACP-TS-002, revision 0.7.3, updated
-          2026-08-07. Repository behavior was verified against the current source and automated
+          Agent Control Panel technical specification ACP-TS-002, revision 0.7.5, updated
+          2026-08-08. Repository behavior was verified against the current source and automated
           checks. Update this document when architecture or observable contracts change.
         </footer>
       </main>
