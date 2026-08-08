@@ -37,6 +37,11 @@ mac:
   # that a build without Apple credentials skips instead of failing.
   notarize: false
   gatekeeperAssess: false
+# Runs before signing. Electron's linker-signed executable plus electron-builder's rewritten
+# resources leave an unsigned build with a signature that contradicts its own contents, which
+# Gatekeeper reports as "damaged" with no way forward. The hook re-signs the bundle ad hoc so
+# an unsigned release fails the ordinary, recoverable way; a Developer ID build overwrites it.
+afterPack: build/adhoc-sign.cjs
 afterSign: build/notarize.cjs
 dmg:
   artifactName: ${productName}-${version}-${arch}.${ext}

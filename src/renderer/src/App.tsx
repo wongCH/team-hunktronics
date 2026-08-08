@@ -3,6 +3,7 @@ import { DEFAULT_APP_THEME } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { useChatStore } from '@/store/useChatStore';
 import { NavRail } from '@/components/NavRail';
+import { OnboardingWizard } from '@/components/OnboardingWizard';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { AgentsPage } from '@/pages/AgentsPage';
 import { TasksPage } from '@/pages/TasksPage';
@@ -17,6 +18,7 @@ export default function App() {
   const ready = useAppStore((s) => s.ready);
   const loadAll = useAppStore((s) => s.loadAll);
   const page = useAppStore((s) => s.page);
+  const settings = useAppStore((s) => s.settings);
   const theme = useAppStore((s) => s.settings?.theme ?? DEFAULT_APP_THEME);
   const initChat = useChatStore((s) => s.init);
 
@@ -51,6 +53,8 @@ export default function App() {
         {page === 'mcp' && <McpPage />}
         {page === 'settings' && <SettingsPage />}
       </main>
+      {/* First run only: `null` means setup has never been finished or dismissed. */}
+      {settings?.onboardingCompletedAt == null && <OnboardingWizard />}
     </div>
   );
 }

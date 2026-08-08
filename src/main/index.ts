@@ -180,7 +180,7 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData');
   const store = new Store(userDataDir);
   activeStore = store;
@@ -264,6 +264,13 @@ app.whenReady().then(() => {
       void memory.maintain().catch((error) => console.error('Memory maintenance failed.', error)),
     86_400_000
   );
+
+  // An install that already has a root orchestrator finished setup before the wizard
+  // existed. This is awaited rather than fired off, so the renderer cannot read a null
+  // completion first and flash first-run setup at a user who is already configured.
+  await store
+    .backfillOnboardingCompletion()
+    .catch((error) => console.error('Could not reconcile first-run setup.', error));
 
   createWindow();
 

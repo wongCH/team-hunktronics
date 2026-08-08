@@ -796,6 +796,19 @@
                     per process. Added &sect;3.3 and a boundaries row.
                   </td>
                 </tr>
+                <tr>
+                  <td class="mono">0.7.4</td>
+                  <td>2026-08-08</td>
+                  <td>
+                    Added the first-run setup wizard: a gated, skippable, resumable four-step
+                    overlay (local workspace, LLM-wiki vault, one connection and model, one root
+                    orchestrator) driven by the new <code>AppSettings.onboardingCompletedAt</code>
+                    timestamp, its main-process type validation, the renderer
+                    <code>refreshSettings</code> action required because <code>llmWikiPath</code> is
+                    main-owned, and a launch-time backfill that suppresses the wizard on installs
+                    that already have a root orchestrator.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -803,7 +816,7 @@
             <div class="metric"><strong>9</strong><span>Renderer pages</span></div>
             <div class="metric"><strong>7</strong><span>Provider types</span></div>
             <div class="metric"><strong>6</strong><span>Selectable themes</span></div>
-            <div class="metric"><strong>1,476</strong><span>Passing automated tests</span></div>
+            <div class="metric"><strong>1,513</strong><span>Passing automated tests</span></div>
           </div>
         </section>
 
@@ -842,6 +855,10 @@
 
           <h3>1.1 In-scope capabilities</h3>
           <ul>
+            <li>
+              A gated first-run setup wizard covering local workspace creation, LLM-wiki vault
+              selection, one connection and model, and the root orchestrator.
+            </li>
             <li>Seven provider adapters and per-connection model discovery.</li>
             <li>OS-backed encrypted secrets that never return to the renderer.</li>
             <li>Main-owned trusted runs with persisted conversations and live run events.</li>
@@ -929,7 +946,10 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
               <tbody>
                 <tr>
                   <td class="mono">index.ts</td>
-                  <td>Window security, service wiring, event fan-out, schedule lifecycle.</td>
+                  <td>
+                    Window security, service wiring, event fan-out, schedule lifecycle, and the
+                    pre-window first-run setup backfill.
+                  </td>
                   <td>Process lifecycle</td>
                 </tr>
                 <tr>
@@ -1628,7 +1648,7 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                     <td class="mono">AppSettings</td>
                     <td>
                       Theme, Copilot gate, active connection/model, protected LLM-wiki path, GitHub
-                      client ID.
+                      client ID, consent flags, and the first-run setup completion timestamp.
                     </td>
                   </tr>
                   <tr>
@@ -1749,7 +1769,11 @@ vitest.config.ts        Node test and V8 coverage configuration</code></pre>
                 </tr>
                 <tr>
                   <td class="mono">settings.json</td>
-                  <td>Theme and application selection state.</td>
+                  <td>
+                    Theme, application selection state, consent flags, and
+                    <code>onboardingCompletedAt</code> — the epoch-millisecond timestamp recording
+                    that first-run setup has run.
+                  </td>
                   <td>Serialized atomic JSON write.</td>
                 </tr>
               </tbody>
@@ -2151,6 +2175,52 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
               <code>createdAt</code>/<code>updatedAt</code> into the range <code>Date</code> can represent.
             </li>
           </ul>
+
+          <h3>7.2 First-run setup contract</h3>
+          <p>
+            Onboarding has no channel of its own. It is one field on the existing
+            <code>settings</code> namespace, so the wizard cannot reach anything the Settings page
+            could not.
+          </p>
+          <pre><code>interface AppSettings {
+  // …
+  onboardingCompletedAt: number | null;   // epoch ms, or null when setup has not run
+}
+
+const ONBOARDING_STEPS = [
+  { id: 'signup',       label: 'Sign up' },
+  { id: 'vault',        label: 'LLM-wiki vault' },
+  { id: 'model',        label: 'Model' },
+  { id: 'orchestrator', label: 'Orchestrator' }
+] as const;</code></pre>
+          <ul>
+            <li>
+              <code>validateSettingsPatch</code> rejects an <code>onboardingCompletedAt</code> that is
+              neither <code>null</code> nor a finite number, so a malformed renderer patch cannot
+              persist a value that later reads as garbage.
+            </li>
+            <li>
+              <code>Store.getSettings</code> coerces any stored value that is not a finite number back
+              to <code>null</code>. The failure direction is deliberate: an unreadable completion
+              reopens the wizard rather than silently suppressing it.
+            </li>
+            <li>
+              <code>Store.backfillOnboardingCompletion(now)</code> writes a completion when none is
+              stored and a non-archived <code>orchestrator</code> exists. It is awaited in
+              <code>app.whenReady()</code> <em>before</em> <code>createWindow()</code>, so the
+              renderer's initial <code>settings:get</code> cannot observe <code>null</code> and flash
+              the wizard at an already-configured install.
+            </li>
+            <li>
+              Skipping and finishing write the same timestamp. The wizard is an interruption that
+              happens at most once unless the user asks for it again from Settings.
+            </li>
+            <li>
+              <code>llmWikiPath</code> is deleted from every renderer patch by
+              <code>validateSettingsPatch</code>, so the vault step re-reads main-owned state through
+              <code>refreshSettings</code> instead of assuming its own write landed.
+            </li>
+          </ul>
         </section>
 
         <section id="providers">
@@ -2280,9 +2350,22 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
             </div>
             <div class="card">
               <b>Settings</b>
-              <p>Connections, themes, Copilot gate, GitHub login settings, and LLM wiki.</p>
+              <p>
+                First-run setup status and re-run control, connections, themes, Copilot gate, GitHub
+                login settings, and LLM wiki.
+              </p>
             </div>
           </div>
+
+          <p>
+            One surface is not a page. <code>OnboardingWizard</code> is a modal overlay rendered by
+            <code>App</code> whenever <code>settings.onboardingCompletedAt</code> is
+            <code>null</code>. It reuses <code>LlmWikiSetup</code>, <code>ConnectionsManager</code>
+            and <code>ModelPicker</code> rather than duplicating them, so every step is the same
+            control the corresponding page offers. Step order comes from
+            <code>ONBOARDING_STEPS</code>; <code>firstIncompleteOnboardingStep</code> lets
+            <b>Continue</b> jump a returning user past work already done.
+          </p>
 
           <h3>9.2 Zustand stores</h3>
           <div class="table-wrap">
@@ -2296,7 +2379,10 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
               <tbody>
                 <tr>
                   <td class="mono">useAppStore</td>
-                  <td>Vault status, connections, MCP servers, settings, models, page navigation.</td>
+                  <td>
+                    Vault status, connections, MCP servers, settings, models, page navigation, and
+                    <code>refreshSettings</code> for re-reading main-owned settings state.
+                  </td>
                 </tr>
                 <tr>
                   <td class="mono">useChatStore</td>
@@ -2307,7 +2393,10 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 </tr>
                 <tr>
                   <td class="mono">useAgentStore</td>
-                  <td>Team roster, selected agent, creation, save, and delete operations.</td>
+                  <td>
+                    Team roster, selected agent, creation (optionally seeded with a connection and
+                    model), save, and delete operations.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -2682,7 +2771,7 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
 
           <h3>12.2 Automated verification snapshot</h3>
           <p>
-            On 2026-08-07, the repository passed <b>36 test files / 430 tests</b>, TypeScript
+            On 2026-08-08, the repository passed <b>66 test files / 1,513 tests</b>, TypeScript
             checking, and the production Electron build.
           </p>
           <div class="chips">
@@ -2702,12 +2791,17 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
             <span class="chip">Tool policy</span>
             <span class="chip">IPC</span>
             <span class="chip">Conversation search and export</span>
+            <span class="chip">First-run setup wizard</span>
             <span class="chip">100 / 250 / 1,000-agent scale fixtures</span>
           </div>
           <p>
-            Current Vitest configuration uses a Node environment. There are store/library tests in
-            renderer paths, but no browser-rendered component suite, packaged-app end-to-end suite,
-            or installer verification.
+            Current Vitest configuration uses a Node environment. Renderer coverage is store and
+            library tests plus component suites rendered statically through
+            <code>renderToStaticMarkup</code>; there is no browser-rendered component suite,
+            packaged-app end-to-end suite, or installer verification. Because static rendering
+            serves a store's initial snapshot and never runs effects, renderer components are
+            written as prop-driven panels with thin store-connected wrappers so their logic remains
+            testable.
           </p>
 
           <h3>12.3 Packaging</h3>
@@ -2854,6 +2948,21 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
               </thead>
               <tbody>
                 <tr>
+                  <td>First-run setup</td>
+                  <td>
+                    A four-step skippable overlay gated on
+                    <code>onboardingCompletedAt</code>, resumable to the first incomplete step,
+                    re-runnable from Settings, and suppressed at launch for installs that already
+                    have a root orchestrator.
+                  </td>
+                  <td>
+                    "Sign up" creates no account, because no account system exists: it is local
+                    workspace creation with the keychain status reported honestly. The wizard
+                    creates exactly one connection, one model selection and one orchestrator; teams,
+                    schedules, pipelines and MCP servers are still built on their own pages.
+                  </td>
+                </tr>
+                <tr>
                   <td>Agent tools</td>
                   <td>Catalog, grants, policy, approvals, audit records, and a read-only evidence surface for captured tool results.</td>
                   <td>MCP tools execute in bounded, policy-gated rounds on root runs only. Interactive OAuth 2.1 ships for HTTP endpoints; there is still no file, HTTP or code execution transport, and no MCP resources or prompts.</td>
@@ -2988,6 +3097,16 @@ const MAX_SEARCH_QUERY_LENGTH = 200;</code></pre>
                 </tr>
               </thead>
               <tbody>
+                <tr>
+                  <td>First-run setup</td>
+                  <td class="mono">
+                    OnboardingWizard.tsx, App.tsx, SettingsPage.tsx, useAppStore.ts,
+                    src/main/store.ts, ipc.ts, index.ts, src/shared/types.ts
+                  </td>
+                  <td class="mono">
+                    OnboardingWizard.test.tsx, store.test.ts, ipc.test.ts, useAppStore.test.ts
+                  </td>
+                </tr>
                 <tr>
                   <td>Window/process security</td>
                   <td class="mono">src/main/index.ts, src/preload/index.ts</td>

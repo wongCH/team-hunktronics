@@ -194,14 +194,38 @@ describe('release pipeline (US-1003, US-1004, US-1102)', () => {
     expect(gates).toHaveLength(3);
   });
 
-  it('references no repository secret anywhere in the workflow', () => {
-    // Comments are stripped first: the workflow documents this very property, and a naive
-    // scan would match its own explanation rather than a real `secrets.` expression.
+  it('references no repository secret from any job a pull request can reach', () => {
+    // This is the property that actually protects a fork: `verify` is the only job a
+    // `pull_request` event runs, so a hostile pull request that rewrites a build script
+    // must find nothing to exfiltrate. Signing credentials live in the tag-gated
+    // packaging job, which a fork cannot trigger.
+    const jobs = (load(workflow) as { jobs: Record<string, unknown> }).jobs;
+    const reachableFromPullRequest = Object.entries(jobs).filter(
+      ([, job]) => !JSON.stringify((job as { if?: string }).if ?? '').includes('refs/tags/v')
+    );
+
+    expect(reachableFromPullRequest.map(([name]) => name)).toEqual(['verify']);
+    for (const [name, job] of reachableFromPullRequest) {
+      expect(JSON.stringify(job), `${name} must not read a secret`).not.toMatch(/secrets\./);
+    }
+  });
+
+  it('keeps signing optional, so a build without Apple credentials still succeeds', () => {
+    // Comments are stripped: the workflow documents this behaviour, and a naive scan
+    // would match its own explanation rather than the expressions that implement it.
     const code = workflow
       .split('\n')
       .filter((line) => !line.trim().startsWith('#'))
       .join('\n');
 
-    expect(code).not.toMatch(/secrets\./);
+    // Both switches derive from whether a secret exists rather than being hardcoded, so
+    // the same job produces a signed build with credentials and an unsigned one without.
+    expect(code).toContain(
+      "CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}"
+    );
+    expect(code).toContain("SKIP_NOTARIZE: ${{ secrets.APPLE_ID == '' }}");
+    // And the release notes are decided by what was verified on the bundle, never assumed.
+    expect(code).toContain('codesign --verify --deep --strict');
+    expect(code).toContain('stapler validate');
   });
 });

@@ -591,29 +591,30 @@
           <div class="grp">Start here</div>
           <a href="#overview">What it is</a>
           <a href="#install">1 · Install &amp; first launch</a>
-          <a href="#connections">2 · Connect a model</a>
-          <a href="#firstchat">3 · Your first chat</a>
+          <a href="#wizard">2 · First-run setup</a>
+          <a href="#connections">3 · Connect a model</a>
+          <a href="#firstchat">4 · Your first chat</a>
           <div class="grp">Build your team</div>
-          <a href="#agents">4 · Agents &amp; souls</a>
-          <a href="#team">5 · Team hierarchy</a>
-          <a href="#skills">6 · Skills</a>
-          <a href="#memory">7 · Memory</a>
-          <a href="#wiki">8 · LLM Wiki</a>
+          <a href="#agents">5 · Agents &amp; souls</a>
+          <a href="#team">6 · Team hierarchy</a>
+          <a href="#skills">7 · Skills</a>
+          <a href="#memory">8 · Memory</a>
+          <a href="#wiki">9 · LLM Wiki</a>
           <div class="grp">Automate</div>
-          <a href="#mcp">9 · MCP servers &amp; tools</a>
-          <a href="#policy">10 · Tool approvals</a>
-          <a href="#schedules">11 · Schedules</a>
-          <a href="#pipelines">12 · Pipelines</a>
-          <a href="#tasks">13 · Tasks &amp; projects</a>
+          <a href="#mcp">10 · MCP servers &amp; tools</a>
+          <a href="#policy">11 · Tool approvals</a>
+          <a href="#schedules">12 · Schedules</a>
+          <a href="#pipelines">13 · Pipelines</a>
+          <a href="#tasks">14 · Tasks &amp; projects</a>
           <div class="grp">Operate</div>
-          <a href="#ops">14 · Operations &amp; data</a>
-          <a href="#context">15 · Context budgets</a>
-          <a href="#settings">16 · Settings &amp; themes</a>
-          <a href="#searchexport">17 · Search &amp; export</a>
-          <a href="#presets">18 · Prompt presets</a>
-          <a href="#images">19 · Image attachments</a>
-          <a href="#voice">20 · Voice</a>
-          <a href="#updates">21 · Updates</a>
+          <a href="#ops">15 · Operations &amp; data</a>
+          <a href="#context">16 · Context budgets</a>
+          <a href="#settings">17 · Settings &amp; themes</a>
+          <a href="#searchexport">18 · Search &amp; export</a>
+          <a href="#presets">19 · Prompt presets</a>
+          <a href="#images">20 · Image attachments</a>
+          <a href="#voice">21 · Voice</a>
+          <a href="#updates">22 · Updates</a>
           <div class="grp">Reference</div>
           <a href="#whatsnew">What's new</a>
           <a href="#files">Where data lives</a>
@@ -662,6 +663,13 @@
           </div>
 
           <div class="grid">
+            <div class="card">
+              <h4>🚀 Set up in four steps</h4>
+              <p>
+                A first-run wizard takes you from an empty install to one working model and one
+                orchestrator. Skippable, resumable, and re-runnable from Settings.
+              </p>
+            </div>
             <div class="card">
               <h4>🔌 Bring your own model</h4>
               <p>
@@ -749,9 +757,24 @@
           <div class="callout warn">
             <span>⚠️</span>
             <p>
-              <b>Only the macOS build is signed.</b> Windows SmartScreen will warn on first run —
-              choose <b>More info → Run anyway</b> if you trust the source. On Linux nothing warns,
+              <b>Check whether the release you downloaded is signed.</b> Each release says so in
+              its notes. A signed macOS build opens normally; an unsigned one is blocked by
+              Gatekeeper on first launch, and the notes tell you to right-click the app and choose
+              <b>Open</b>, or to run
+              <code class="inl">xattr -dr com.apple.quarantine "/Applications/Agent Control Panel.app"</code>.
+              Windows builds are never signed, so SmartScreen warns on first run — choose
+              <b>More info → Run anyway</b> if you trust the source. On Linux nothing warns,
               because nothing is checking.
+            </p>
+          </div>
+
+          <div class="callout warn">
+            <span>🛑</span>
+            <p>
+              <b>Bypassing Gatekeeper is a real decision, not a formality.</b> Those steps tell
+              macOS to run a binary nobody has vouched for. Only do it for a build you produced
+              yourself or fetched from a release you trust — and if you are publishing releases
+              for other people, sign them instead of asking them to do this.
             </p>
           </div>
 
@@ -810,7 +833,7 @@
 
           <h3>Setup checklist</h3>
           <div class="progress">
-            <span id="pl">0 of 6 done</span><span class="bar"><i id="pb"></i></span>
+            <span id="pl">0 of 7 done</span><span class="bar"><i id="pb"></i></span>
           </div>
           <ul class="chk" id="setup">
             <li>
@@ -845,14 +868,26 @@
             </li>
             <li>
               <input type="checkbox" id="c5" /><label for="c5"
-                ><span class="ct">Add your first connection</span
-                ><span class="cd">Settings → Connections → Add. See section 2.</span></label
+                ><span class="ct">Finish the first-run setup wizard</span
+                ><span class="cd"
+                  >It opens by itself: local sign-up, LLM-wiki vault, one model, one orchestrator.
+                  Every step is skippable. See section 2.</span
+                ></label
               >
             </li>
             <li>
               <input type="checkbox" id="c6" /><label for="c6"
+                ><span class="ct">Add your first connection</span
+                ><span class="cd"
+                  >Already done if you completed the wizard. Otherwise Settings → Connections → Add.
+                  See section 3.</span
+                ></label
+              >
+            </li>
+            <li>
+              <input type="checkbox" id="c7" /><label for="c7"
                 ><span class="ct">Send a test message</span
-                ><span class="cd">Chat → New conversation → say hello. See section 3.</span></label
+                ><span class="cd">Chat → New conversation → say hello. See section 4.</span></label
               >
             </li>
           </ul>
@@ -931,9 +966,134 @@ npm install</code></pre>
           <pre><code>npm run package   # → macOS .dmg (appId: com.hunktronics.agentcontrolpanel)</code></pre>
         </section>
 
+        <!-- ============ FIRST-RUN WIZARD ============ -->
+        <section id="wizard">
+          <h2><span class="num">02</span> First-run setup <span class="badge new">new</span></h2>
+          <p class="sub">
+            The first time the app opens, a four-step wizard takes over the window and walks you from
+            an empty install to something that can actually answer a question. Every step is
+            skippable, and it remembers what you already finished.
+          </p>
+
+          <div class="flow">
+            <div class="dbox accent"><b>Sign up</b><span>local workspace</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>LLM-wiki</b><span>your vault</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Model</b><span>one connection</span></div>
+            <span class="arr">→</span>
+            <div class="dbox"><b>Orchestrator</b><span>your first agent</span></div>
+            <span class="arr">→</span>
+            <div class="dbox accent"><b>Done</b><span>opens Agents</span></div>
+          </div>
+
+          <div class="callout">
+            <span>🔏</span>
+            <p>
+              <b>"Sign up" does not create an account anywhere.</b> There is no server in this
+              product. Signing up means creating your workspace on this machine: no email address,
+              no password, no upload. The step reports whether your OS keychain is available, because
+              that — not an account — is what protects your API keys.
+            </p>
+          </div>
+
+          <h3>The four steps</h3>
+          <ol class="steps">
+            <li>
+              <b>Sign up — create the local workspace</b>
+              Confirms where your data will live and whether the OS keychain
+              (macOS Keychain / Windows DPAPI / Linux secret service) is available to encrypt
+              secrets. If it is not, the app says so plainly rather than implying protection it
+              cannot deliver.
+            </li>
+            <li>
+              <b>LLM-wiki vault — point at your notes</b>
+              Reference an existing Markdown vault or create a new one. This is where your identity,
+              priorities and decisions live; agents read a bounded slice of it for context and never
+              write to it. Optional — you can set it later from
+              <b>Settings → LLM Wiki</b>. See <a href="#wiki">section 9</a>.
+            </li>
+            <li>
+              <b>One model — connect a backend</b>
+              Add a connection (Ollama, OpenAI, Anthropic, GitHub Models, or any OpenAI-compatible
+              endpoint) and choose the active model. A connection you add here is selected for you
+              automatically, and its default model is picked if it has one. Full provider detail is
+              in <a href="#connections">section 3</a>.
+            </li>
+            <li>
+              <b>One orchestration agent — the top of the org chart</b>
+              Creates the single orchestrator that plans work and hands it to teammates, pre-wired to
+              the connection and model you just chose. A team may have exactly one, so if you already
+              have an orchestrator this step shows it instead of offering a second.
+              See <a href="#agents">section 5</a> and <a href="#team">section 6</a>.
+            </li>
+          </ol>
+
+          <h3>Skipping, resuming and re-running</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>What you do</th>
+                  <th>What happens</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>Skip setup</b> (any step)</td>
+                  <td>
+                    The wizard closes and records that it ran. It will not reopen on the next launch
+                    — it interrupts you exactly once.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Continue</b> from the welcome step</td>
+                  <td>
+                    Jumps to the first thing that is not set up yet, so a partly-configured install
+                    is not walked back through work already done.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Finish</b></td>
+                  <td>
+                    Opens <b>Agents</b> if you created an orchestrator, otherwise the
+                    <b>Dashboard</b>.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Settings → First-run setup → Run setup again</b></td>
+                  <td>
+                    Reopens the wizard at any time. Steps you have already completed show as done, so
+                    it becomes a checklist rather than a re-do.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout ok">
+            <span>⬆️</span>
+            <p>
+              <b>Upgrading an existing install?</b> You will not see the wizard. On first start after
+              the upgrade the app checks for a root orchestrator — if you have one, your setup
+              plainly already happened, and the wizard is marked complete before the window opens.
+              An install with no orchestrator is treated as new and still gets the walkthrough.
+            </p>
+          </div>
+
+          <div class="callout warn">
+            <span>🧭</span>
+            <p>
+              <b>The wizard is a shortcut, not a separate system.</b> Every step is the same screen
+              you would reach from the sidebar — Connections, LLM Wiki, Agents. Nothing it creates is
+              special, and nothing it configures is hidden from the normal settings.
+            </p>
+          </div>
+        </section>
+
         <!-- ============ CONNECTIONS ============ -->
         <section id="connections">
-          <h2><span class="num">02</span> Connect a model provider</h2>
+          <h2><span class="num">03</span> Connect a model provider</h2>
           <p class="sub">
             A <b>connection</b> is one model backend plus its credentials. You can have as many as you
             like and point different agents at different ones. Go to <b>Settings → Connections → Add
@@ -1061,14 +1221,14 @@ ollama pull llama3.1</code></pre>
             <p>
               Set <b>Context window</b> on a connection when the provider's default is wrong for your
               model — it directly drives how much conversation history gets packed into each request.
-              See <a href="#context">section 15</a>.
+              See <a href="#context">section 16</a>.
             </p>
           </div>
         </section>
 
         <!-- ============ FIRST CHAT ============ -->
         <section id="firstchat">
-          <h2><span class="num">03</span> Your first chat</h2>
+          <h2><span class="num">04</span> Your first chat</h2>
           <p class="sub">Confirm everything works before you build a team.</p>
 
           <ol class="steps">
@@ -1097,7 +1257,7 @@ ollama pull llama3.1</code></pre>
               <h4>Conversation sidebar</h4>
               <p>
                 All threads, newest first. Rename, delete, or start a new one. The box at the top
-                searches every conversation — see <a href="#searchexport">section 17</a>.
+                searches every conversation — see <a href="#searchexport">section 18</a>.
               </p>
             </div>
             <div class="card">
@@ -1119,7 +1279,7 @@ ollama pull llama3.1</code></pre>
 
         <!-- ============ AGENTS ============ -->
         <section id="agents">
-          <h2><span class="num">04</span> Agents &amp; souls</h2>
+          <h2><span class="num">05</span> Agents &amp; souls</h2>
           <p class="sub">
             An agent is a named persona with its own model, identity, tools, skills and autonomy
             level. Manage them on the <b>Agents</b> page.
@@ -1129,7 +1289,7 @@ ollama pull llama3.1</code></pre>
           <ol class="steps">
             <li><b>Agents → Create agent</b>, or open the <b>Agent Library</b> to start from a prebuilt persona.</li>
             <li><b>Name, icon and title</b> — e.g. "Jennifer", 🧭, "Inbox Agent".</li>
-            <li><b>Role</b> — orchestrator, team lead, or specialist (see <a href="#team">section 5</a>).</li>
+            <li><b>Role</b> — orchestrator, team lead, or specialist (see <a href="#team">section 6</a>).</li>
             <li><b>Reports to</b> — the manager. Only the single orchestrator may have none.</li>
             <li><b>Connection + model</b> — which brain this agent uses. Different agents can use different providers.</li>
             <li><b>Soul</b> — the identity/system instructions (see below).</li>
@@ -1193,7 +1353,7 @@ ollama pull llama3.1</code></pre>
 
         <!-- ============ TEAM ============ -->
         <section id="team">
-          <h2><span class="num">05</span> Team hierarchy &amp; delegation</h2>
+          <h2><span class="num">06</span> Team hierarchy &amp; delegation</h2>
           <p class="sub">
             The team map on the Agents page is a real org chart, and the app enforces its rules.
           </p>
@@ -1240,7 +1400,7 @@ ollama pull llama3.1</code></pre>
 
         <!-- ============ SKILLS ============ -->
         <section id="skills">
-          <h2><span class="num">06</span> Skills</h2>
+          <h2><span class="num">07</span> Skills</h2>
           <p class="sub">
             Skills are reusable markdown instruction sets that an agent chains in order. They shape
             <i>behaviour</i>; MCP tools provide <i>capability</i>. Two different things.
@@ -1275,7 +1435,7 @@ ollama pull llama3.1</code></pre>
 
         <!-- ============ MEMORY ============ -->
         <section id="memory">
-          <h2><span class="num">07</span> Memory</h2>
+          <h2><span class="num">08</span> Memory</h2>
           <p class="sub">
             Plain markdown files your agents read at the start of every run and append to as they
             learn. Edit them yourself on the <b>Memory</b> page.
@@ -1319,7 +1479,7 @@ ollama pull llama3.1</code></pre>
 
         <!-- ============ WIKI ============ -->
         <section id="wiki">
-          <h2><span class="num">08</span> LLM Wiki</h2>
+          <h2><span class="num">09</span> LLM Wiki</h2>
           <p class="sub">
             An optional persistent knowledge base in markdown. Instead of re-discovering facts on
             every query like RAG does, the wiki compiles knowledge once, cross-links it, and keeps it
@@ -1328,7 +1488,7 @@ ollama pull llama3.1</code></pre>
 
           <h3>Set it up</h3>
           <ol class="steps">
-            <li>Go to <b>Settings → LLM Wiki</b> (the Agents page also prompts you if it isn't configured).</li>
+            <li>Go to <b>Settings → LLM Wiki</b> (the first-run wizard offers this as step 2, and the Agents page also prompts you if it isn't configured).</li>
             <li>Choose a folder for the wiki. The app scaffolds and validates the structure.</li>
             <li>Optionally set a separate <b>raw</b> root for immutable source material.</li>
             <li>Status turns <b>ready</b> and the page count appears. Excerpts now flow into agent prompts.</li>
@@ -1375,7 +1535,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ MCP ============ -->
         <section id="mcp">
-          <h2><span class="num">09</span> MCP servers &amp; tools</h2>
+          <h2><span class="num">10</span> MCP servers &amp; tools</h2>
           <p class="sub">
             Model Context Protocol servers give your agents real capability — reading your mailbox,
             querying a CRM, hitting internal APIs. Manage them on the <b>MCP Servers</b> page.
@@ -1491,7 +1651,7 @@ contradictions: [other-page-slug]   # optional
           <p style="font-size: 14px">
             The one exception is built in rather than claimed: tools on the official Work IQ server
             whose names match the read-only patterns described in
-            <a href="#schedules">section 11</a> are classified read-only by the app itself.
+            <a href="#schedules">section 12</a> are classified read-only by the app itself.
           </p>
           <div class="callout warn">
             <span>⚠️</span>
@@ -1518,7 +1678,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ POLICY ============ -->
         <section id="policy">
-          <h2><span class="num">10</span> Tool approvals &amp; policy</h2>
+          <h2><span class="num">11</span> Tool approvals &amp; policy</h2>
           <p class="sub">
             Every tool call an agent makes is classified, recorded, and — when it can change something
             — held for your approval. <b>Operations → Policy</b>.
@@ -1575,7 +1735,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ SCHEDULES ============ -->
         <section id="schedules">
-          <h2><span class="num">11</span> Schedules</h2>
+          <h2><span class="num">12</span> Schedules</h2>
           <p class="sub">
             Run an agent against a fixed prompt on a CRON cadence. <b>Operations → Schedules</b>.
           </p>
@@ -1731,7 +1891,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ PIPELINES ============ -->
         <section id="pipelines">
-          <h2><span class="num">12</span> Pipelines</h2>
+          <h2><span class="num">13</span> Pipelines</h2>
           <p class="sub">
             A pipeline is a fixed multi-stage workflow — up to 8 stages — where each stage has a named
             owner and a defined output. Build them from the <b>Tasks</b> page.
@@ -1768,7 +1928,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ TASKS ============ -->
         <section id="tasks">
-          <h2><span class="num">13</span> Tasks &amp; projects</h2>
+          <h2><span class="num">14</span> Tasks &amp; projects</h2>
           <p class="sub">
             A Kanban board where humans and agents share the same work queue. <b>Tasks</b> page.
           </p>
@@ -1782,7 +1942,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ OPS ============ -->
         <section id="ops">
-          <h2><span class="num">14</span> Operations &amp; Data Explorer</h2>
+          <h2><span class="num">15</span> Operations &amp; Data Explorer</h2>
           <p class="sub">Where you find out what actually happened.</p>
 
           <div class="table-wrap">
@@ -1825,7 +1985,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ CONTEXT ============ -->
         <section id="context">
-          <h2><span class="num">15</span> Context budgets <span class="badge new">new</span></h2>
+          <h2><span class="num">16</span> Context budgets <span class="badge new">new</span></h2>
           <p class="sub">
             Long conversations no longer blow up or silently lose the plot. Every request is assembled
             under an explicit token budget.
@@ -1937,8 +2097,13 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ SETTINGS ============ -->
         <section id="settings">
-          <h2><span class="num">16</span> Settings &amp; themes</h2>
+          <h2><span class="num">17</span> Settings &amp; themes</h2>
           <p class="sub">Connections, appearance, LLM Wiki path and the skills library all live here.</p>
+          <p style="font-size: 14px">
+            <b>First-run setup</b> sits at the top. It shows when you completed the wizard and offers
+            <b>Run setup again</b>, which reopens it from the beginning — useful after wiping a vault
+            or moving to a new machine. See <a href="#wizard">section 2</a>.
+          </p>
           <p style="font-size: 14px">Six built-in themes:</p>
           <div class="grid">
             <div class="card"><h4>Graphite Amber</h4><p>Dark, warm accent.</p></div>
@@ -1952,7 +2117,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ SEARCH & EXPORT ============ -->
         <section id="searchexport">
-          <h2><span class="num">17</span> Search &amp; export <span class="badge new">new</span></h2>
+          <h2><span class="num">18</span> Search &amp; export <span class="badge new">new</span></h2>
           <p class="sub">
             Find any past message without leaving the machine, and take a conversation with you as
             Markdown or JSON.
@@ -2156,7 +2321,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ PRESETS ============ -->
         <section id="presets">
-          <h2><span class="num">18</span> Prompt &amp; parameter presets <span class="badge new">new</span></h2>
+          <h2><span class="num">19</span> Prompt &amp; parameter presets <span class="badge new">new</span></h2>
           <p class="sub">
             Reusable prompt text and sampling settings, saved against one connection.
           </p>
@@ -2250,7 +2415,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ IMAGES ============ -->
         <section id="images">
-          <h2><span class="num">19</span> Image attachments <span class="badge new">new</span></h2>
+          <h2><span class="num">20</span> Image attachments <span class="badge new">new</span></h2>
           <p class="sub">Send a screenshot or a photo to a vision-capable model.</p>
 
           <h3>Attach an image</h3>
@@ -2330,7 +2495,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ VOICE ============ -->
         <section id="voice">
-          <h2><span class="num">20</span> Voice <span class="badge new">new</span></h2>
+          <h2><span class="num">21</span> Voice <span class="badge new">new</span></h2>
           <p class="sub">
             Have replies read aloud, and speak instead of typing. Every part is off until you turn it
             on.
@@ -2447,7 +2612,7 @@ contradictions: [other-page-slug]   # optional
 
         <!-- ============ UPDATES ============ -->
         <section id="updates">
-          <h2><span class="num">21</span> Automatic updates <span class="badge new">new</span></h2>
+          <h2><span class="num">22</span> Automatic updates <span class="badge new">new</span></h2>
           <p class="sub">Opt-in, and off until you turn it on. <b>Settings → Updates</b>.</p>
 
           <p style="font-size: 14px">
@@ -2493,64 +2658,69 @@ contradictions: [other-page-slug]   # optional
               <thead><tr><th>Feature</th><th>What changed</th><th>Guide</th></tr></thead>
               <tbody>
                 <tr>
+                  <td><b>First-run setup wizard</b> <span class="badge new">new</span></td>
+                  <td>Four skippable steps on first launch — local sign-up, LLM-wiki vault, one model, one orchestrator — resumable, re-runnable from Settings, and skipped entirely for installs that are already configured.</td>
+                  <td><a href="#wizard">§2</a></td>
+                </tr>
+                <tr>
                   <td><b>Conversation search &amp; export</b> <span class="badge new">new</span></td>
                   <td>On-device search across conversation titles and message bodies with highlighted excerpts, plus Markdown and JSON export through the system save dialog. Secrets are redacted in both.</td>
-                  <td><a href="#searchexport">§17</a></td>
+                  <td><a href="#searchexport">§18</a></td>
                 </tr>
                 <tr>
                   <td><b>Conversation context preservation</b> <span class="badge new">new</span></td>
                   <td>Per-model context budgeting, completion reserve, newest-first history packing with turn alignment, and a per-run context snapshot.</td>
-                  <td><a href="#context">§15</a></td>
+                  <td><a href="#context">§16</a></td>
                 </tr>
                 <tr>
                   <td><b>Memory system</b> <span class="badge new">new</span></td>
                   <td>Baseline / daily / evergreen / archive kinds, team &amp; agent scopes, compression proposals and a health score.</td>
-                  <td><a href="#memory">§7</a></td>
+                  <td><a href="#memory">§8</a></td>
                 </tr>
                 <tr>
                   <td><b>MCP integration</b> <span class="badge new">new</span></td>
                   <td>stdio + HTTP transports, tool discovery and allowlisting, approval workflow, credential redaction.</td>
-                  <td><a href="#mcp">§9</a>, <a href="#policy">§10</a></td>
+                  <td><a href="#mcp">§10</a>, <a href="#policy">§11</a></td>
                 </tr>
                 <tr>
                   <td><b>MSX / Work IQ / M365 presets</b> <span class="badge new">new</span></td>
                   <td>Point-and-click setup for verified Microsoft MCP server recipes.</td>
-                  <td><a href="#mcp">§9</a></td>
+                  <td><a href="#mcp">§10</a></td>
                 </tr>
                 <tr>
                   <td><b>Schedules with read-only mode</b></td>
                   <td>CRON + timezone + retries, plus a tool mode that blocks all mutations for unattended runs.</td>
-                  <td><a href="#schedules">§11</a></td>
+                  <td><a href="#schedules">§12</a></td>
                 </tr>
                 <tr>
                   <td><b>Background execution</b> <span class="badge new">new</span></td>
                   <td>Opt-in tray mode that keeps schedules firing with the window closed, and counts occurrences missed while the app was shut.</td>
-                  <td><a href="#schedules">§11</a></td>
+                  <td><a href="#schedules">§12</a></td>
                 </tr>
                 <tr>
                   <td><b>Voice in and out</b> <span class="badge new">new</span></td>
                   <td>Opt-in dictation, replies read aloud by local voices only, and a hands-free loop that sends on silence and pauses for approvals.</td>
-                  <td><a href="#voice">§20</a></td>
+                  <td><a href="#voice">§21</a></td>
                 </tr>
                 <tr>
                   <td><b>Jennifer heartbeat</b> <span class="badge new">new</span></td>
                   <td>Prebuilt recurring Work IQ check-in with automatic read-only tool classification.</td>
-                  <td><a href="#schedules">§11</a></td>
+                  <td><a href="#schedules">§12</a></td>
                 </tr>
                 <tr>
                   <td><b>Pipelines &amp; artifacts</b></td>
                   <td>Up to 8 stages with stage owners, review gating and versioned brief/output artifacts.</td>
-                  <td><a href="#pipelines">§12</a></td>
+                  <td><a href="#pipelines">§13</a></td>
                 </tr>
                 <tr>
                   <td><b>LLM Wiki</b></td>
                   <td>Schema-driven markdown knowledge base wired into agent context.</td>
-                  <td><a href="#wiki">§8</a></td>
+                  <td><a href="#wiki">§9</a></td>
                 </tr>
                 <tr>
                   <td><b>Six themes</b></td>
                   <td>Three dark, two light, one terminal-flavoured.</td>
-                  <td><a href="#settings">§16</a></td>
+                  <td><a href="#settings">§17</a></td>
                 </tr>
               </tbody>
             </table>
@@ -2576,6 +2746,7 @@ contradictions: [other-page-slug]   # optional
               <thead><tr><th>Path</th><th>Contents</th></tr></thead>
               <tbody>
                 <tr><td><code class="inl">vault.json</code></td><td>OS-encrypted API keys (base64 ciphertext)</td></tr>
+                <tr><td><code class="inl">settings.json</code></td><td>Theme, LLM Wiki path, consents, and the first-run setup completion timestamp</td></tr>
                 <tr><td><code class="inl">mcp-servers.json</code></td><td>Your configured MCP servers</td></tr>
                 <tr><td><code class="inl">app.db</code></td><td>Conversations, runs, artifacts, tool actions</td></tr>
                 <tr><td><code class="inl">agents/&lt;agentId&gt;/SOUL.md</code></td><td>Each agent's identity file</td></tr>
@@ -2660,7 +2831,7 @@ npm run dev</code></pre>
               You're hitting the context budget. Raise <b>Context window</b> on the connection if the
               model supports more, shorten the agent's soul, prune
               <code class="inl">MEMORY.md</code> to under 200 lines, or start a new conversation. See
-              <a href="#context">section 15</a>.
+              <a href="#context">section 16</a>.
             </p>
           </details>
 
@@ -2670,6 +2841,27 @@ npm run dev</code></pre>
               Check its <b>autonomy</b> level, that it holds the right <b>tools</b>, and that no tool
               call is sitting in <b>awaiting-approval</b> on the Operations → Policy tab. Scheduled runs
               set to <b>read-only</b> tool mode will also refuse every mutating call by design.
+            </p>
+          </details>
+
+          <details>
+            <summary>The setup wizard keeps reappearing</summary>
+            <p style="font-size: 13.5px">
+              Completion is stored as a timestamp in <code class="inl">settings.json</code>. If that
+              value is missing or unreadable the app reopens the wizard rather than assuming you are
+              set up — the safe direction to fail. Finishing or skipping it once writes a fresh
+              timestamp. If it returns on every launch, the settings file is not being written:
+              check permissions on the app data folder listed under
+              <a href="#files">Where your data lives</a>.
+            </p>
+          </details>
+
+          <details>
+            <summary>The wizard never appeared, and I want it</summary>
+            <p style="font-size: 13.5px">
+              An install that already had a root orchestrator is treated as already set up, so the
+              wizard is suppressed on upgrade. Open <b>Settings → First-run setup → Run setup
+              again</b> to get it back.
             </p>
           </details>
 
@@ -2700,6 +2892,8 @@ npm run dev</code></pre>
               <thead><tr><th>Term</th><th>Meaning</th></tr></thead>
               <tbody>
                 <tr><td><b>Connection</b></td><td>One model backend plus its encrypted credentials.</td></tr>
+                <tr><td><b>First-run setup</b></td><td>The four-step wizard shown on first launch. Skippable, resumable, and re-runnable from Settings.</td></tr>
+                <tr><td><b>Orchestrator</b></td><td>The single top agent that plans work and delegates it. A team may have exactly one.</td></tr>
                 <tr><td><b>Agent</b></td><td>A named persona with a role, model, soul, tools, skills and autonomy level.</td></tr>
                 <tr><td><b>Soul</b></td><td>The agent's identity file (<code class="inl">SOUL.md</code>) — persona, principles, guardrails.</td></tr>
                 <tr><td><b>Capabilities</b></td><td>Short routing manifest a manager reads when deciding who to delegate to.</td></tr>
@@ -2722,8 +2916,8 @@ npm run dev</code></pre>
           <div class="callout ok" style="margin-top: 26px">
             <span>✅</span>
             <p>
-              <b>You're set.</b> Install → connect a model → chat → build a team → attach tools →
-              schedule it. Come back to any numbered section when you add the next piece.
+              <b>You're set.</b> Install → finish first-run setup → chat → build a team → attach
+              tools → schedule it. Come back to any numbered section when you add the next piece.
             </p>
           </div>
         </section>

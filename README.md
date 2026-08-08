@@ -7,6 +7,11 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
 
 ## Features
 
+- **First-run setup wizard** — four steps on first launch: sign up (the workspace is
+  created locally, with no remote account), reference or create your LLM-wiki vault,
+  connect one backend and pick one model, then create the single orchestration
+  agent that plans work and delegates it. Every step is skippable, and the wizard
+  can be re-opened from **Settings → First-run setup**.
 - **Multiple providers** in one app, switchable per conversation:
   - **Ollama** — run open models locally
   - **OpenAI** — GPT models via the official API
@@ -115,6 +120,10 @@ npm run dev
 
 Add your provider API keys from the app's Connections screen. Keys are encrypted
 by the OS keychain and never written to this repository.
+
+On the very first launch the setup wizard opens and walks you through signing up,
+referencing an LLM-wiki vault, connecting one model, and creating one orchestration
+agent. You can skip it and re-run it later from **Settings → First-run setup**.
 
 From here, follow [`docs/user-guide.html`](docs/user-guide.html) to set up agents,
 MCP tools, memory, and schedules.

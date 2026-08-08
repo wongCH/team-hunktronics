@@ -69,4 +69,31 @@ describe('useAgentStore', () => {
     });
     expect(mocks.saveAgent).toHaveBeenCalledWith(created);
   });
+
+  /**
+   * Onboarding creates the orchestrator right after a model is chosen, so the wiring has to
+   * survive creation. An agent saved with a null model would look ready on the team map and
+   * then fail on its first run.
+   */
+  it('wires a new agent to the connection and model it was created with', async () => {
+    mocks.saveAgent.mockImplementation(async (created: AgentConfig) => [created]);
+
+    const created = await useAgentStore.getState().createAgent({
+      role: 'orchestrator',
+      name: 'Riley',
+      connectionId: 'connection-1',
+      model: 'gpt-4o'
+    });
+
+    expect(created).toMatchObject({ connectionId: 'connection-1', model: 'gpt-4o' });
+  });
+
+  it('leaves an agent unwired when no model was chosen', async () => {
+    mocks.saveAgent.mockImplementation(async (created: AgentConfig) => [created]);
+
+    const created = await useAgentStore.getState().createAgent({ role: 'orchestrator' });
+
+    expect(created.connectionId).toBeNull();
+    expect(created.model).toBeNull();
+  });
 });

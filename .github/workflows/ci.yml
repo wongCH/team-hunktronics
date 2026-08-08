@@ -13,8 +13,10 @@ on:
 # Least privilege, workflow wide: nothing here writes to the repository, publishes a
 # package, or comments on a pull request. A job that needs more must ask for it explicitly.
 #
-# No job references `secrets.*`. A `pull_request` run from a fork therefore has nothing to
-# leak even if that pull request rewrites a build script.
+# Only the tag-gated macOS packaging job reads repository secrets, and only the optional
+# Apple signing credentials. `verify` — the sole job a `pull_request` can reach, including
+# from a fork — references none, so a pull request that rewrites a build script has nothing
+# to steal. Tags are pushed by maintainers, never produced by a fork.
 permissions:
   contents: read
 
@@ -81,23 +83,55 @@ jobs:
 
       - name: Package
         env:
-          # No Apple credentials exist in CI and none are injected here. Turning identity
-          # auto-discovery off states that explicitly rather than relying on an empty
-          # keychain: electron-builder produces an unsigned bundle, and
-          # `build/notarize.cjs` returns `{ notarize: false }` for this exact flag, so the
-          # afterSign hook logs one skip line and returns without reading any APPLE_*
-          # variable or calling notarytool.
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          SKIP_NOTARIZE: 'true'
+          # Signing and notarization are OPTIONAL and additive (US-1001). Supply the five
+          # macOS secrets and this build is signed, notarized and stapled; leave any of
+          # them unset and it stays unsigned and still succeeds, exactly as before.
+          #
+          # Nothing here is hardcoded and nothing is echoed. `CSC_LINK` takes the
+          # base64-encoded "Developer ID Application" .p12; electron-builder imports it
+          # into a temporary keychain it creates and destroys around the build.
+          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # These two derive from whether the secrets exist, so the workflow needs no
+          # branching. With no certificate, auto-discovery is off and electron-builder
+          # produces an unsigned bundle instead of searching an empty keychain; with no
+          # Apple ID, `build/notarize.cjs` logs one skip line and never calls notarytool.
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+          SKIP_NOTARIZE: ${{ secrets.APPLE_ID == '' }}
         # `npm run package` passes `--publish never`. Without it electron-builder sees the
         # tag, decides to publish to GitHub on its own, and fails asking for GH_TOKEN.
         # Uploading is the `gh` step below, which controls the draft state.
         run: npm run package
 
-      - name: Upload unsigned artifacts
+      # Proves what was actually produced rather than what was intended. `codesign` and
+      # `stapler` read the bundle itself, so a build that silently fell back to unsigned
+      # cannot be released as signed.
+      - name: Verify signature
+        id: verify
+        run: |
+          app="dist/mac-arm64/Agent Control Panel.app"
+          [ -d "$app" ] || app="dist/mac/Agent Control Panel.app"
+          if [ ! -d "$app" ]; then
+            echo "::error::packaged app not found under dist/"
+            exit 1
+          fi
+          if codesign --verify --deep --strict "$app" 2>/dev/null \
+            && xcrun stapler validate "$app" 2>/dev/null; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::signed and notarized"
+            spctl --assess --type execute -vv "$app" || true
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::build is unsigned or un-notarized — release notes will say so"
+          fi
+
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: macos-unsigned
+          name: macos-${{ steps.verify.outputs.signed == 'true' && 'signed' || 'unsigned' }}
           # Installer outputs only; the unpacked app tree is large and redundant.
           path: |
             dist/*.dmg
@@ -112,6 +146,7 @@ jobs:
       - name: Publish draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.verify.outputs.signed }}
         run: |
           shopt -s nullglob
           # blockmap + latest-mac.yml are what electron-updater's generic provider reads;
@@ -121,15 +156,34 @@ jobs:
             echo "::error::no installer artifacts found in dist/"
             exit 1
           fi
-          cat > release-notes.md <<'EOF'
+          # The notes state what the previous step actually verified, not what was
+          # intended. Telling users a build is signed when it is not would train them to
+          # bypass Gatekeeper on a binary nobody vouched for.
+          if [ "$SIGNED" = "true" ]; then
+            cat > release-notes.md <<'EOF'
+          Signed with a Developer ID certificate, notarized by Apple and stapled, so this
+          opens normally on macOS with no Gatekeeper workaround.
+          EOF
+          else
+            cat > release-notes.md <<'EOF'
           > [!WARNING]
-          > These builds are **unsigned and un-notarized**. macOS Gatekeeper blocks them on
-          > first launch. Right-click the app and choose **Open**, or run:
+          > These builds carry an **ad-hoc signature only** — no Developer ID certificate
+          > and no Apple notarization. macOS quarantines them on download and blocks the
+          > first launch. Right-clicking and choosing **Open** no longer clears this on
+          > macOS 15 and later; either open the app once, then allow it under
+          > **System Settings → Privacy & Security → Open Anyway**, or remove the
+          > quarantine flag from the download yourself:
           >
           > ```sh
+          > xattr -dr com.apple.quarantine ~/Downloads/Agent.Control.Panel-*-arm64.dmg
           > xattr -dr com.apple.quarantine "/Applications/Agent Control Panel.app"
           > ```
+          >
+          > To produce signed builds instead, add the `MACOS_CERTIFICATE_P12`,
+          > `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+          > `APPLE_TEAM_ID` repository secrets — see §12.3 of the technical specification.
           EOF
+          fi
           gh release create "$GITHUB_REF_NAME" "${files[@]}" \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \

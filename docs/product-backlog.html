@@ -905,7 +905,7 @@
       <footer class="page">
         <span>Owner: Product Management · team-hunktronics</span>
         <span id="savedNote">Changes auto-save to this browser.</span>
-        <span>Last updated: 2026-08-02</span>
+        <span>Last updated: 2026-08-08</span>
       </footer>
     </div>
 
@@ -950,7 +950,8 @@
         { id: 'E14', name: 'MCP Integration' },
         { id: 'E15', name: 'Voice Interaction' },
         { id: 'E16', name: 'Autonomous Operations' },
-        { id: 'E17', name: 'Resilience & Throughput' }
+        { id: 'E17', name: 'Resilience & Throughput' },
+        { id: 'E18', name: 'Onboarding' }
       ];
 
       // ---------- Backlog (user stories) ----------
@@ -1837,6 +1838,67 @@
             'Cancelling a queued run still works and never leaves a slot held'
           ],
           traces: ['Spec §3.3 admission control']
+        },
+        {
+          id: 'US-1801',
+          epic: 'E18',
+          title: 'Get from a fresh install to a working setup without reading the manual',
+          story:
+            'As a new user, I want the app to walk me through setup on first launch, so that I reach a working model and a first agent without hunting through settings pages.',
+          priority: 'Must',
+          points: 8,
+          status: 'Done',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'DONE — A modal wizard opens on first launch and covers sign-up, LLM-wiki vault, one model and one orchestration agent in that order',
+            'DONE — "Sign up" creates the local workspace only: it states plainly that there is no account, no email and no upload, and reports whether the OS keychain is actually available',
+            'DONE — The vault step reuses the existing LLM-wiki setup control and re-reads main-owned settings afterwards rather than assuming its own write landed',
+            'DONE — The model step reuses the existing connections manager and model picker; a newly added connection is selected once and never overrides a later manual choice',
+            'DONE — The orchestrator step creates the single root agent pre-wired to the chosen connection and model, and shows the existing one instead of offering a second',
+            'DONE — Every step is skippable, and finishing lands on Agents when an orchestrator exists and the Dashboard otherwise'
+          ],
+          traces: ['Spec §7.2 first-run setup', 'Spec §9 renderer and UX', 'US-1802', 'US-1803']
+        },
+        {
+          id: 'US-1802',
+          epic: 'E18',
+          title: 'Resume or re-run setup without starting over',
+          story:
+            'As a user who skipped or half-finished setup, I want to pick up where I left off, so that the wizard is a checklist rather than a re-do.',
+          priority: 'Should',
+          points: 3,
+          status: 'Done',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'DONE — Continue from the welcome step jumps to the first step that is not yet complete',
+            'DONE — Completed steps are marked done in the step rail so progress is visible at a glance',
+            'DONE — Skipping records the same completion as finishing, so the wizard interrupts at most once',
+            'DONE — Settings shows when setup completed and offers Run setup again, which reopens the wizard from the start',
+            'DONE — An unreadable or corrupt completion value reopens the wizard rather than silently suppressing it'
+          ],
+          traces: ['Spec §7.2 first-run setup', 'US-1801']
+        },
+        {
+          id: 'US-1803',
+          epic: 'E18',
+          title: 'Do not interrupt an install that is already set up',
+          story:
+            'As an existing user upgrading the app, I want setup to stay out of my way, so that a new feature does not make my working install look broken.',
+          priority: 'Must',
+          points: 2,
+          status: 'Done',
+          release: 'v0.4',
+          isNew: true,
+          ac: [
+            'DONE — An install with a non-archived root orchestrator is treated as already onboarded on first start after the upgrade',
+            'DONE — An install with no orchestrator, or whose only orchestrator is archived, still gets the wizard',
+            'DONE — The check runs before the window opens, so the renderer cannot read an unset completion and flash the wizard',
+            'DONE — A completion already on record is never moved by the check',
+            'DONE — A failing check is logged and does not block startup'
+          ],
+          traces: ['Spec §7.2 first-run setup', 'Spec §13 boundaries', 'US-1801']
         }
       ];
 

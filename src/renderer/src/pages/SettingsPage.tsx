@@ -454,6 +454,27 @@ export function SettingsPage() {
           </div>
 
           <section>
+            <h2 className="text-sm font-semibold mb-3">First-run setup</h2>
+            <div className="panel bg-surface p-3.5 flex items-center gap-3">
+              <div className="text-sm flex-1">
+                {settings.onboardingCompletedAt
+                  ? `Setup finished on ${new Date(settings.onboardingCompletedAt).toLocaleDateString()}.`
+                  : 'Setup has not been finished yet.'}
+                <div className="text-[11px] text-content-faint mt-0.5 max-w-sm">
+                  Re-opens the four-step wizard — sign up, llm-wiki vault, one model, one
+                  orchestrator. Nothing you have already configured is reset.
+                </div>
+              </div>
+              <button
+                className="btn-outline"
+                onClick={() => void updateSettings({ onboardingCompletedAt: null })}
+              >
+                Run setup again
+              </button>
+            </div>
+          </section>
+
+          <section>
             <h2 className="text-sm font-semibold mb-3">Appearance</h2>
             <div className="panel bg-surface p-4">
               <label className="label" htmlFor="app-theme">

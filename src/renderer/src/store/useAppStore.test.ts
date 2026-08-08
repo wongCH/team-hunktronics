@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   connectionsRemove: vi.fn(),
   modelsList: vi.fn(),
   presetsList: vi.fn(),
+  settingsGet: vi.fn(),
   settingsSet: vi.fn()
 }));
 
@@ -23,7 +24,7 @@ vi.mock('@/lib/api', () => ({
     secrets: { set: vi.fn(), clear: vi.fn(), has: vi.fn() },
     models: { list: mocks.modelsList },
     presets: { list: mocks.presetsList, save: vi.fn(), remove: vi.fn() },
-    settings: { get: vi.fn(), set: mocks.settingsSet }
+    settings: { get: mocks.settingsGet, set: mocks.settingsSet }
   }
 }));
 
@@ -45,7 +46,8 @@ const settings: AppSettings = {
   voiceConnectionId: null,
   voiceModel: null,
   voiceRemoteAudioAllowed: false,
-  backgroundSchedulesEnabled: false
+  backgroundSchedulesEnabled: false,
+  onboardingCompletedAt: null
 };
 
 function connection(id: string, overrides: Partial<ConnectionConfig> = {}): ConnectionConfig {
@@ -68,6 +70,7 @@ beforeEach(() => {
   mocks.connectionsRemove.mockReset().mockResolvedValue([]);
   mocks.modelsList.mockReset().mockResolvedValue([]);
   mocks.presetsList.mockReset().mockResolvedValue([]);
+  mocks.settingsGet.mockReset().mockResolvedValue(settings);
   // `updateSettings` stores whatever the main process echoes back.
   mocks.settingsSet.mockReset().mockImplementation(async (patch: Partial<AppSettings>) => ({
     ...settings,
@@ -104,6 +107,22 @@ describe('loadModels', () => {
     expect(state.models).toEqual([]);
     expect(state.modelsError).toBe('no such connection');
     expect(state.modelsLoading).toBe(false);
+  });
+});
+
+/**
+ * `llmWikiPath` is set by the main process when a vault is referenced, and the renderer is
+ * forbidden from patching it — so it can only become visible here by re-reading settings.
+ * Onboarding depends on that: without it the vault step would look undone forever.
+ */
+describe('refreshSettings', () => {
+  it('re-reads settings the renderer cannot patch', async () => {
+    mocks.settingsGet.mockResolvedValue({ ...settings, llmWikiPath: '/wiki' });
+
+    await useAppStore.getState().refreshSettings();
+
+    expect(useAppStore.getState().settings?.llmWikiPath).toBe('/wiki');
+    expect(mocks.settingsSet).not.toHaveBeenCalled();
   });
 });
 

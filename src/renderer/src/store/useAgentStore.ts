@@ -10,6 +10,9 @@ interface CreateAgentInput {
   title?: string;
   soul?: string;
   reportsTo?: string | null;
+  /** Optional LLM wiring, so a caller that already chose a model does not have to re-save. */
+  connectionId?: string | null;
+  model?: string | null;
 }
 
 interface AgentState {
@@ -54,7 +57,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return agent;
   },
 
-  createAgent: async ({ role, icon, name, title, soul, reportsTo }) => {
+  createAgent: async ({ role, icon, name, title, soul, reportsTo, connectionId, model }) => {
     const now = Date.now();
     const root = get().agents.find((agent) => agent.role === 'orchestrator' && !agent.archived);
     const id = crypto.randomUUID();
@@ -77,8 +80,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             : 'Specialist'),
       role,
       reportsTo: role === 'orchestrator' ? null : (reportsTo ?? root?.id ?? null),
-      connectionId: null,
-      model: null,
+      connectionId: connectionId ?? null,
+      model: model ?? null,
       soul: soul?.trim()
         ? soul
         : role === 'orchestrator'

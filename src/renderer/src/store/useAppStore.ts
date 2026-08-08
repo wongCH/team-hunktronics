@@ -49,6 +49,7 @@ interface AppState {
   page: Page;
 
   loadAll: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
   refreshConnections: () => Promise<void>;
   saveConnection: (conn: ConnectionConfig) => Promise<void>;
   deleteConnection: (id: string) => Promise<void>;
@@ -106,6 +107,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (settings.activeConnectionId) {
       await get().loadModels(settings.activeConnectionId);
     }
+  },
+
+  /**
+   * Re-reads settings the main process owns and the renderer cannot patch — `llmWikiPath` is
+   * set by the llm-wiki handlers, so without this the referenced vault stays invisible here
+   * until the next launch.
+   */
+  refreshSettings: async () => {
+    set({ settings: await api.settings.get() });
   },
 
   refreshConnections: async () => {

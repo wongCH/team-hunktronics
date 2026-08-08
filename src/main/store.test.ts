@@ -1240,6 +1240,72 @@ describe('Store — settings', () => {
       'humanIdentity'
     );
   });
+
+  /**
+   * First-run setup. `null` is the only state that opens the wizard, so a corrupt or
+   * hand-edited file must fall back to it: showing setup once more is recoverable, hiding
+   * it forever leaves a new install with no vault, no model and no orchestrator.
+   */
+  it('treats a never-onboarded install as needing setup', async () => {
+    expect((await store.getSettings()).onboardingCompletedAt).toBeNull();
+  });
+
+  it('remembers when setup was finished', async () => {
+    const finished = await store.setSettings({ onboardingCompletedAt: 1_700_000_000_000 });
+
+    expect(finished.onboardingCompletedAt).toBe(1_700_000_000_000);
+    expect((await new Store(dir).getSettings()).onboardingCompletedAt).toBe(1_700_000_000_000);
+  });
+
+  it('reopens setup when the stored completion is not a usable timestamp', async () => {
+    for (const value of ['yesterday', Number.NaN, true, {}]) {
+      await fs.writeFile(
+        join(dir, 'settings.json'),
+        JSON.stringify({ theme: DEFAULT_APP_THEME, onboardingCompletedAt: value })
+      );
+      expect((await store.getSettings()).onboardingCompletedAt).toBeNull();
+    }
+  });
+
+  it('lets the user ask for setup again by clearing the completion', async () => {
+    await store.setSettings({ onboardingCompletedAt: 1_700_000_000_000 });
+
+    expect((await store.setSettings({ onboardingCompletedAt: null })).onboardingCompletedAt).toBe(
+      null
+    );
+  });
+
+  /**
+   * Upgrades. A root orchestrator only exists because someone built this team, so the
+   * wizard must not interrupt them; an install without one has genuinely never been set up
+   * and should still see it.
+   */
+  it('marks an install that already has an orchestrator as onboarded', async () => {
+    await store.saveAgent(agent({ id: 'root', role: 'orchestrator' }));
+
+    expect(
+      (await store.backfillOnboardingCompletion(1_700_000_000_000)).onboardingCompletedAt
+    ).toBe(1_700_000_000_000);
+    expect((await new Store(dir).getSettings()).onboardingCompletedAt).toBe(1_700_000_000_000);
+  });
+
+  it('still offers setup to an install with no agents', async () => {
+    expect((await store.backfillOnboardingCompletion()).onboardingCompletedAt).toBeNull();
+  });
+
+  it('does not count an archived orchestrator as a finished setup', async () => {
+    await store.saveAgent(agent({ id: 'root', role: 'orchestrator' }));
+    await store.deleteAgent('root');
+
+    expect((await store.backfillOnboardingCompletion()).onboardingCompletedAt).toBeNull();
+  });
+
+  it('never moves a completion that is already recorded', async () => {
+    await store.saveAgent(agent({ id: 'root', role: 'orchestrator' }));
+    await store.setSettings({ onboardingCompletedAt: 1 });
+
+    expect((await store.backfillOnboardingCompletion(2)).onboardingCompletedAt).toBe(1);
+  });
 });
 
 describe('Store — API traces', () => {

@@ -212,7 +212,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   voiceRemoteAudioAllowed: false,
   // Acting while nobody is watching is its own consent (US-1603): closing the window quits
   // the app until the user says otherwise.
-  backgroundSchedulesEnabled: false
+  backgroundSchedulesEnabled: false,
+  // Never onboarded, so the first launch opens the setup wizard exactly once.
+  onboardingCompletedAt: null
 };
 
 /** Plaintext (non-secret) persistence for connections, conversations, and settings. */
@@ -2110,7 +2112,14 @@ export class Store {
       voiceRemoteAudioAllowed: partial.voiceRemoteAudioAllowed === true,
       // And for acting unattended: a corrupt or hand-edited settings file cannot leave an
       // agent running in the background (US-1603).
-      backgroundSchedulesEnabled: partial.backgroundSchedulesEnabled === true
+      backgroundSchedulesEnabled: partial.backgroundSchedulesEnabled === true,
+      // Anything that is not a finite timestamp means "never onboarded", so a corrupt file
+      // reopens the wizard rather than hiding it forever.
+      onboardingCompletedAt:
+        typeof partial.onboardingCompletedAt === 'number' &&
+        Number.isFinite(partial.onboardingCompletedAt)
+          ? partial.onboardingCompletedAt
+          : null
     };
     if (JSON.stringify(partial) !== JSON.stringify(settings)) {
       await writeJson(this.settingsFile, settings);
@@ -2125,6 +2134,23 @@ export class Store {
     const next = { ...(await this.getSettings()), ...patch };
     await writeJson(this.settingsFile, next);
     return next;
+  }
+
+  /**
+   * Marks an install that predates the setup wizard as already onboarded.
+   *
+   * A root orchestrator can only exist because someone built this team, so reopening
+   * first-run setup on upgrade would interrupt a configured user with steps they finished
+   * long ago. An install with no orchestrator is left alone: it genuinely has not been set
+   * up, and the wizard is exactly what it needs.
+   */
+  async backfillOnboardingCompletion(now = Date.now()): Promise<AppSettings> {
+    const settings = await this.getSettings();
+    if (settings.onboardingCompletedAt !== null) return settings;
+    const configured = (await this.listAgents()).some(
+      (agent) => agent.role === 'orchestrator' && !agent.archived
+    );
+    return configured ? this.setSettings({ onboardingCompletedAt: now }) : settings;
   }
 
   async queryLocalData(query: LocalDataQuery): Promise<LocalDataResult> {

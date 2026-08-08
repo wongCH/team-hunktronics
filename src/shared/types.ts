@@ -1005,7 +1005,24 @@ export interface AppSettings {
    * is never the default and never implied by having a schedule.
    */
   backgroundSchedulesEnabled: boolean;
+
+  /**
+   * When the first-run setup wizard was finished or dismissed. Null means it has never been
+   * seen, which is the only condition that opens it automatically. It records *that* setup
+   * happened, never anything about the person who did it.
+   */
+  onboardingCompletedAt: number | null;
 }
+
+/** Ordered steps of the first-run setup wizard. */
+export const ONBOARDING_STEPS = [
+  { id: 'signup', label: 'Sign up' },
+  { id: 'vault', label: 'LLM-wiki vault' },
+  { id: 'model', label: 'Model' },
+  { id: 'orchestrator', label: 'Orchestrator' }
+] as const;
+
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number]['id'];
 
 /** Result of one dictation turn (US-1501). The text is already redacted and bounded. */
 export interface VoiceTranscript {

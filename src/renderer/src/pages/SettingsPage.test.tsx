@@ -73,6 +73,7 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
     voiceModel: null,
     voiceRemoteAudioAllowed: false,
     backgroundSchedulesEnabled: false,
+    onboardingCompletedAt: null,
     ...patch
   };
 }

@@ -106,7 +106,8 @@ class FakeStore {
     voiceConnectionId: null,
     voiceModel: null,
     voiceRemoteAudioAllowed: false,
-    backgroundSchedulesEnabled: false
+    backgroundSchedulesEnabled: false,
+    onboardingCompletedAt: null
   };
   async listConnections() {
     return this.connections;
@@ -452,6 +453,41 @@ describe('human llm-wiki', () => {
       path: '/wiki'
     });
     expect(store.settings.llmWikiPath).toBe('/wiki');
+  });
+});
+
+/**
+ * First-run setup completion.
+ *
+ * The renderer may say "setup is done" or "run it again", and nothing else. A non-timestamp
+ * is refused rather than coerced, because a value that silently reads as "done" would skip
+ * setup on an install that has no vault, no model and no orchestrator.
+ */
+describe('onboarding completion', () => {
+  it('records when setup finished', async () => {
+    const settings = (await invoke(IPC.settingsSet, {
+      onboardingCompletedAt: 1_700_000_000_000
+    })) as AppSettings;
+
+    expect(settings.onboardingCompletedAt).toBe(1_700_000_000_000);
+  });
+
+  it('accepts null so the user can ask for setup again', async () => {
+    await invoke(IPC.settingsSet, { onboardingCompletedAt: 1_700_000_000_000 });
+
+    expect(
+      ((await invoke(IPC.settingsSet, { onboardingCompletedAt: null })) as AppSettings)
+        .onboardingCompletedAt
+    ).toBeNull();
+  });
+
+  it('refuses a value that is not a timestamp instead of coercing it', async () => {
+    for (const invalid of ['2024-01-01', true, Number.NaN, {}]) {
+      await expect(
+        invokeAsync(IPC.settingsSet, { onboardingCompletedAt: invalid })
+      ).rejects.toThrow(/timestamp/i);
+    }
+    expect(store.settings.onboardingCompletedAt).toBeNull();
   });
 });
 

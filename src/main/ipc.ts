@@ -2140,6 +2140,14 @@ export function registerIpc({
       }
       patch[key] = value.trim() || null;
     }
+    if (patch.onboardingCompletedAt !== undefined && patch.onboardingCompletedAt !== null) {
+      if (
+        typeof patch.onboardingCompletedAt !== 'number' ||
+        !Number.isFinite(patch.onboardingCompletedAt)
+      ) {
+        throw new Error('Onboarding completion must be a timestamp, or null to re-run setup.');
+      }
+    }
     return patch;
   }
 
