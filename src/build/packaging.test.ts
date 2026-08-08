@@ -40,6 +40,10 @@ interface BuilderConfig {
   deb?: { depends?: string[]; recommends?: string[] };
 }
 
+interface WorkflowFile {
+  jobs: Record<string, { steps?: Array<{ name?: string; run?: string }> }>;
+}
+
 const config = load(readFileSync(join(root, 'electron-builder.yml'), 'utf-8')) as BuilderConfig;
 const workflow = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf-8');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')) as {
@@ -227,5 +231,26 @@ describe('release pipeline (US-1003, US-1004, US-1102)', () => {
     // And the release notes are decided by what was verified on the bundle, never assumed.
     expect(code).toContain('codesign --verify --deep --strict');
     expect(code).toContain('stapler validate');
+  });
+
+  it('drops credential variables an absent secret left defined but empty', () => {
+    // A missing secret does not leave its variable unset — it leaves it set to "".
+    // electron-builder reads a defined CSC_LINK as a certificate path and aborts on the
+    // empty one, which is what broke the first v0.3.0 tag: the ad-hoc signed bundle was
+    // already built and verified, then packaging failed before any artifact was uploaded.
+    const packageStep = ((load(workflow) as WorkflowFile).jobs.package.steps ?? []).find(
+      (step) => step.name === 'Package'
+    );
+
+    expect(packageStep?.run).toContain('unset');
+    for (const name of [
+      'CSC_LINK',
+      'CSC_KEY_PASSWORD',
+      'APPLE_ID',
+      'APPLE_APP_SPECIFIC_PASSWORD',
+      'APPLE_TEAM_ID'
+    ]) {
+      expect(packageStep?.run, `${name} must be dropped when empty`).toContain(name);
+    }
   });
 });

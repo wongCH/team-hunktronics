@@ -104,7 +104,15 @@ jobs:
         # `npm run package` passes `--publish never`. Without it electron-builder sees the
         # tag, decides to publish to GitHub on its own, and fails asking for GH_TOKEN.
         # Uploading is the `gh` step below, which controls the draft state.
-        run: npm run package
+        run: |
+          # An absent secret still DEFINES its variable, as an empty string. electron-builder
+          # reads a defined CSC_LINK as a certificate path, resolves "" against the project
+          # directory and aborts with "<project dir> not a file" — so an unsigned build fails
+          # rather than skipping. Drop the empties instead of passing them on.
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || unset "$name"
+          done
+          npm run package
 
       # Proves what was actually produced rather than what was intended. `codesign` and
       # `stapler` read the bundle itself, so a build that silently fell back to unsigned
