@@ -37,6 +37,7 @@ import type {
   ToolActionRequest,
   ToolEvidence,
   TestResult,
+  VoiceSpeech,
   VoiceTranscript
 } from '@shared/types';
 import { AGENT_ICONS, IMAGE_LIMITS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
@@ -69,13 +70,19 @@ import {
 import { authorizeMcpServer, serializeTokens } from './mcpOAuth';
 import { ToolPolicyBroker } from './toolPolicy';
 import { normalizeImages, readImageAttachment } from './imageAttachments';
-import { boundTranscript, validateTranscriptionRequest } from './transcription';
+import {
+  boundTranscript,
+  validateSynthesisRequest,
+  validateTranscriptionRequest
+} from './transcription';
 import {
   SPEECH_RATE,
   audioFileExtension,
+  checkSynthesisSupport,
   checkTranscriptionSupport,
   clampSpeechRate
 } from '@shared/voice';
+import { SPEECH_ENGINES } from '@shared/types';
 import {
   resolveUpdatePolicy,
   UpdateService,
@@ -2063,6 +2070,84 @@ export function registerIpc({
     }
   });
 
+  // ---- Spoken replies on an on-device synthesiser (US-1502) ----
+  /**
+   * Turns one passage of a reply into audio.
+   *
+   * Synthesis sends reply TEXT to the endpoint, so the gate is stricter than dictation's:
+   * `checkSynthesisSupport` refuses anything that is not demonstrably a server on this
+   * machine, and there is no consent that unlocks a remote one. The decision is made here,
+   * never trusted from the renderer, and a refusal names the next step.
+   */
+  ipcMain.handle(IPC.voiceSpeak, async (_e, input: unknown): Promise<VoiceSpeech> => {
+    const request = validateSynthesisRequest(input);
+    const settings = await store.getSettings();
+    const connection = settings.speechConnectionId
+      ? await store.getConnection(settings.speechConnectionId)
+      : null;
+    const support = checkSynthesisSupport({
+      engine: settings.speechEngine,
+      providerType: connection?.providerType ?? null,
+      connectionName: connection?.label ?? null,
+      baseUrl: connection?.baseUrl ?? null,
+      model: settings.speechModel
+    });
+    if (settings.speechConnectionId && !connection) {
+      return {
+        ok: false,
+        mediaType: '',
+        data: '',
+        message: 'That speech connection no longer exists.'
+      };
+    }
+    if (!support.ok || !connection || !settings.speechModel) {
+      return { ok: false, mediaType: '', data: '', message: support.message };
+    }
+
+    const provider = getProvider(connection.providerType);
+    if (!provider.synthesize) {
+      return {
+        ok: false,
+        mediaType: '',
+        data: '',
+        message: `${connection.label} cannot turn text into speech. Choose an OpenAI-compatible connection in Settings → Voice.`
+      };
+    }
+    const ctx: ProviderContext = {
+      baseUrl: connection.baseUrl,
+      apiKey: connection.hasKey ? await vault.getSecret(connection.id) : null
+    };
+    const controller = new AbortController();
+    try {
+      const audio = await provider.synthesize(
+        ctx,
+        settings.speechModel!,
+        request.text,
+        request.voice,
+        controller.signal
+      );
+      return {
+        ok: true,
+        mediaType: audio.mediaType,
+        data: Buffer.from(audio.bytes).toString('base64'),
+        message: support.message
+      };
+    } catch (err) {
+      // Redacted and bounded for the same reason as transcription: an endpoint error can
+      // echo a URL or a header back.
+      const reason = redact((err as Error).message ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 300);
+      return {
+        ok: false,
+        mediaType: '',
+        data: '',
+        message: reason ? `Speech failed. ${reason}` : 'Speech failed.'
+      };
+    }
+  });
+
   // ---- In-app updates (US-1002) ----
   const updateService = new UpdateService({
     getPolicy: async () =>
@@ -2130,6 +2215,8 @@ export function registerIpc({
     for (const key of [
       'speechVoiceUri',
       'speechLang',
+      'speechConnectionId',
+      'speechModel',
       'voiceConnectionId',
       'voiceModel'
     ] as const) {
@@ -2139,6 +2226,9 @@ export function registerIpc({
         throw new Error('Invalid voice setting.');
       }
       patch[key] = value.trim() || null;
+    }
+    if (patch.speechEngine !== undefined && !SPEECH_ENGINES.includes(patch.speechEngine)) {
+      throw new Error('Unsupported speech engine.');
     }
     if (patch.onboardingCompletedAt !== undefined && patch.onboardingCompletedAt !== null) {
       if (

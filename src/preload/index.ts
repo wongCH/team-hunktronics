@@ -55,6 +55,7 @@ import type {
   TestResult,
   UpdateStatus,
   VaultStatus,
+  VoiceSpeech,
   VoiceTranscript,
   AgentConfig
 } from '@shared/types';
@@ -129,7 +130,14 @@ const api = {
       mediaType: string;
       data: string;
       byteLength: number;
-    }): Promise<VoiceTranscript> => ipcRenderer.invoke(IPC.voiceTranscribe, request)
+    }): Promise<VoiceTranscript> => ipcRenderer.invoke(IPC.voiceTranscribe, request),
+    /**
+     * Sends one passage of a reply to be spoken (US-1502). The renderer supplies text and
+     * a voice name; which endpoint may receive it — and that it must be one on this
+     * machine — is decided in the main process.
+     */
+    speak: (request: { text: string; voice: string | null }): Promise<VoiceSpeech> =>
+      ipcRenderer.invoke(IPC.voiceSpeak, request)
   },
   updates: {
     status: (): Promise<UpdateStatus> => ipcRenderer.invoke(IPC.updatesStatus),

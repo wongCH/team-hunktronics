@@ -83,7 +83,14 @@ describe('Microsoft Work IQ heartbeat MCP preset', () => {
     expect(isOfficialWorkIqServer(server)).toBe(true);
     expect(isWorkIqReadOnlyTool('ask')).toBe(true);
     expect(isWorkIqReadOnlyTool('fetch_work_iq')).toBe(true);
+    // `retrieve` reads work content like `fetch` does; without it every heartbeat stalls on
+    // an approval that expires after 15 minutes.
+    expect(isWorkIqReadOnlyTool('retrieve')).toBe(true);
     expect(isWorkIqReadOnlyTool('create_entity_work_iq')).toBe(false);
+    // The mutating half of the same server must stay gated.
+    for (const tool of ['do_action', 'update_entity', 'create_entity', 'delete_entity']) {
+      expect(isWorkIqReadOnlyTool(tool)).toBe(false);
+    }
     expect(server.tools).not.toContain('*');
     expect(server.tools).not.toContain('delete_entity_work_iq');
     expect(

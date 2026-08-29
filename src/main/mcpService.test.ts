@@ -161,6 +161,39 @@ describe('mcpToolReadOnly', () => {
       mcpToolReadOnly({ ...workIq, command: 'custom-workiq', label: 'Microsoft Work IQ' }, 'fetch')
     ).toBe(false);
   });
+
+  const msx = httpServer({
+    transport: 'stdio',
+    url: undefined,
+    command: 'npx',
+    args: ['-y', 'github:mcaps-microsoft/msx-mcp#v0.20.0']
+  });
+
+  it('recognizes official MSX CRM reads from the built-in allow-list', () => {
+    expect(mcpToolReadOnly(msx, 'get_deals')).toBe(true);
+    expect(mcpToolReadOnly(msx, 'search_opportunities')).toBe(true);
+    expect(mcpToolReadOnly(msx, 'dataverse_query')).toBe(true);
+    expect(mcpToolReadOnly(msx, 'msx_auth_status')).toBe(true);
+  });
+
+  // The whole point of an allow-list: everything that changes something stays gated, even
+  // on a server the app otherwise recognises.
+  it.each([
+    'dataverse_write',
+    'uat_request',
+    'msx_login',
+    'msx_config',
+    'open_msx_record',
+    'dataset_access'
+  ])('keeps MSX %s behind the approval gate', (tool) => {
+    expect(mcpToolReadOnly(msx, tool)).toBe(false);
+  });
+
+  it('does not lend the MSX allow-list to a look-alike server', () => {
+    expect(mcpToolReadOnly({ ...msx, args: ['-y', 'msx-mcp'] }, 'get_deals')).toBe(false);
+    expect(mcpToolReadOnly({ ...msx, command: 'custom-msx' }, 'get_deals')).toBe(false);
+    expect(mcpToolReadOnly(httpServer({ label: 'Microsoft MSX CRM' }), 'get_deals')).toBe(false);
+  });
 });
 
 describe('flattenToolContent', () => {

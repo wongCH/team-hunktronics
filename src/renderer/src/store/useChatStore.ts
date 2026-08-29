@@ -9,7 +9,7 @@ import type {
 import { IMAGE_LIMITS } from '@shared/types';
 import { SPEECH_RATE } from '@shared/voice';
 import { api } from '@/lib/api';
-import { getReplySpeaker, type SpeakOptions } from '@/lib/speech';
+import { getReplySpeaker, selectSpeechEngine, type SpeakOptions } from '@/lib/speech';
 import { useAppStore } from './useAppStore';
 import { useAgentStore } from './useAgentStore';
 
@@ -241,8 +241,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
        * every chunk, so switching it off mid-reply stops the reply.
        */
       const speakReply = (conversationId: string, final: boolean): void => {
-        const speaker = getReplySpeaker();
         const app = useAppStore.getState();
+        selectSpeechEngine(app.settings?.speechEngine ?? 'system');
+        const speaker = getReplySpeaker();
         const conversation = get().conversations.find((item) => item.id === conversationId);
         const last = conversation?.messages[conversation.messages.length - 1];
         if (conversation && last?.role === 'assistant') {
@@ -584,6 +585,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!conversation || message?.role !== 'assistant' || !message.content.trim()) return;
 
     const app = useAppStore.getState();
+    selectSpeechEngine(app.settings?.speechEngine ?? 'system');
     const speaker = getReplySpeaker();
     if (app.settings?.speakRepliesEnabled !== true) {
       set({ speechNotice: SPEECH_DISABLED_NOTICE });

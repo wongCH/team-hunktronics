@@ -10,6 +10,7 @@ export const WORK_IQ_READ_ONLY_TOOLS = [
   'fetch_blob',
   'get-schema',
   'get_schema',
+  'retrieve',
   'search-paths',
   'search_paths',
   'call-function',
@@ -18,6 +19,7 @@ export const WORK_IQ_READ_ONLY_TOOLS = [
   'fetch_work_iq',
   'fetch_blob_work_iq',
   'get_schema_work_iq',
+  'retrieve_work_iq',
   'search_paths_work_iq',
   'call_function_work_iq'
 ] as const;

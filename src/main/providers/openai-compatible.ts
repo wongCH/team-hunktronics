@@ -4,12 +4,14 @@ import type {
   ProviderContext,
   StreamCallbacks,
   StreamOptions,
+  SynthesizedAudio,
   TranscriptionAudio
 } from './types';
 import { trimUrl } from './types';
 import { httpError, streamSSE } from './stream';
 import { OpenAIToolCallAccumulator, toOpenAITools } from './toolCalls';
-import { readBoundedText, redact } from '../mcpService';
+import { readBoundedBytes, readBoundedText, redact } from '../mcpService';
+import { MAX_SYNTHESIS_BYTES } from '@shared/voice';
 
 export interface OpenAICompatOptions {
   baseUrl: string;
@@ -23,6 +25,20 @@ const responsesOnlyModels = new Set<string>();
  * capability is remembered per base URL + model and the request is retried without tools.
  */
 const noNativeToolModels = new Set<string>();
+/** Base URLs answered by a whisper.cpp server, which serves `/inference`, not `/v1/...`. */
+const whisperCppEndpoints = new Set<string>();
+
+/**
+ * whisper.cpp's `/inference`, which sits at the host root rather than under the API path.
+ * Returns null for a base URL that does not parse, so the fallback is simply skipped.
+ */
+function whisperCppInferenceUrl(baseUrl: string): string | null {
+  try {
+    return `${new URL(baseUrl).origin}/inference`;
+  } catch {
+    return null;
+  }
+}
 
 /** Recognize "this server does not do tools" as distinct from a genuine request error. */
 export function isToolsUnsupportedError(status: number, message: string): boolean {
@@ -34,6 +50,7 @@ export function isToolsUnsupportedError(status: number, message: string): boolea
 export function resetOpenAICapabilityCache(): void {
   responsesOnlyModels.clear();
   noNativeToolModels.clear();
+  whisperCppEndpoints.clear();
 }
 
 /**
@@ -265,6 +282,11 @@ export class OpenAICompatibleProvider implements Provider {
    * connection the user already configured — no new integration and no second key — and it
    * is what lets a transcription server on this machine keep the audio here.
    *
+   * whisper.cpp's `whisper-server` — the obvious local transcriber on macOS — serves only
+   * `/inference`, so a 404 falls back to it once and is remembered per endpoint, exactly as
+   * the tool and Responses downgrades above are. Without this the one server most people
+   * already have installed could not be used at all.
+   *
    * The response is read with a hard ceiling and returned as raw text; redaction and the
    * transcript bound are applied by the caller, so one implementation owns both.
    */
@@ -275,23 +297,34 @@ export class OpenAICompatibleProvider implements Provider {
     signal: AbortSignal
   ): Promise<string> {
     const { baseUrl, headers } = this.opts(ctx);
-    const form = new FormData();
-    form.append('model', model);
-    form.append('response_format', 'text');
-    // `Uint8Array<ArrayBufferLike>` is not a `BlobPart`, because the buffer could in
-    // principle be shared; the recorder never produces one, so copy into a plain buffer.
-    const bytes = new Uint8Array(audio.bytes);
-    form.append(
-      'file',
-      new Blob([bytes.buffer as ArrayBuffer], { type: audio.mediaType }),
-      audio.fileName
-    );
-    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
-      method: 'POST',
-      headers,
-      body: form,
-      signal
-    });
+    // Rebuilt per attempt: a FormData body is consumed by the request that sends it.
+    const form = (): FormData => {
+      const body = new FormData();
+      body.append('model', model);
+      body.append('response_format', 'text');
+      // `Uint8Array<ArrayBufferLike>` is not a `BlobPart`, because the buffer could in
+      // principle be shared; the recorder never produces one, so copy into a plain buffer.
+      const bytes = new Uint8Array(audio.bytes);
+      body.append(
+        'file',
+        new Blob([bytes.buffer as ArrayBuffer], { type: audio.mediaType }),
+        audio.fileName
+      );
+      return body;
+    };
+    const post = (url: string): Promise<Response> =>
+      fetch(url, { method: 'POST', headers, body: form(), signal });
+
+    const fallback = whisperCppInferenceUrl(baseUrl);
+    let res =
+      whisperCppEndpoints.has(baseUrl) && fallback
+        ? await post(fallback)
+        : await post(`${baseUrl}/audio/transcriptions`);
+    if (res.status === 404 && fallback && !whisperCppEndpoints.has(baseUrl)) {
+      const retry = await post(fallback);
+      if (retry.ok) whisperCppEndpoints.add(baseUrl);
+      res = retry;
+    }
     const body = await readBoundedText(res);
     if (!res.ok) {
       throw new Error(`Transcription failed (${res.status}). ${redact(body).slice(0, 300)}`.trim());
@@ -308,6 +341,43 @@ export class OpenAICompatibleProvider implements Provider {
       }
     }
     return trimmed;
+  }
+
+  /**
+   * OpenAI-shaped `/audio/speech` (US-1502). The caller has already refused any endpoint
+   * that is not on this machine, so the reply text handed over here never leaves the
+   * device.
+   *
+   * The body is read with a hard ceiling because the response is audio: a server that
+   * streams without a length would otherwise be able to fill memory one passage at a time.
+   */
+  async synthesize(
+    ctx: ProviderContext,
+    model: string,
+    text: string,
+    voice: string | null,
+    signal: AbortSignal
+  ): Promise<SynthesizedAudio> {
+    const { baseUrl, headers } = this.opts(ctx);
+    const res = await fetch(`${baseUrl}/audio/speech`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        input: text,
+        voice: voice?.trim() || 'af_heart',
+        response_format: 'mp3'
+      }),
+      signal
+    });
+    if (!res.ok) {
+      const body = await readBoundedText(res);
+      throw new Error(`Synthesis failed (${res.status}). ${redact(body).slice(0, 300)}`.trim());
+    }
+    const bytes = await readBoundedBytes(res, MAX_SYNTHESIS_BYTES);
+    if (!bytes.byteLength) throw new Error('The synthesis endpoint returned no audio.');
+    const mediaType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    return { mediaType: mediaType || 'audio/mpeg', bytes };
   }
 
   streamChat(

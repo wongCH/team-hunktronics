@@ -1,4 +1,5 @@
-// Turning one recorded dictation turn into text (US-1501).
+// Turning one recorded dictation turn into text (US-1501), and one passage of a reply into
+// speech (US-1502).
 //
 // Audio is transient working data, so nothing here writes a file, keeps a buffer past the
 // call, or logs a byte. The request is validated exactly like every other renderer payload
@@ -6,7 +7,12 @@
 // rest of the app uses, and it is bounded before it is shown or persisted — a dictated
 // password would otherwise land in a conversation title.
 import { redact } from './mcpService';
-import { VOICE_LIMITS, normalizeAudioType, type VoiceAudioType } from '@shared/voice';
+import {
+  MAX_SYNTHESIS_CHARS,
+  VOICE_LIMITS,
+  normalizeAudioType,
+  type VoiceAudioType
+} from '@shared/voice';
 
 export interface TranscriptionRequest {
   /** Connection chosen in Settings → Voice. Never the active chat connection by accident. */
@@ -63,6 +69,33 @@ export function boundTranscript(raw: string): string {
   return collapsed.length > VOICE_LIMITS.maxTranscriptChars
     ? collapsed.slice(0, VOICE_LIMITS.maxTranscriptChars)
     : collapsed;
+}
+
+export interface SynthesisRequest {
+  text: string;
+  /** Voice name passed through to the endpoint, or null to let it choose. */
+  voice: string | null;
+}
+
+/**
+ * Default-deny validation of the renderer's synthesis payload (US-1502).
+ *
+ * The passage is bounded here rather than trusted, because the renderer decides how much
+ * of a streaming reply to speak at once and a runaway reply would otherwise be posted
+ * whole. The voice name is bounded and stripped of anything that is not a plain name, so
+ * it cannot smuggle structure into the request body.
+ */
+export function validateSynthesisRequest(input: unknown): SynthesisRequest {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Invalid speech payload.');
+  }
+  const value = input as Record<string, unknown>;
+  const text = (typeof value.text === 'string' ? value.text : '').trim();
+  if (!text) throw new Error('There was nothing to speak.');
+  if (text.length > MAX_SYNTHESIS_CHARS) throw new Error('That passage is too long to speak.');
+  const rawVoice = typeof value.voice === 'string' ? value.voice.trim() : '';
+  const voice = /^[A-Za-z0-9._-]{1,100}$/.test(rawVoice) ? rawVoice : null;
+  return { text, voice };
 }
 
 /**

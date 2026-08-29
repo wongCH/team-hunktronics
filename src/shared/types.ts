@@ -956,6 +956,10 @@ export function isAppTheme(value: unknown): value is AppTheme {
   return typeof value === 'string' && APP_THEMES.some((theme) => theme.id === value);
 }
 
+/** Which synthesiser reads a reply aloud (US-1502). */
+export const SPEECH_ENGINES = ['system', 'neural'] as const;
+export type SpeechEngineKind = (typeof SPEECH_ENGINES)[number];
+
 export interface AppSettings {
   theme: AppTheme;
   experimentalCopilot: boolean;
@@ -981,6 +985,16 @@ export interface AppSettings {
   speechRate: number;
   /** BCP-47 language tag for synthesis, or null to follow the voice. */
   speechLang: string | null;
+  /**
+   * Which synthesiser makes the sound. `system` is the platform's own voices; `neural`
+   * posts the reply text to a synthesis server, which is why it is only ever allowed to
+   * be one running on this machine.
+   */
+  speechEngine: SpeechEngineKind;
+  /** Connection hosting the neural synthesis endpoint. Null means the engine is unusable. */
+  speechConnectionId: string | null;
+  /** Synthesis model on that connection, e.g. `kokoro`. */
+  speechModel: string | null;
 
   /**
    * Opt-in push-to-talk dictation (US-1501). Defaults to false: the microphone is never
@@ -1030,6 +1044,17 @@ export interface VoiceTranscript {
   /** Redacted transcript, empty when `ok` is false. Never raw audio, never a file path. */
   text: string;
   /** Where the audio went, or why nothing happened. Safe to show verbatim. */
+  message: string;
+}
+
+/** Result of synthesising one passage (US-1502). */
+export interface VoiceSpeech {
+  ok: boolean;
+  /** Container of the returned audio, empty when `ok` is false. */
+  mediaType: string;
+  /** Base64 audio for this passage only, empty when `ok` is false. */
+  data: string;
+  /** Why nothing was synthesised, or where the text went. Safe to show verbatim. */
   message: string;
 }
 

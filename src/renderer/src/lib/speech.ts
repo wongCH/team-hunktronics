@@ -7,7 +7,15 @@
 //
 // The host is injected rather than reached for directly, so every behaviour below —
 // unsupported platform, interruption, streaming — is testable without a DOM.
-import { SPEECH_RATE, clampSpeechRate, pendingSpeech } from '@shared/voice';
+import {
+  NEURAL_VOICES,
+  SPEECH_RATE,
+  checkSynthesisSupport,
+  clampSpeechRate,
+  pendingSpeech
+} from '@shared/voice';
+import type { AppSettings, ConnectionConfig, SpeechEngineKind, VoiceSpeech } from '@shared/types';
+import { api } from '@/lib/api';
 
 export interface SpeechVoiceLike {
   voiceURI: string;
@@ -64,13 +72,29 @@ export interface SpeakOptions {
 }
 
 /**
+ * The only thing {@link SpeechSession} and {@link ReplySpeaker} need from a synthesiser.
+ *
+ * The seam exists so the streaming rules — what is safe to say, when a stop takes effect,
+ * when the sound has actually finished — are written once and hold for both the platform
+ * voices and a neural voice served from this machine.
+ */
+export interface SpeechEngine {
+  /** False when nothing was spoken, so a caller never reports "speaking" for a no-op. */
+  speak(text: string, options?: SpeakOptions, onEnd?: () => void): boolean;
+  /** Stops immediately, including anything already queued. Safe to call when idle. */
+  cancel(): void;
+  /** Why speaking is unavailable, or null when it works. Always actionable. */
+  unavailableReason(): string | null;
+}
+
+/**
  * A one-at-a-time reader over the platform synthesiser.
  *
  * Nothing is ever spoken that the caller did not hand over, so tool output and system
  * context — which the user never saw — cannot be read aloud: only assistant message text
  * reaches `speak`.
  */
-export class SpeechReader {
+export class SpeechReader implements SpeechEngine {
   constructor(private readonly host: SpeechHost | null) {}
 
   get supported(): boolean {
@@ -152,7 +176,7 @@ export class SpeechSession {
   private idled = false;
 
   constructor(
-    private readonly reader: SpeechReader,
+    private readonly reader: SpeechEngine,
     private readonly options: SpeakOptions = {},
     /**
      * Called once, when the last passage of a finished reply has actually been spoken.
@@ -227,7 +251,7 @@ export class ReplySpeaker {
   private session: SpeechSession | null = null;
   private activeKey: string | null = null;
 
-  constructor(private readonly reader: SpeechReader) {}
+  constructor(private readonly reader: SpeechEngine) {}
 
   /** What is being spoken right now, or null when the app is silent. */
   get key(): string | null {
@@ -288,12 +312,215 @@ export class ReplySpeaker {
 }
 
 let sharedSpeaker: ReplySpeaker | null = null;
+let sharedEngineKind: SpeechEngineKind = 'system';
+
+/**
+ * Chooses which synthesiser makes the sound from here on.
+ *
+ * Switching silences whatever is speaking rather than layering the old engine under the
+ * new one — a half-spoken reply in the previous voice would otherwise keep going.
+ */
+export function selectSpeechEngine(kind: SpeechEngineKind): void {
+  if (kind === sharedEngineKind && sharedSpeaker) return;
+  sharedSpeaker?.stop();
+  sharedSpeaker = null;
+  sharedEngineKind = kind;
+}
 
 /**
  * The renderer-wide {@link ReplySpeaker}. Cached for the same reason the reader is: two
  * speakers would each believe they owned the synthesiser and neither stop would be total.
  */
 export function getReplySpeaker(): ReplySpeaker {
-  if (!sharedSpeaker) sharedSpeaker = new ReplySpeaker(getSpeechReader());
+  if (!sharedSpeaker) {
+    sharedSpeaker = new ReplySpeaker(
+      sharedEngineKind === 'neural' ? getNeuralSpeechEngine() : getSpeechReader()
+    );
+  }
   return sharedSpeaker;
+}
+
+// ---------------------------------------------------------------------------
+// Neural synthesis (US-1502)
+// ---------------------------------------------------------------------------
+
+/** Plays one synthesised passage. Injected so the queue is testable without an <audio>. */
+export interface AudioPlaybackHost {
+  play(mediaType: string, data: string, onEnd: () => void): void;
+  stop(): void;
+}
+
+/**
+ * The renderer's real player, or null where there is no DOM.
+ *
+ * A blob URL rather than a data URL so a passage is not carried around as a megabyte-long
+ * string, and it is revoked as soon as playback ends or is stopped.
+ */
+export function browserAudioHost(): AudioPlaybackHost | null {
+  const scope = globalThis as {
+    Audio?: new () => HTMLAudioElement;
+    URL?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void };
+  };
+  if (typeof scope.Audio !== 'function' || typeof scope.URL?.createObjectURL !== 'function') {
+    return null;
+  }
+  let current: HTMLAudioElement | null = null;
+  let currentUrl: string | null = null;
+  const release = (): void => {
+    if (currentUrl) scope.URL?.revokeObjectURL(currentUrl);
+    currentUrl = null;
+    current = null;
+  };
+  return {
+    play(mediaType, data, onEnd) {
+      const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+      const url = scope.URL!.createObjectURL(new Blob([bytes], { type: mediaType }));
+      const audio = new scope.Audio!();
+      current = audio;
+      currentUrl = url;
+      const finish = (): void => {
+        if (current === audio) release();
+        onEnd();
+      };
+      audio.onended = finish;
+      audio.onerror = finish;
+      audio.src = url;
+      void audio.play().catch(finish);
+    },
+    stop() {
+      current?.pause();
+      release();
+    }
+  };
+}
+
+export const NO_NEURAL_PLAYBACK_MESSAGE =
+  'This platform cannot play audio, so a neural voice cannot be used. Choose the platform voice in Settings → Voice.';
+
+/**
+ * Speaks through a synthesis server on this machine (US-1502).
+ *
+ * Passages are queued and played one at a time for the same reason the platform reader is
+ * one-at-a-time: {@link SpeechSession} counts outstanding passages to know when a reply has
+ * finished being heard, and overlapping audio would make that count meaningless. A request
+ * that fails still settles its passage, so a dead endpoint leaves the UI idle rather than
+ * stuck on "speaking".
+ */
+export class NeuralSpeechEngine implements SpeechEngine {
+  private queue: { text: string; voice: string | null; onEnd?: () => void }[] = [];
+  private playing = false;
+  /** Bumped on every cancel, so audio already in flight is discarded when it lands. */
+  private generation = 0;
+  private lastFailure: string | null = null;
+
+  constructor(
+    private readonly host: AudioPlaybackHost | null,
+    private readonly synthesize: (request: {
+      text: string;
+      voice: string | null;
+    }) => Promise<VoiceSpeech>
+  ) {}
+
+  unavailableReason(): string | null {
+    if (!this.host) return NO_NEURAL_PLAYBACK_MESSAGE;
+    return this.lastFailure;
+  }
+
+  speak(text: string, options: SpeakOptions = {}, onEnd?: () => void): boolean {
+    const passage = text.trim();
+    if (!this.host || !passage) return false;
+    this.queue.push({ text: passage, voice: options.voiceUri ?? null, onEnd });
+    void this.drain();
+    return true;
+  }
+
+  cancel(): void {
+    this.generation += 1;
+    this.queue = [];
+    this.playing = false;
+    this.host?.stop();
+  }
+
+  private async drain(): Promise<void> {
+    if (this.playing) return;
+    this.playing = true;
+    const generation = this.generation;
+    while (this.queue.length && generation === this.generation) {
+      const next = this.queue.shift();
+      if (!next) break;
+      await this.playOne(next, generation);
+    }
+    if (generation === this.generation) this.playing = false;
+  }
+
+  private async playOne(
+    passage: { text: string; voice: string | null; onEnd?: () => void },
+    generation: number
+  ): Promise<void> {
+    let result: VoiceSpeech;
+    try {
+      result = await this.synthesize({ text: passage.text, voice: passage.voice });
+    } catch (error) {
+      result = { ok: false, mediaType: '', data: '', message: String((error as Error).message) };
+    }
+    if (generation !== this.generation) return;
+    if (!result.ok || !result.data) {
+      this.lastFailure = result.message || 'The reply could not be spoken.';
+      passage.onEnd?.();
+      return;
+    }
+    this.lastFailure = null;
+    await new Promise<void>((resolve) => {
+      this.host?.play(result.mediaType, result.data, () => {
+        passage.onEnd?.();
+        resolve();
+      });
+    });
+  }
+}
+
+let sharedNeuralEngine: NeuralSpeechEngine | null = null;
+
+/** The renderer-wide neural engine, cached so one cancel silences everything queued. */
+export function getNeuralSpeechEngine(): NeuralSpeechEngine {
+  if (!sharedNeuralEngine) {
+    sharedNeuralEngine = new NeuralSpeechEngine(browserAudioHost(), (request) =>
+      api.voice.speak(request)
+    );
+  }
+  return sharedNeuralEngine;
+}
+
+/**
+ * The voices offered by whichever engine is configured, and why none can be used.
+ *
+ * One function so the Settings picker and the per-agent picker can never disagree about
+ * what is on offer — an agent assigned a voice its engine does not have would simply go
+ * unheard.
+ */
+export function voiceChoices(
+  settings: AppSettings | null | undefined,
+  connections: readonly ConnectionConfig[]
+): { voices: SpeechVoiceLike[]; unavailable: string | null } {
+  if (settings?.speechEngine !== 'neural') {
+    const reader = getSpeechReader();
+    return { voices: reader.voices(), unavailable: reader.unavailableReason() };
+  }
+  const connection = connections.find((item) => item.id === settings.speechConnectionId) ?? null;
+  const support = checkSynthesisSupport({
+    engine: 'neural',
+    providerType: connection?.providerType ?? null,
+    connectionName: connection?.label ?? null,
+    baseUrl: connection?.baseUrl ?? null,
+    model: settings.speechModel
+  });
+  return {
+    voices: NEURAL_VOICES.map((voice) => ({
+      voiceURI: voice.id,
+      name: voice.name,
+      lang: voice.lang,
+      localService: true
+    })),
+    unavailable: support.ok ? getNeuralSpeechEngine().unavailableReason() : support.message
+  };
 }

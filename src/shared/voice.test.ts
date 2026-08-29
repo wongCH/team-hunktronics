@@ -6,6 +6,7 @@ import {
   SPEECH_RATE,
   VOICE_AUDIO_TYPES,
   audioFileExtension,
+  checkSynthesisSupport,
   checkTranscriptionSupport,
   clampSpeechRate,
   describeAudioDestination,
@@ -33,6 +34,63 @@ const remote = {
   model: 'whisper-1',
   allowRemoteAudio: false
 };
+
+const localSynthesis = {
+  engine: 'neural' as const,
+  providerType: 'openai-compatible' as const,
+  connectionName: 'Kokoro',
+  baseUrl: 'http://127.0.0.1:8880/v1',
+  model: 'kokoro'
+};
+
+describe('checkSynthesisSupport — default deny (US-1502)', () => {
+  it('allows a synthesis server on this machine, and says so', () => {
+    const result = checkSynthesisSupport(localSynthesis);
+    expect(result.ok).toBe(true);
+    expect(result.host).toBe('127.0.0.1');
+    expect(result.message).toContain('this machine');
+  });
+
+  it('refuses while the platform engine is selected', () => {
+    const result = checkSynthesisSupport({ ...localSynthesis, engine: 'system' });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('Settings');
+  });
+
+  it('refuses without a connection', () => {
+    const result = checkSynthesisSupport({ ...localSynthesis, providerType: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('speech connection');
+  });
+
+  it('refuses a provider with no synthesis endpoint', () => {
+    const result = checkSynthesisSupport({ ...localSynthesis, providerType: 'anthropic' });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('cannot turn text into speech');
+  });
+
+  it('refuses without a model', () => {
+    const result = checkSynthesisSupport({ ...localSynthesis, model: '  ' });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('speech model');
+  });
+
+  // The point of the whole gate: synthesis sends reply TEXT, and no consent unlocks a
+  // remote endpoint for it.
+  it('refuses an endpoint that is not on this machine, with no consent that overrides it', () => {
+    const result = checkSynthesisSupport({
+      ...localSynthesis,
+      baseUrl: 'https://tts.example.com/v1'
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('tts.example.com');
+    expect(result.message).toContain('not on this machine');
+  });
+
+  it('treats an unparseable endpoint as remote', () => {
+    expect(checkSynthesisSupport({ ...localSynthesis, baseUrl: 'not a url' }).ok).toBe(false);
+  });
+});
 
 describe('checkTranscriptionSupport — default deny (US-1501)', () => {
   it('refuses while the feature itself is off', () => {

@@ -206,6 +206,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   speechVoiceUri: null,
   speechRate: SPEECH_RATE.default,
   speechLang: null,
+  // The platform synthesiser keeps the reply text in this process; a synthesis server is
+  // opt-in and, even then, only ever one on this machine.
+  speechEngine: 'system',
+  speechConnectionId: null,
+  speechModel: null,
   voiceInputEnabled: false,
   voiceConnectionId: null,
   voiceModel: null,
@@ -2105,6 +2110,11 @@ export class Store {
       speechVoiceUri: typeof partial.speechVoiceUri === 'string' ? partial.speechVoiceUri : null,
       speechRate: clampSpeechRate(partial.speechRate),
       speechLang: typeof partial.speechLang === 'string' ? partial.speechLang : null,
+      // An unrecognised engine falls back to the platform one, which never sends text out.
+      speechEngine: partial.speechEngine === 'neural' ? 'neural' : 'system',
+      speechConnectionId:
+        typeof partial.speechConnectionId === 'string' ? partial.speechConnectionId : null,
+      speechModel: typeof partial.speechModel === 'string' ? partial.speechModel : null,
       voiceInputEnabled: partial.voiceInputEnabled === true,
       voiceConnectionId:
         typeof partial.voiceConnectionId === 'string' ? partial.voiceConnectionId : null,

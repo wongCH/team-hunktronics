@@ -8,7 +8,8 @@ import {
   openaiResponsesStream,
   toOpenAIMessages,
   toResponsesInput,
-  OpenAICompatibleProvider
+  OpenAICompatibleProvider,
+  resetOpenAICapabilityCache
 } from './openai-compatible';
 import { OllamaProvider, toOllamaMessages } from './ollama';
 import { AnthropicProvider, toAnthropicContent } from './anthropic';
@@ -48,10 +49,65 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockReset();
+  resetOpenAICapabilityCache();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+/**
+ * Backlog coverage: US-1501 — the local transcriber people actually have.
+ *
+ * whisper.cpp's server exposes `/inference` and nothing under `/v1`, so without this
+ * fallback the one speech-to-text server that installs in a single `brew install` could
+ * not be used at all.
+ */
+describe('transcription endpoint fallback (US-1501)', () => {
+  const audio = { mediaType: 'audio/wav', fileName: 'dictation.wav', bytes: new Uint8Array([1]) };
+  const provider = new OpenAICompatibleProvider('openai-compatible', 'https://api.test/v1');
+  const ctx = { baseUrl: 'http://127.0.0.1:8081/v1' };
+
+  it('uses the OpenAI path when the server has one', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => 'hello there' });
+    const text = await provider.transcribe(ctx, 'whisper-1', audio, new AbortController().signal);
+    expect(text).toBe('hello there');
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      'http://127.0.0.1:8081/v1/audio/transcriptions'
+    ]);
+  });
+
+  it('falls back to whisper.cpp /inference at the host root on a 404', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 404, text: async () => 'File Not Found' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => ' testing 123.' });
+    const text = await provider.transcribe(ctx, 'whisper-1', audio, new AbortController().signal);
+    expect(text).toBe('testing 123.');
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      'http://127.0.0.1:8081/v1/audio/transcriptions',
+      'http://127.0.0.1:8081/inference'
+    ]);
+  });
+
+  it('remembers the fallback, so later turns cost one request', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 404, text: async () => '' })
+      .mockResolvedValue({ ok: true, status: 200, text: async () => 'again' });
+    await provider.transcribe(ctx, 'whisper-1', audio, new AbortController().signal);
+    fetchMock.mockClear();
+    await provider.transcribe(ctx, 'whisper-1', audio, new AbortController().signal);
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      'http://127.0.0.1:8081/inference'
+    ]);
+  });
+
+  it('reports a genuine failure rather than retrying forever', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 404, text: async () => 'nope' });
+    await expect(
+      provider.transcribe(ctx, 'whisper-1', audio, new AbortController().signal)
+    ).rejects.toThrow(/Transcription failed \(404\)/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('trimUrl', () => {

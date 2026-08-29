@@ -7,6 +7,7 @@ import {
   type AppSettings,
   type ConnectionConfig,
   type SkillDefinition,
+  type SpeechEngineKind,
   type UpdateStatus
 } from '@shared/types';
 import { describeBackground } from '@shared/background';
@@ -17,7 +18,7 @@ import {
   describeAudioDestination,
   type TranscriptionSupport
 } from '@shared/voice';
-import { getSpeechReader, type SpeechVoiceLike } from '@/lib/speech';
+import { voiceChoices, type SpeechVoiceLike } from '@/lib/speech';
 import { useAppStore } from '@/store/useAppStore';
 import { api } from '@/lib/api';
 import { ConnectionsManager } from '@/components/ConnectionsManager';
@@ -212,13 +213,13 @@ export function VoiceSettings() {
   const [voices, setVoices] = useState<SpeechVoiceLike[]>([]);
   const [synthesisReason, setSynthesisReason] = useState<string | null>(null);
 
-  // The voice list is read once the renderer exists; a platform with no synthesiser simply
-  // reports why instead of failing.
+  // Recomputed when the engine or its connection changes: the two engines offer different
+  // voices, and a neural one can become unusable without the platform changing at all.
   useEffect(() => {
-    const reader = getSpeechReader();
-    setVoices(reader.voices());
-    setSynthesisReason(reader.unavailableReason());
-  }, []);
+    const choices = voiceChoices(settings, connections);
+    setVoices(choices.voices);
+    setSynthesisReason(choices.unavailable);
+  }, [settings, connections]);
 
   const connection = connections.find((item) => item.id === settings?.voiceConnectionId) ?? null;
   const support = checkTranscriptionSupport({
@@ -234,6 +235,9 @@ export function VoiceSettings() {
   return (
     <VoiceSettingsPanel
       speakReplies={settings?.speakRepliesEnabled ?? false}
+      engine={settings?.speechEngine ?? 'system'}
+      speechConnectionId={settings?.speechConnectionId ?? null}
+      speechModel={settings?.speechModel ?? ''}
       voiceUri={settings?.speechVoiceUri ?? null}
       rate={settings?.speechRate ?? SPEECH_RATE.default}
       lang={settings?.speechLang ?? ''}
@@ -257,6 +261,9 @@ export function VoiceSettings() {
  */
 export function VoiceSettingsPanel({
   speakReplies,
+  engine,
+  speechConnectionId,
+  speechModel,
   voiceUri,
   rate,
   lang,
@@ -271,6 +278,9 @@ export function VoiceSettingsPanel({
   onChange
 }: {
   speakReplies: boolean;
+  engine: SpeechEngineKind;
+  speechConnectionId: string | null;
+  speechModel: string;
   voiceUri: string | null;
   rate: number;
   lang: string;
@@ -298,6 +308,67 @@ export function VoiceSettingsPanel({
             </div>
           </div>
         </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="label" htmlFor="speech-engine">
+              Engine
+            </label>
+            <select
+              id="speech-engine"
+              className="field cursor-pointer"
+              value={engine}
+              onChange={(event) =>
+                onChange({ speechEngine: event.currentTarget.value as SpeechEngineKind })
+              }
+            >
+              <option value="system">Platform voices</option>
+              <option value="neural">Neural voice on this machine</option>
+            </select>
+          </div>
+          {engine === 'neural' && (
+            <>
+              <div>
+                <label className="label" htmlFor="speech-connection">
+                  Speech connection
+                </label>
+                <select
+                  id="speech-connection"
+                  className="field cursor-pointer"
+                  value={speechConnectionId ?? ''}
+                  onChange={(event) =>
+                    onChange({ speechConnectionId: event.currentTarget.value || null })
+                  }
+                >
+                  <option value="">None</option>
+                  {connections.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="speech-model">
+                  Speech model
+                </label>
+                <input
+                  id="speech-model"
+                  className="field"
+                  placeholder="kokoro"
+                  value={speechModel}
+                  onChange={(event) => onChange({ speechModel: event.currentTarget.value || null })}
+                />
+              </div>
+            </>
+          )}
+        </div>
+        {engine === 'neural' && (
+          <p className="text-[11px] text-content-faint max-w-sm">
+            A neural voice sends the reply text to the synthesis server, so only a server on this
+            machine is accepted — for example <span className="font-mono">127.0.0.1</span>. Anything
+            else is refused rather than spoken.
+          </p>
+        )}
         {synthesisReason ? (
           <p role="status" className="text-[11px] text-amber-300">
             {synthesisReason}

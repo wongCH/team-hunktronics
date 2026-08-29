@@ -1,12 +1,41 @@
 import { describe, expect, it, vi } from 'vitest';
-import { VOICE_LIMITS } from '@shared/voice';
+import { MAX_SYNTHESIS_CHARS, VOICE_LIMITS } from '@shared/voice';
 import {
   allowMediaPermission,
   boundTranscript,
+  validateSynthesisRequest,
   validateTranscriptionRequest
 } from './transcription';
 
 vi.mock('electron', () => ({}));
+
+describe('synthesis payload validation (US-1502)', () => {
+  it('accepts a passage and a plain voice name', () => {
+    expect(validateSynthesisRequest({ text: '  Hello there.  ', voice: 'af_heart' })).toEqual({
+      text: 'Hello there.',
+      voice: 'af_heart'
+    });
+  });
+
+  it('drops a voice name that is not a plain name, rather than forwarding it', () => {
+    expect(validateSynthesisRequest({ text: 'hi', voice: '"}, "model": "x"' }).voice).toBeNull();
+    expect(validateSynthesisRequest({ text: 'hi', voice: 42 }).voice).toBeNull();
+  });
+
+  it('refuses an empty passage', () => {
+    expect(() => validateSynthesisRequest({ text: '   ', voice: null })).toThrow(/nothing/i);
+  });
+
+  it('refuses a passage past the ceiling instead of posting it whole', () => {
+    const long = 'a'.repeat(MAX_SYNTHESIS_CHARS + 1);
+    expect(() => validateSynthesisRequest({ text: long, voice: null })).toThrow(/too long/i);
+  });
+
+  it('refuses anything that is not an object', () => {
+    expect(() => validateSynthesisRequest('speak')).toThrow(/Invalid speech payload/);
+    expect(() => validateSynthesisRequest(['speak'])).toThrow(/Invalid speech payload/);
+  });
+});
 
 /**
  * Backlog coverage: US-1501 speaking to an agent — the refusal paths.

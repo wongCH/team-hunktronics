@@ -5,7 +5,7 @@ import { AUTONOMY_LEVELS, SKILL_CATALOG, TOOL_CATALOG } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { useAgentStore } from '@/store/useAgentStore';
 import { api } from '@/lib/api';
-import { getSpeechReader, type SpeechVoiceLike } from '@/lib/speech';
+import { voiceChoices, type SpeechVoiceLike } from '@/lib/speech';
 import { AgentRunner } from './AgentRunner';
 import { AgentIconPicker, getAgentIcon } from './AgentIconPicker';
 import { CheckIcon, TrashIcon, XIcon } from './icons';
@@ -76,6 +76,7 @@ export function AgentVoicePicker({
 export function AgentEditor({ agent }: { agent: AgentConfig }) {
   const { saveAgent, restoreAgent, deleteAgent, hydrateAgent, agents } = useAgentStore();
   const connections = useAppStore((s) => s.connections);
+  const settings = useAppStore((s) => s.settings);
 
   const [draft, setDraft] = useState<AgentConfig>(agent);
   const [dirty, setDirty] = useState(false);
@@ -90,11 +91,11 @@ export function AgentEditor({ agent }: { agent: AgentConfig }) {
   const [voiceUnavailable, setVoiceUnavailable] = useState<string | null>(null);
 
   useEffect(() => {
-    // Read once: the installed voice list is a property of the machine, not of this agent.
-    const reader = getSpeechReader();
-    setVoices(reader.voices());
-    setVoiceUnavailable(reader.unavailableReason());
-  }, []);
+    // The list is a property of the machine and its engine, not of this agent.
+    const choices = voiceChoices(settings, connections);
+    setVoices(choices.voices);
+    setVoiceUnavailable(choices.unavailable);
+  }, [settings, connections]);
 
   useEffect(() => {
     setDraft(agent);

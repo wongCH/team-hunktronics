@@ -8,8 +8,10 @@ import {
   PERMISSION_DENIED_MESSAGE,
   RECORDING_TOO_LONG_MESSAGE,
   SilenceWatcher,
+  WAV_SAMPLE_RATE,
   browserLevelHost,
   browserRecorderHost,
+  encodeWav,
   microphoneErrorMessage,
   toBase64,
   type AudioLevelMeter,
@@ -172,6 +174,95 @@ function fakeMeter(): AudioLevelMeter & { current: number; closed: boolean } {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+/**
+ * Backlog coverage: US-1501 — the container actually sent for transcription.
+ *
+ * `MediaRecorder` can only produce compressed containers, and whisper.cpp answers 400 to
+ * Opus. Caught in live QA, not by any earlier test: every unit test passed while dictation
+ * failed on every real turn.
+ */
+describe('WAV conversion before sending (US-1501)', () => {
+  const silence = (frames: number): Uint8Array =>
+    encodeWav(new Float32Array(frames), WAV_SAMPLE_RATE);
+
+  it('writes a header a transcription server can parse', () => {
+    const wav = encodeWav(Float32Array.from([0, 1, -1, 0.5]), WAV_SAMPLE_RATE);
+    const text = (at: number): string => String.fromCharCode(...wav.subarray(at, at + 4));
+    const view = new DataView(wav.buffer);
+    expect(text(0)).toBe('RIFF');
+    expect(text(8)).toBe('WAVE');
+    expect(text(12)).toBe('fmt ');
+    expect(text(36)).toBe('data');
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(WAV_SAMPLE_RATE);
+    expect(view.getUint16(34, true)).toBe(16); // bits per sample
+    expect(view.getUint32(4, true)).toBe(wav.byteLength - 8);
+    expect(view.getUint32(40, true)).toBe(4 * 2);
+    // Full scale must not wrap round to the opposite sign.
+    expect(view.getInt16(44 + 2, true)).toBe(0x7fff);
+    expect(view.getInt16(44 + 4, true)).toBe(-0x7fff);
+  });
+
+  it('clamps samples outside the representable range', () => {
+    const wav = encodeWav(Float32Array.from([9, -9]), WAV_SAMPLE_RATE);
+    const view = new DataView(wav.buffer);
+    expect(view.getInt16(44, true)).toBe(0x7fff);
+    expect(view.getInt16(46, true)).toBe(-0x7fff);
+  });
+
+  it('sends WAV rather than the recorded Opus when the platform can convert', async () => {
+    const recorder = new FakeRecorder();
+    const converted = silence(160);
+    const capture = new MicrophoneCapture({
+      ...fakeHost(recorder, fakeStream()),
+      toWav: async () => converted
+    });
+    await capture.start();
+    recorder.ondataavailable?.({ data: { size: 4, arrayBuffer: async () => new ArrayBuffer(4) } });
+    await Promise.resolve();
+    const audio = await capture.stop();
+    expect(audio?.mediaType).toBe('audio/wav');
+    expect(audio?.byteLength).toBe(converted.byteLength);
+  });
+
+  it('keeps the original container when the platform cannot convert', async () => {
+    const recorder = new FakeRecorder();
+    const capture = new MicrophoneCapture({
+      ...fakeHost(recorder, fakeStream()),
+      toWav: async () => null
+    });
+    await capture.start();
+    recorder.ondataavailable?.({ data: { size: 4, arrayBuffer: async () => new ArrayBuffer(4) } });
+    await Promise.resolve();
+    expect((await capture.stop())?.mediaType).toBe('audio/webm');
+  });
+
+  it('keeps the original container when conversion throws', async () => {
+    const recorder = new FakeRecorder();
+    const capture = new MicrophoneCapture({
+      ...fakeHost(recorder, fakeStream()),
+      toWav: () => Promise.reject(new Error('no decoder'))
+    });
+    await capture.start();
+    recorder.ondataavailable?.({ data: { size: 4, arrayBuffer: async () => new ArrayBuffer(4) } });
+    await Promise.resolve();
+    expect((await capture.stop())?.mediaType).toBe('audio/webm');
+  });
+
+  it('refuses a conversion that would breach the byte ceiling', async () => {
+    const recorder = new FakeRecorder();
+    const capture = new MicrophoneCapture({
+      ...fakeHost(recorder, fakeStream()),
+      toWav: async () => new Uint8Array(VOICE_LIMITS.maxAudioBytes + 1)
+    });
+    await capture.start();
+    recorder.ondataavailable?.({ data: { size: 4, arrayBuffer: async () => new ArrayBuffer(4) } });
+    await Promise.resolve();
+    expect((await capture.stop())?.mediaType).toBe('audio/webm');
+  });
 });
 
 describe('hands-free capture wiring (US-1503)', () => {

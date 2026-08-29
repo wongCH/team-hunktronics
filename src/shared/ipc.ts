@@ -96,6 +96,8 @@ export const IPC = {
   localDataQuery: 'localData:query',
   /** Turns one recorded dictation turn into redacted text (US-1501). */
   voiceTranscribe: 'voice:transcribe',
+  /** Turns one passage of a reply into audio on an on-device synthesiser (US-1502). */
+  voiceSpeak: 'voice:speak',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   updatesStatus: 'updates:status',

@@ -52,6 +52,12 @@ export interface TranscriptionAudio {
   bytes: Uint8Array;
 }
 
+/** One synthesised passage returned by a provider (US-1502). */
+export interface SynthesizedAudio {
+  mediaType: string;
+  bytes: Uint8Array;
+}
+
 export interface Provider {
   readonly type: ProviderType;
   /** True when `streamChat` can advertise `options.tools` through the provider's own API. */
@@ -68,6 +74,18 @@ export interface Provider {
     audio: TranscriptionAudio,
     signal: AbortSignal
   ): Promise<string>;
+  /**
+   * Turns text into speech. Optional for the same reason as {@link Provider.transcribe}:
+   * a provider with no synthesis endpoint does not implement it, and the caller refuses
+   * rather than posting reply text somewhere that cannot use it.
+   */
+  synthesize?(
+    ctx: ProviderContext,
+    model: string,
+    text: string,
+    voice: string | null,
+    signal: AbortSignal
+  ): Promise<SynthesizedAudio>;
   streamChat(
     ctx: ProviderContext,
     model: string,

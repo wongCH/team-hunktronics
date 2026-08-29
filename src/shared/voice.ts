@@ -8,7 +8,7 @@
 //
 // Nothing here touches an audio byte, a microphone, or the network: it is pure text and
 // pure decisions, and every decision is default-deny.
-import type { ProviderType } from './types';
+import type { ProviderType, SpeechEngineKind } from './types';
 import { PROVIDER_META } from './types';
 
 /** Bounds on one dictation turn. A recording is transient working data, never a record. */
@@ -174,8 +174,8 @@ export function providerCanTranscribe(providerType: ProviderType | null | undefi
   return !!providerType && TRANSCRIBING_PROVIDERS.includes(providerType);
 }
 
-/** Resolves the base URL audio would actually be posted to, defaults included. */
-export function transcriptionEndpoint(
+/** Resolves the base URL a request would actually be posted to, defaults included. */
+export function providerEndpoint(
   providerType: ProviderType | null | undefined,
   baseUrl: string | null | undefined
 ): string {
@@ -231,7 +231,7 @@ export function checkTranscriptionSupport(input: {
   model?: string | null;
   allowRemoteAudio: boolean;
 }): TranscriptionSupport {
-  const endpoint = transcriptionEndpoint(input.providerType, input.baseUrl);
+  const endpoint = providerEndpoint(input.providerType, input.baseUrl);
   const host = endpoint ? endpointHost(endpoint) : '';
   const onDevice = !!endpoint && isLoopbackEndpoint(endpoint);
   const deny = (message: string): TranscriptionSupport => ({
@@ -286,6 +286,107 @@ export function describeAudioDestination(support: TranscriptionSupport): string 
   return support.onDevice
     ? `Audio stays on this machine (${support.host}).`
     : `Audio leaves this machine and is uploaded to ${support.host}.`;
+}
+
+// ---------------------------------------------------------------------------
+// Neural synthesis (US-1502)
+// ---------------------------------------------------------------------------
+
+/** Longest passage handed to a synthesis endpoint in one request. */
+export const MAX_SYNTHESIS_CHARS = 2_000;
+/** Hard ceiling on audio accepted back from a synthesis endpoint. */
+export const MAX_SYNTHESIS_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Voices published by the Kokoro/OpenAI-shaped `/audio/speech` servers this points at.
+ *
+ * A fixed list rather than a lookup because these endpoints have no voice-listing API, and
+ * an empty picker would make the feature look broken. A voice not on the list can still be
+ * typed in and is passed through untouched.
+ */
+export const NEURAL_VOICES: readonly { id: string; name: string; lang: string }[] = [
+  { id: 'af_heart', name: 'Heart', lang: 'en-US' },
+  { id: 'af_bella', name: 'Bella', lang: 'en-US' },
+  { id: 'af_nicole', name: 'Nicole', lang: 'en-US' },
+  { id: 'am_michael', name: 'Michael', lang: 'en-US' },
+  { id: 'am_fenrir', name: 'Fenrir', lang: 'en-US' },
+  { id: 'bf_emma', name: 'Emma', lang: 'en-GB' },
+  { id: 'bf_isabella', name: 'Isabella', lang: 'en-GB' },
+  { id: 'bm_george', name: 'George', lang: 'en-GB' },
+  { id: 'bm_daniel', name: 'Daniel', lang: 'en-GB' }
+];
+
+/**
+ * Provider types whose HTTP surface exposes an OpenAI-shaped `/audio/speech` endpoint.
+ * Same set as transcription: they are all served by the one OpenAI-compatible client, and
+ * they are how a user points this at a synthesis server running on their own machine.
+ */
+const SYNTHESIZING_PROVIDERS: readonly ProviderType[] = TRANSCRIBING_PROVIDERS;
+
+export function providerCanSynthesize(providerType: ProviderType | null | undefined): boolean {
+  return !!providerType && SYNTHESIZING_PROVIDERS.includes(providerType);
+}
+
+export interface SynthesisSupport {
+  ok: boolean;
+  endpoint: string;
+  host: string;
+  /** Actionable reason, or a statement of where the text goes when `ok`. */
+  message: string;
+}
+
+/**
+ * Default-deny decision for neural synthesis (US-1502).
+ *
+ * The loopback requirement is the point of this function, not an incidental check.
+ * Synthesis sends the assistant's reply TEXT to the endpoint, and a reply can contain
+ * anything the conversation contained, so an endpoint that is not demonstrably this
+ * machine is refused outright — there is no consent that unlocks it here.
+ */
+export function checkSynthesisSupport(input: {
+  engine: SpeechEngineKind;
+  providerType?: ProviderType | null;
+  connectionName?: string | null;
+  baseUrl?: string | null;
+  model?: string | null;
+}): SynthesisSupport {
+  const endpoint = providerEndpoint(input.providerType, input.baseUrl);
+  const host = endpoint ? endpointHost(endpoint) : '';
+  const deny = (message: string): SynthesisSupport => ({ ok: false, endpoint, host, message });
+
+  if (input.engine !== 'neural') {
+    return deny(
+      'Replies are read by the platform voice. Choose a neural voice in Settings → Voice.'
+    );
+  }
+  if (!input.providerType) {
+    return deny('Choose a speech connection in Settings → Voice before using a neural voice.');
+  }
+  if (!providerCanSynthesize(input.providerType)) {
+    const label = input.connectionName?.trim() || PROVIDER_META[input.providerType].name;
+    return deny(
+      `${label} cannot turn text into speech. Choose an OpenAI-compatible connection pointing at a synthesis server on this machine.`
+    );
+  }
+  if (!input.model || !input.model.trim()) {
+    return deny('Set a speech model in Settings → Voice (for example kokoro) before speaking.');
+  }
+  if (!endpoint) {
+    return deny(
+      'The speech connection has no address. Set its base URL in Settings → Connections.'
+    );
+  }
+  if (!isLoopbackEndpoint(endpoint)) {
+    return deny(
+      `${host} is not on this machine, so it is refused: reading a reply aloud would send the reply text there. Point the speech connection at a synthesis server on this machine.`
+    );
+  }
+  return {
+    ok: true,
+    endpoint,
+    host,
+    message: `Replies are spoken by ${host} on this machine; the text is sent nowhere else.`
+  };
 }
 
 // ---------------------------------------------------------------------------

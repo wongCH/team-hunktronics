@@ -8,6 +8,7 @@ import type {
   McpToolCallResult
 } from '@shared/types';
 import { isOfficialWorkIqServer, isWorkIqReadOnlyTool } from '@shared/jenniferHeartbeat';
+import { isMsxReadOnlyTool, isOfficialMsxServer } from '@shared/msxCrm';
 import { parseTokens } from './mcpOAuth';
 
 const CLIENT_INFO = { name: 'agent-control-panel', version: '0.1.0' };
@@ -120,6 +121,43 @@ export async function readBoundedText(
     await reader.cancel().catch(() => undefined);
   }
   return out + decoder.decode();
+}
+
+/** The binary twin of {@link readBoundedText}, for endpoints that answer with audio. */
+export async function readBoundedBytes(response: Response, max: number): Promise<Uint8Array> {
+  const body = response.body;
+  const fail = (): never => {
+    throw new Error(
+      `The server sent more than ${Math.round(max / 1000)}kB in one response; the reply was discarded.`
+    );
+  };
+  if (!body || typeof body.getReader !== 'function') {
+    // Test doubles and 204-style responses expose no stream; the buffer is already resolved.
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    return buffer.byteLength > max ? fail() : buffer;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      bytes += value.byteLength;
+      if (bytes > max) fail();
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const out = new Uint8Array(bytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 /**
@@ -294,8 +332,8 @@ function normalizeTools(result: Record<string, unknown> | undefined): RawTool[] 
  * `annotations.readOnlyHint` is chosen by the remote server, so honouring it by default
  * would let a hostile server declare a destructive tool read-only and skip the approval
  * gate. It is therefore only consulted when the user explicitly opted that server in with
- * `trustAnnotations`. Everything else falls back to the built-in allow-list for the
- * official Work IQ server, and unknown tools stay side-effecting.
+ * `trustAnnotations`. Everything else falls back to the built-in allow-lists for the
+ * official Work IQ and MSX CRM servers, and unknown tools stay side-effecting.
  */
 export function mcpToolReadOnly(
   server: McpServer,
@@ -303,6 +341,7 @@ export function mcpToolReadOnly(
   advertised?: boolean
 ): boolean {
   if (isOfficialWorkIqServer(server) && isWorkIqReadOnlyTool(toolName)) return true;
+  if (isOfficialMsxServer(server) && isMsxReadOnlyTool(toolName)) return true;
   if (server.trustAnnotations === true && advertised !== undefined) return advertised;
   return false;
 }

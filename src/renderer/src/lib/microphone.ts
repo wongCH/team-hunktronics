@@ -37,6 +37,17 @@ export interface RecorderHost {
   /** Chooses a container this platform can record, or null when none is supported. */
   preferredType(): VoiceAudioType | null;
   createRecorder(stream: MediaStreamLike, mediaType: VoiceAudioType): MediaRecorderLike;
+  /**
+   * Re-encodes a finished turn as 16 kHz mono WAV, or returns null when the platform
+   * cannot decode it.
+   *
+   * `MediaRecorder` only produces compressed containers, and the local transcription
+   * servers people actually run — whisper.cpp above all — reject Opus outright. Converting
+   * here, where a decoder already exists, is what makes dictation work against them; the
+   * caller keeps the original container when this returns null, so an endpoint that does
+   * accept Opus is unaffected.
+   */
+  toWav?(bytes: Uint8Array, mediaType: VoiceAudioType): Promise<Uint8Array | null>;
 }
 
 export const NO_MICROPHONE_API_MESSAGE =
@@ -78,6 +89,43 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** Sample rate every Whisper build works in. Converting here keeps the payload small too. */
+export const WAV_SAMPLE_RATE = 16_000;
+
+/**
+ * 16-bit PCM mono WAV around already-decoded samples.
+ *
+ * Pure, so the header every transcription server parses is pinned by a test rather than
+ * trusted to a browser API that is not available in one.
+ */
+export function encodeWav(samples: Float32Array, sampleRate: number): Uint8Array {
+  const bytes = new Uint8Array(44 + samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  const tag = (offset: number, text: string): void => {
+    for (let index = 0; index < text.length; index += 1) {
+      view.setUint8(offset + index, text.charCodeAt(index));
+    }
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  for (let index = 0; index < samples.length; index += 1) {
+    const clamped = Math.max(-1, Math.min(1, samples[index]));
+    view.setInt16(44 + index * 2, Math.round(clamped * 0x7fff), true);
+  }
+  return bytes;
+}
+
 /**
  * The renderer's real recorder, or `null` when the platform has none — returning `null`
  * rather than throwing is what lets push-to-talk degrade to plain typing.
@@ -90,6 +138,27 @@ export function browserRecorderHost(): RecorderHost | null {
     MediaRecorder?: {
       new (stream: MediaStreamLike, options: { mimeType: string }): MediaRecorderLike;
       isTypeSupported?: (type: string) => boolean;
+    };
+    AudioContext?: new () => {
+      decodeAudioData(buffer: ArrayBuffer): Promise<{
+        duration: number;
+        numberOfChannels: number;
+        sampleRate: number;
+      }>;
+      close(): Promise<void>;
+    };
+    OfflineAudioContext?: new (
+      channels: number,
+      length: number,
+      sampleRate: number
+    ) => {
+      destination: unknown;
+      createBufferSource(): {
+        buffer: unknown;
+        connect(destination: unknown): void;
+        start(): void;
+      };
+      startRendering(): Promise<{ getChannelData(channel: number): Float32Array }>;
     };
   };
   const getUserMedia = scope.navigator?.mediaDevices?.getUserMedia;
@@ -110,7 +179,35 @@ export function browserRecorderHost(): RecorderHost | null {
       }
       return null;
     },
-    createRecorder: (stream, mediaType) => new Recorder(stream, { mimeType: mediaType })
+    createRecorder: (stream, mediaType) => new Recorder(stream, { mimeType: mediaType }),
+    toWav: async (bytes) => {
+      const Ctx = scope.AudioContext;
+      const Offline = scope.OfflineAudioContext;
+      if (typeof Ctx !== 'function' || typeof Offline !== 'function') return null;
+      const decoder = new Ctx();
+      try {
+        // `slice` copies out of the pooled buffer: `decodeAudioData` detaches what it is given.
+        const decoded = await decoder.decodeAudioData(
+          bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+        );
+        const frames = Math.ceil(decoded.duration * WAV_SAMPLE_RATE);
+        if (!frames) return null;
+        // Rendering offline is what downmixes to mono and resamples to 16 kHz, using the
+        // platform's own resampler rather than a hand-rolled one.
+        const offline = new Offline(1, frames, WAV_SAMPLE_RATE);
+        const source = offline.createBufferSource();
+        source.buffer = decoded;
+        source.connect(offline.destination);
+        source.start();
+        const rendered = await offline.startRendering();
+        return encodeWav(rendered.getChannelData(0), WAV_SAMPLE_RATE);
+      } catch {
+        // An undecodable container is not a failure: the caller sends the original instead.
+        return null;
+      } finally {
+        void decoder.close().catch(() => undefined);
+      }
+    }
   };
 }
 
@@ -408,6 +505,12 @@ export class MicrophoneCapture {
       offset += chunk.byteLength;
     }
     chunks.length = 0;
+    const wav = await this.host?.toWav?.(merged, mediaType).catch(() => null);
+    // Only swap in the WAV if it still fits: the ceiling is a hard limit on what is sent,
+    // not on what was recorded.
+    if (wav?.byteLength && wav.byteLength <= VOICE_LIMITS.maxAudioBytes) {
+      return { mediaType: 'audio/wav', data: toBase64(wav), byteLength: wav.byteLength };
+    }
     return { mediaType, data: toBase64(merged), byteLength: bytes };
   }
 
