@@ -31,8 +31,9 @@ Built with Electron, electron-vite, React, Tailwind CSS, Zustand, and TypeScript
   call.
 - **Conversation export** to Markdown or JSON through the system save dialog, with
   secrets redacted in both formats.
-- **Image attachments** for vision-capable models, encoded per provider, with the
-  offer withheld when the selected model has no vision path.
+- **Attachments** for images and text documents. Vision-capable models receive images
+  encoded per provider, while UTF-8 text files are sanitized and quoted as untrusted
+  content. Document files are limited to 1 MB each, five per message and 2 MB in total.
 - **Tool calling** through each provider's native function-calling API, with MCP
   servers and an approval gate on anything not declared read-only.
 - **Voice, off by default** — dictation into the composer, replies spoken by local
