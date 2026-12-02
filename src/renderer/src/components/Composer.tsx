@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { SVGProps } from 'react';
 import clsx from 'clsx';
-import type { ChatImage, PromptPreset } from '@shared/types';
-import { IMAGE_LIMITS } from '@shared/types';
+import type { PromptPreset } from '@shared/types';
+import { FILE_LIMITS, IMAGE_LIMITS } from '@shared/types';
 import { checkVisionSupport } from '@shared/vision';
 import {
   HANDS_FREE,
@@ -21,7 +22,7 @@ import {
   browserLevelHost,
   browserRecorderHost
 } from '@/lib/microphone';
-import { ActivityIcon, ImageIcon, MicIcon, SendIcon, StopIcon, XIcon } from './icons';
+import { ActivityIcon, ImageIcon, MicIcon, PaperclipIcon, SendIcon, StopIcon, XIcon } from './icons';
 
 /** How often the hands-free loop re-reads whether a tool is waiting on the user. */
 const APPROVAL_POLL_MS = 2_000;
@@ -37,7 +38,7 @@ function formatBytes(byteLength: number): string {
  * Staged attachments, each removable before the message is sent (US-801).
  *
  * The name is a display string the main process already stripped and bounded, and it is
- * rendered as a text node — an image file name is attacker-chosen, so it never becomes
+ * rendered as a text node — an attachment file name is attacker-chosen, so it never becomes
  * markup and never becomes a path.
  *
  * Exported so the rendering-safety test can pin that escaping directly.
@@ -45,28 +46,32 @@ function formatBytes(byteLength: number): string {
 export function AttachmentList({
   attachments,
   onRemove,
-  disabled = false
+  disabled = false,
+  icon: Icon = ImageIcon,
+  testId = 'composer-attachments'
 }: {
-  attachments: ChatImage[];
+  attachments: Array<{ name: string; byteLength: number }>;
   onRemove: (index: number) => void;
   disabled?: boolean;
+  icon?: (props: SVGProps<SVGSVGElement>) => JSX.Element;
+  testId?: string;
 }) {
   if (!attachments.length) return null;
   return (
-    <ul className="flex flex-wrap gap-1.5 px-1 pb-1.5" data-testid="composer-attachments">
-      {attachments.map((image, index) => (
+    <ul className="flex flex-wrap gap-1.5 px-1 pb-1.5" data-testid={testId}>
+      {attachments.map((attachment, index) => (
         <li
-          key={`${image.name}::${index}`}
+          key={`${attachment.name}::${index}`}
           className="flex items-center gap-1.5 rounded-lg border border-border bg-white/[0.03] px-2 py-1 text-[11px] text-content-muted"
         >
-          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="max-w-[14rem] truncate">{image.name}</span>
-          <span className="text-content-faint">{formatBytes(image.byteLength)}</span>
+          <Icon className="h-3.5 w-3.5 shrink-0" />
+          <span className="max-w-[14rem] truncate">{attachment.name}</span>
+          <span className="text-content-faint">{formatBytes(attachment.byteLength)}</span>
           <button
             type="button"
             className="btn-ghost !p-0.5"
-            title={`Remove ${image.name}`}
-            aria-label={`Remove ${image.name}`}
+            title={`Remove ${attachment.name}`}
+            aria-label={`Remove ${attachment.name}`}
             disabled={disabled}
             onClick={() => onRemove(index)}
           >
@@ -299,9 +304,12 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const conversations = useChatStore((s) => s.conversations);
   const setPreset = useChatStore((s) => s.setPreset);
   const attachments = useChatStore((s) => s.attachments);
+  const fileAttachments = useChatStore((s) => s.fileAttachments);
   const attachmentError = useChatStore((s) => s.attachmentError);
   const attachImages = useChatStore((s) => s.attachImages);
+  const attachFiles = useChatStore((s) => s.attachFiles);
   const removeAttachment = useChatStore((s) => s.removeAttachment);
+  const removeFileAttachment = useChatStore((s) => s.removeFileAttachment);
   const settings = useAppStore((s) => s.settings);
   const presets = useAppStore((s) => s.presets);
   const connections = useAppStore((s) => s.connections);
@@ -338,6 +346,14 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     : attachmentsFull
       ? `Attach at most ${IMAGE_LIMITS.maxPerMessage} images to one message.`
       : `Attach an image (PNG, JPEG, GIF or WebP, up to ${formatBytes(IMAGE_LIMITS.maxBytes)} each).`;
+
+  // Documents carry no provider requirement: their text is quoted into the turn, so the
+  // control is offered in every chat and on every model.
+  const filesFull = fileAttachments.length >= FILE_LIMITS.maxPerMessage;
+  const canAttachFile = ready && !isStreaming && !filesFull;
+  const fileHint = filesFull
+    ? `Attach at most ${FILE_LIMITS.maxPerMessage} files to one message.`
+    : `Attach a text or code file (up to ${formatBytes(FILE_LIMITS.maxBytes)} each).`;
 
   useEffect(() => {
     void initAgents();
@@ -607,7 +623,25 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             onRemove={removeAttachment}
             disabled={isStreaming}
           />
+          <AttachmentList
+            attachments={fileAttachments}
+            onRemove={removeFileAttachment}
+            disabled={isStreaming}
+            icon={PaperclipIcon}
+            testId="composer-file-attachments"
+          />
           <div className="flex items-end gap-2">
+            <button
+              type="button"
+              className="btn-ghost !p-2"
+              title={fileHint}
+              aria-label="Attach file"
+              aria-describedby="acp-attach-file-hint"
+              disabled={!canAttachFile}
+              onClick={() => void attachFiles()}
+            >
+              <PaperclipIcon className="w-4 h-4" />
+            </button>
             <button
               type="button"
               className="btn-ghost !p-2"
@@ -696,6 +730,9 @@ export function Composer({ compact = false }: { compact?: boolean }) {
         />
         <span id="acp-attach-hint" className="sr-only">
           {attachHint}
+        </span>
+        <span id="acp-attach-file-hint" className="sr-only">
+          {fileHint}
         </span>
         {!compact && (
           <div className="text-[11px] text-content-faint mt-1.5 px-1">

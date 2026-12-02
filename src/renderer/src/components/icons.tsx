@@ -43,6 +43,12 @@ export const StopIcon = (p: IconProps) => (
   </svg>
 );
 
+export const PaperclipIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7.5-7.5" />
+  </svg>
+);
+
 export const MicIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="9" y="2" width="6" height="12" rx="3" />

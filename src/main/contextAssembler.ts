@@ -1,6 +1,7 @@
-import type { ChatImage, ChatMessage, ContextItemKind } from '@shared/types';
+import type { ChatFile, ChatImage, ChatMessage, ContextItemKind } from '@shared/types';
 import { MIN_CONTEXT_WINDOW } from '@shared/types';
 import { completionReserveFor } from './modelBudgets';
+import { renderFileAttachments } from './fileAttachments';
 import { estimateImageTokens } from './imageAttachments';
 
 export interface ContextAssemblyInput {
@@ -37,6 +38,12 @@ export interface ContextAssemblyInput {
    * never silently overflow the window: it either fits or the run fails closed.
    */
   images?: ChatImage[];
+  /**
+   * Documents attached to the current turn. Their text is quoted into the user's own turn
+   * as untrusted data, so it competes for the same budget as anything else the user typed:
+   * an oversized attachment fails the run closed rather than silently truncating.
+   */
+  files?: ChatFile[];
   contextWindow?: number;
   completionReserve?: number;
 }
@@ -172,9 +179,10 @@ export function assembleContext(input: ContextAssemblyInput): ContextAssemblyRes
   if (input.presetPrompt?.trim()) {
     addFixed('preset', 'preset', input.presetPrompt.trim(), 'user');
   }
+  const attachedFiles = renderFileAttachments(input.files ?? []);
   const current: ChatMessage = {
     role: 'user',
-    content: input.userContent.trim(),
+    content: [input.userContent.trim(), attachedFiles].filter(Boolean).join('\n\n'),
     ...(input.images?.length ? { images: input.images } : {})
   };
   const currentItem: ContextItem = { id: 'input', kind: 'input', tokens: messageTokens(current) };

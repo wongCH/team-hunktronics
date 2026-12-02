@@ -9,6 +9,7 @@ import type {
   AgentTask,
   ApiTrace,
   AppSettings,
+  ChatFile,
   ChatImage,
   ChatRequest,
   ConnectionConfig,
@@ -40,7 +41,7 @@ import type {
   VoiceSpeech,
   VoiceTranscript
 } from '@shared/types';
-import { AGENT_ICONS, IMAGE_LIMITS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
+import { AGENT_ICONS, FILE_LIMITS, IMAGE_LIMITS, PROVIDER_META, SKILL_CATALOG } from '@shared/types';
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '@shared/types';
 import { IPC } from '@shared/ipc';
 import type { DeviceFlowResult } from '@shared/ipc';
@@ -69,6 +70,7 @@ import {
 } from './mcpService';
 import { authorizeMcpServer, serializeTokens } from './mcpOAuth';
 import { ToolPolicyBroker } from './toolPolicy';
+import { normalizeFiles, readFileAttachment } from './fileAttachments';
 import { normalizeImages, readImageAttachment } from './imageAttachments';
 import {
   boundTranscript,
@@ -359,13 +361,15 @@ export function registerIpc({
     // Attachments are re-derived from their bytes here: the renderer's claimed media type,
     // size, and name are all discarded (US-801).
     const images = normalizeImages(command.images);
+    const files = normalizeFiles(command.files);
     return {
       conversationId,
       userContent,
       idempotencyKey,
       agentId,
       toolMode,
-      images: images.length ? images : undefined
+      images: images.length ? images : undefined,
+      files: files.length ? files : undefined
     };
   }
 
@@ -1958,21 +1962,17 @@ export function registerIpc({
    * so the per-message cap is enforced here rather than trusted from the UI. A path is
    * never accepted: it always comes from the Electron dialog the user just answered.
    */
-  function validateAttachedCount(input: unknown): number {
+  function validateAttachedCount(input: unknown, max: number): number {
     if (input === undefined || input === null) return 0;
-    if (
-      typeof input !== 'number' ||
-      !Number.isInteger(input) ||
-      input < 0 ||
-      input > IMAGE_LIMITS.maxPerMessage
-    ) {
+    if (typeof input !== 'number' || !Number.isInteger(input) || input < 0 || input > max) {
       throw new Error('Invalid attachment count.');
     }
     return input;
   }
 
   ipcMain.handle(IPC.imagesAttach, async (_e, attached: unknown): Promise<ChatImage[]> => {
-    const remaining = IMAGE_LIMITS.maxPerMessage - validateAttachedCount(attached);
+    const remaining =
+      IMAGE_LIMITS.maxPerMessage - validateAttachedCount(attached, IMAGE_LIMITS.maxPerMessage);
     if (remaining <= 0) {
       throw new Error(`Attach at most ${IMAGE_LIMITS.maxPerMessage} images to one message.`);
     }
@@ -1998,6 +1998,80 @@ export function registerIpc({
     // Run the same normalisation the run command uses, so the per-request byte ceiling is
     // enforced by one implementation instead of two.
     return normalizeImages(read);
+  });
+
+  // ---- Document attachments ----
+  /**
+   * Same shape as the image dialog, and the same rule: the renderer may only say how many
+   * files it already holds, never a path. The extension filter is a convenience; whether a
+   * file is text at all is decided by decoding it in `readFileAttachment`.
+   */
+  ipcMain.handle(IPC.filesAttach, async (_e, attached: unknown): Promise<ChatFile[]> => {
+    const remaining =
+      FILE_LIMITS.maxPerMessage - validateAttachedCount(attached, FILE_LIMITS.maxPerMessage);
+    if (remaining <= 0) {
+      throw new Error(`Attach at most ${FILE_LIMITS.maxPerMessage} files to one message.`);
+    }
+    const options: OpenDialogOptions = {
+      title: 'Attach files',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: 'Text and code',
+          extensions: [
+            'txt',
+            'md',
+            'markdown',
+            'rst',
+            'log',
+            'csv',
+            'tsv',
+            'json',
+            'jsonl',
+            'yaml',
+            'yml',
+            'toml',
+            'ini',
+            'xml',
+            'html',
+            'css',
+            'js',
+            'jsx',
+            'ts',
+            'tsx',
+            'py',
+            'rb',
+            'go',
+            'rs',
+            'java',
+            'kt',
+            'swift',
+            'c',
+            'h',
+            'cpp',
+            'cs',
+            'php',
+            'sh',
+            'sql'
+          ]
+        },
+        { name: 'All files', extensions: ['*'] }
+      ]
+    };
+    const window = getWindow();
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths.length) return [];
+    if (result.filePaths.length > remaining) {
+      throw new Error(`Attach at most ${FILE_LIMITS.maxPerMessage} files to one message.`);
+    }
+    const read: ChatFile[] = [];
+    for (const filePath of result.filePaths) {
+      read.push(await readFileAttachment(filePath));
+    }
+    // Same normalisation the run command uses, so the per-request ceiling has one owner.
+    return normalizeFiles(read);
   });
 
   // ---- Spoken input (US-1501) ----

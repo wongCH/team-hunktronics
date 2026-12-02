@@ -20,6 +20,7 @@ export const IPC = {
   secretsHas: 'secrets:has',
   modelsList: 'models:list',
   imagesAttach: 'images:attach',
+  filesAttach: 'files:attach',
   chatSend: 'chat:send',
   chatCancel: 'chat:cancel',
   chatChunk: 'chat:chunk',

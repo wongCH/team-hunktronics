@@ -17,6 +17,7 @@ import type {
   AgentPipeline,
   ApiTrace,
   AppSettings,
+  ChatFile,
   ChatImage,
   ChatRequest,
   ConnectionConfig,
@@ -117,6 +118,15 @@ const api = {
      */
     attach: (attached: number): Promise<ChatImage[]> =>
       ipcRenderer.invoke(IPC.imagesAttach, attached)
+  },
+  files: {
+    /**
+     * Opens the OS file dialog and returns sanitized document attachments. The renderer
+     * never supplies a path; `attached` only tells the main process how many files the
+     * composer already holds so it can enforce the per-message cap.
+     */
+    attach: (attached: number): Promise<ChatFile[]> =>
+      ipcRenderer.invoke(IPC.filesAttach, attached)
   },
   voice: {
     /**

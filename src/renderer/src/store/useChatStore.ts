@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 import type {
   AppSettings,
+  ChatFile,
   ChatImage,
   ChatMessage,
   Conversation,
   ToolCallEvent
 } from '@shared/types';
-import { IMAGE_LIMITS } from '@shared/types';
+import { FILE_LIMITS, IMAGE_LIMITS } from '@shared/types';
 import { SPEECH_RATE } from '@shared/voice';
 import { api } from '@/lib/api';
 import { getReplySpeaker, selectSpeechEngine, type SpeakOptions } from '@/lib/speech';
@@ -62,6 +63,11 @@ export function toAttachmentSummary(image: ChatImage): ChatImage {
   return { ...image, data: '' };
 }
 
+/** Drops a document's text once a run has taken it; the transcript only shows name and size. */
+export function toFileSummary(file: ChatFile): ChatFile {
+  return { ...file, text: '' };
+}
+
 /**
  * Re-applies locally known attachment summaries after the authoritative conversation list
  * is re-read from the main process. Image bytes are deliberately never persisted, so the
@@ -74,13 +80,19 @@ export function preserveAttachments(
 ): Conversation[] {
   return next.map((conversation) => {
     const before = previous.find((item) => item.id === conversation.id);
-    if (!before?.messages.some((message) => message.images?.length)) return conversation;
+    if (!before?.messages.some((message) => message.images?.length || message.files?.length)) {
+      return conversation;
+    }
     return {
       ...conversation,
       messages: conversation.messages.map((message, index) => {
         const images = before.messages[index]?.images;
-        if (!images?.length || message.images?.length) return message;
-        return { ...message, images };
+        const files = before.messages[index]?.files;
+        const restored = {
+          ...(images?.length && !message.images?.length ? { images } : {}),
+          ...(files?.length && !message.files?.length ? { files } : {})
+        };
+        return Object.keys(restored).length ? { ...message, ...restored } : message;
       })
     };
   });
@@ -138,6 +150,13 @@ interface ChatState {
    * never holds a filesystem path.
    */
   attachments: ChatImage[];
+  /**
+   * Documents staged for the next turn. Like images, every entry was produced by the main
+   * process from a file the user chose in the Electron dialog; the renderer never reads a
+   * file and never holds a filesystem path. Unlike images these need no vision support, so
+   * they are offered in every chat.
+   */
+  fileAttachments: ChatFile[];
   /** Bounded reason the last attachment attempt failed, shown next to the composer. */
   attachmentError: string | null;
   /**
@@ -162,8 +181,12 @@ interface ChatState {
   setPreset: (presetId: string | null) => Promise<void>;
   /** Opens the main-process file dialog and stages whatever it returns (US-801). */
   attachImages: () => Promise<void>;
+  /** Opens the main-process file dialog and stages the documents it returns. */
+  attachFiles: () => Promise<void>;
   /** Removes one staged attachment before the message is sent. */
   removeAttachment: (index: number) => void;
+  /** Removes one staged document before the message is sent. */
+  removeFileAttachment: (index: number) => void;
   clearAttachments: () => void;
   sendMessage: (text: string) => Promise<void>;
   stop: () => void;
@@ -211,6 +234,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamConversationId: null,
   toolActivity: {},
   attachments: [],
+  fileAttachments: [],
   attachmentError: null,
   speakingKey: null,
   speechNotice: null,
@@ -479,7 +503,35 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
-  clearAttachments: () => set({ attachments: [], attachmentError: null }),
+  attachFiles: async () => {
+    const { fileAttachments, isStreaming } = get();
+    if (isStreaming) return;
+    if (fileAttachments.length >= FILE_LIMITS.maxPerMessage) {
+      set({ attachmentError: `Attach at most ${FILE_LIMITS.maxPerMessage} files to one message.` });
+      return;
+    }
+    try {
+      // The main process owns the dialog, the text check and the size caps; the renderer
+      // only says how many files are already staged.
+      const picked = await api.files.attach(fileAttachments.length);
+      if (!picked.length) return;
+      set((state) => ({
+        fileAttachments: [...state.fileAttachments, ...picked].slice(0, FILE_LIMITS.maxPerMessage),
+        attachmentError: null
+      }));
+    } catch (reason) {
+      set({ attachmentError: boundedMessage(reason) });
+    }
+  },
+
+  removeFileAttachment: (index) => {
+    set((state) => ({
+      fileAttachments: state.fileAttachments.filter((_, position) => position !== index),
+      attachmentError: null
+    }));
+  },
+
+  clearAttachments: () => set({ attachments: [], fileAttachments: [], attachmentError: null }),
 
   sendMessage: async (text) => {
     const content = text.trim();
@@ -521,10 +573,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
 
     const images = get().attachments;
+    const files = get().fileAttachments;
     const userMsg: ChatMessage = {
       role: 'user',
       content,
-      ...(images.length ? { images: images.map(toAttachmentSummary) } : {})
+      ...(images.length ? { images: images.map(toAttachmentSummary) } : {}),
+      ...(files.length ? { files: files.map(toFileSummary) } : {})
     };
     const current = get().conversations.find((c) => c.id === activeId)!;
     set((s) => ({
@@ -553,10 +607,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         userContent: content,
         agentId: selectedAgent?.id,
         idempotencyKey,
-        ...(images.length ? { images } : {})
+        ...(images.length ? { images } : {}),
+        ...(files.length ? { files } : {})
       });
       // The bytes are the run's now; only the display summary stays in the transcript.
-      set({ attachments: [], attachmentError: null });
+      set({ attachments: [], fileAttachments: [], attachmentError: null });
       if (get().pendingRunKey === idempotencyKey) {
         set({ runId: run.id, streamId: run.streamId });
       }

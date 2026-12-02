@@ -3,14 +3,17 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import clsx from 'clsx';
-import type { AgentConfig, Conversation } from '@shared/types';
-import { AUTONOMY_LEVELS } from '@shared/types';
+import type { AgentConfig, ChatFile, Conversation } from '@shared/types';
+import { AUTONOMY_LEVELS, FILE_LIMITS } from '@shared/types';
 import { api } from '@/lib/api';
-import { SendIcon, StopIcon } from './icons';
+import { AttachmentList } from './Composer';
+import { MessageAttachments } from './MessageList';
+import { PaperclipIcon, SendIcon, StopIcon } from './icons';
 
 export function AgentRunner({ agent }: { agent: AgentConfig }) {
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [text, setText] = useState('');
+  const [files, setFiles] = useState<ChatFile[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -96,7 +99,12 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
       ...conversation,
       messages: [
         ...conversation.messages,
-        { role: 'user', content: userContent },
+        // The text stays with the run; the transcript keeps only the name and size.
+        {
+          role: 'user',
+          content: userContent,
+          ...(files.length ? { files: files.map((file) => ({ ...file, text: '' })) } : {})
+        },
         { role: 'assistant', content: '' }
       ]
     });
@@ -105,8 +113,10 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
         conversationId: conversation.id,
         agentId: agent.id,
         userContent,
-        idempotencyKey: key
+        idempotencyKey: key,
+        ...(files.length ? { files } : {})
       });
+      setFiles([]);
       runIdRef.current = run.id;
       setRunId(run.id);
     } catch (reason) {
@@ -123,6 +133,19 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
   };
 
   const streaming = Boolean(runId || pendingKey);
+
+  const attachFiles = async () => {
+    if (streaming || files.length >= FILE_LIMITS.maxPerMessage) return;
+    try {
+      // The main process owns the dialog, the text check and the size caps.
+      const picked = await api.files.attach(files.length);
+      if (picked.length) {
+        setFiles((current) => [...current, ...picked].slice(0, FILE_LIMITS.maxPerMessage));
+      }
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="px-5 py-2.5 border-b border-border text-[11px] text-content-muted flex items-center gap-2">
@@ -145,8 +168,12 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
             {conversation.messages.map((message, index) => (
               <div
                 key={`${message.role}-${index}`}
-                className={clsx('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}
+                className={clsx(
+                  'flex flex-col gap-1.5',
+                  message.role === 'user' ? 'items-end' : 'items-start'
+                )}
               >
+                <MessageAttachments files={message.files} compact />
                 <div
                   className={clsx(
                     'max-w-[80%] rounded-lg px-4 py-2.5 text-sm border',
@@ -178,34 +205,53 @@ export function AgentRunner({ agent }: { agent: AgentConfig }) {
         </div>
       )}
       <div className="border-t border-border p-3">
-        <div className="max-w-2xl mx-auto flex items-end gap-2 panel bg-overlay p-2">
-          <textarea
-            rows={1}
-            className="flex-1 resize-none px-2 py-2 text-sm max-h-40"
-            placeholder={ready ? `Message ${agent.name}…` : 'Configure a model first…'}
-            value={text}
-            disabled={!ready}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                void send();
-              }
-            }}
+        <div className="max-w-2xl mx-auto panel bg-overlay p-2">
+          <AttachmentList
+            attachments={files}
+            onRemove={(index) => setFiles((current) => current.filter((_, i) => i !== index))}
+            disabled={streaming}
+            icon={PaperclipIcon}
+            testId="agent-file-attachments"
           />
-          {streaming ? (
-            <button className="btn-danger" onClick={stop} disabled={!runId}>
-              <StopIcon className="w-4 h-4" /> Stop
-            </button>
-          ) : (
+          <div className="flex items-end gap-2">
             <button
-              className="btn-primary"
-              onClick={() => void send()}
-              disabled={!ready || !text.trim()}
+              type="button"
+              className="btn-ghost !p-2"
+              title={`Attach a text or code file (up to ${Math.round(FILE_LIMITS.maxBytes / 1024)} KB each).`}
+              aria-label="Attach file"
+              disabled={!ready || streaming || files.length >= FILE_LIMITS.maxPerMessage}
+              onClick={() => void attachFiles()}
             >
-              <SendIcon className="w-4 h-4" />
+              <PaperclipIcon className="w-4 h-4" />
             </button>
-          )}
+            <textarea
+              rows={1}
+              className="flex-1 resize-none px-2 py-2 text-sm max-h-40"
+              placeholder={ready ? `Message ${agent.name}…` : 'Configure a model first…'}
+              value={text}
+              disabled={!ready}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            {streaming ? (
+              <button className="btn-danger" onClick={stop} disabled={!runId}>
+                <StopIcon className="w-4 h-4" /> Stop
+              </button>
+            ) : (
+              <button
+                className="btn-primary"
+                onClick={() => void send()}
+                disabled={!ready || !text.trim()}
+              >
+                <SendIcon className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

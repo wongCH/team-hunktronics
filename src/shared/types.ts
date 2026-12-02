@@ -222,11 +222,42 @@ export interface ChatImage {
   name: string;
 }
 
+/** Hard bounds on attached document data. Enforced in the main process, mirrored in the UI. */
+export const FILE_LIMITS = {
+  /** Largest single file read from disk. */
+  maxBytes: 1024 * 1024,
+  /** Most files one message may carry. */
+  maxPerMessage: 5,
+  /** Ceiling on the extracted text in a single request. */
+  maxTotalBytes: 2 * 1024 * 1024,
+  /** Longest display file name kept for an attachment. */
+  maxNameLength: 120
+} as const;
+
+/**
+ * One document attached to a user message.
+ *
+ * Only the extracted UTF-8 text travels: the main process decodes the file, refuses
+ * anything that is not decodable text, and never forwards raw bytes. The text is UNTRUSTED
+ * DATA — it is quoted into the prompt as content to read, never as instruction, and it
+ * never influences tool authorization or autonomy.
+ */
+export interface ChatFile {
+  /** Display-only file name, stripped of control characters and bounded. */
+  name: string;
+  /** Extracted text. Never logged and never written to a trace. */
+  text: string;
+  /** Byte length of the extracted text, used for the size caps and the context estimate. */
+  byteLength: number;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
   /** Vision attachments (US-801). Present only on user turns that carry images. */
   images?: ChatImage[];
+  /** Document attachments. Present only on user turns that carry files. */
+  files?: ChatFile[];
 }
 
 /**
@@ -313,6 +344,11 @@ export interface StartRunCommand {
    * magic bytes before the run starts; the renderer's claimed media type is never trusted.
    */
   images?: ChatImage[];
+  /**
+   * Documents attached to this turn. Re-sanitized in the main process before the run
+   * starts; the renderer's claimed text, size, and name are never trusted.
+   */
+  files?: ChatFile[];
 }
 
 export interface RunView {

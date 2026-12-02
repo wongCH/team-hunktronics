@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type {
   AgentConfig,
+  ChatFile,
   ChatImage,
   ChatMessage,
   ChatParams,
@@ -334,6 +335,12 @@ interface RunContext {
    * the same budget, rather than the model losing sight of the image after one round.
    */
   images?: ChatImage[];
+  /**
+   * Documents attached to this turn. Held on the run context for the same reason as
+   * images: every pass (initial, tool round, synthesis) quotes the same files and counts
+   * them against the same budget, rather than the model losing the document after one round.
+   */
+  files?: ChatFile[];
   /** Resolved from the connection override, then the model table, then the provider floor. */
   contextWindow: number;
   completionReserve: number;
@@ -877,6 +884,9 @@ export class RunService {
     // error instead of a queued run that later fails with a provider parse error (US-801).
     const images = command.images ?? [];
     if (images.length) assertVisionSupport(connection.providerType, model);
+    // Documents need no provider capability: their text is quoted into the user's turn, so
+    // they work on every model in every chat.
+    const files = command.files ?? [];
 
     const createdAt = this.now();
     const runId = this.createId();
@@ -985,6 +995,7 @@ export class RunService {
         history: conversation.messages,
         userContent,
         images: images.length ? images : undefined,
+        files: files.length ? files : undefined,
         contextWindow: budget.contextWindow,
         completionReserve: budget.completionReserve
       };
